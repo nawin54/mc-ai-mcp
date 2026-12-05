@@ -6,3 +6,8 @@ permissions:
   mc-ai-mcp.admin:
     description: Manage mc-ai-mcp sessions, queue and emergency controls
     default: op
+commands:
+  aibuild:
+    description: mc-ai-mcp emergency control panel (admin only)
+    permission: mc-ai-mcp.admin
+    usage: /aibuild <status|version|config reload|queue|session|undo>

@@ -157,6 +157,26 @@ class ToolRouterTest {
     }
 
     @Test
+    void composeZoneEnqueuesPastePerPlacementAndValidates() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.router.registerBuiltinTemplate("hut-8x8");
+        h.router.registerBuiltinTemplate("walkway-4x16");
+        String sid = h.start("a", 0);
+        JsonNode body = h.ok("compose_zone", "{\"session_id\":\"" + sid + "\",\"placements\":["
+            + "{\"template\":\"hut-8x8\",\"anchor\":[0,64,0]},"
+            + "{\"template\":\"walkway-4x16\",\"anchor\":[7,64,0]}]}");
+        assertEquals(2, body.path("placements").asInt());
+        assertEquals(body.path("seq").asLong() + 1, body.path("seq_end").asLong());
+        assertEquals(2, h.journal.depth(sid));
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals("paste_template", ops.get(0).type());
+        assertEquals("hut-8x8", ops.get(0).payload().path("template").asText());
+        assertEquals(7, ops.get(1).payload().path("anchor").get(0).asInt());
+        assertEquals("unknown_template", h.err("compose_zone", "{\"session_id\":\"" + sid + "\",\"placements\":[{\"template\":\"nope\",\"anchor\":[0,64,0]}]}").code());
+        assertEquals("out_of_extent", h.err("compose_zone", "{\"session_id\":\"" + sid + "\",\"placements\":[{\"template\":\"hut-8x8\",\"anchor\":[100,64,0]}]}").code());
+    }
+
+    @Test
     void bulkCallCapAppliesPerCall() throws Exception {
         Harness h = new Harness(2, 100);
         String sid = h.start("a", 0);

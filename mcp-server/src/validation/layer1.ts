@@ -18,7 +18,8 @@ type Result = { ok: true; value: any } | { ok: false; error: string; code: strin
 const BULK = new Set(["fill_box", "clone_region", "paste_template", "clear_foundation"]);
 const quota = new Map<string, number>(); // sessionId -> set_block count (process-local; resets on restart, acceptable v1)
 
-export const TEMPLATES = new Map<string, true>();
+export const BUILTIN_TEMPLATES = ["hut-8x8", "tower-r6", "walkway-4x16"];
+export const TEMPLATES = new Map<string, true>(BUILTIN_TEMPLATES.map((n) => [n, true as const]));
 
 export function registerTemplate(name: string): void {
   TEMPLATES.set(name, true);
@@ -55,6 +56,12 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
     quota.set(s.id, used + 1);
   }
   if (tool === "paste_template" && !templateExists(v.template)) return { ok: false, error: "unknown template", code: "unknown_template" };
+  if (tool === "compose_zone") {
+    for (const p of v.placements) {
+      if (!templateExists(p.template)) return { ok: false, error: `unknown template: ${p.template}`, code: "unknown_template" };
+      if (!ctx.sessions.contains(s, { min: p.anchor, max: p.anchor })) return { ok: false, error: "anchor outside session extent", code: "out_of_extent" };
+    }
+  }
   return { ok: true, value: v };
 }
 

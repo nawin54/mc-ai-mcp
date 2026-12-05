@@ -34,6 +34,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("set_block", "Fine-edit only: place ONE block (quota 512/session). Do not use for bulk builds - use fill_box/clone_region/paste_template."),
         Map.entry("clone_region", "PRIMARY BULK TOOL. Copy a region inside the extent to another anchor."),
         Map.entry("paste_template", "PRIMARY BULK TOOL. Paste a saved template at an anchor (use for repeated modules)."),
+        Map.entry("compose_zone", "PRIMARY BULK TOOL. Paste several templates at anchors in one call to compose a zone."),
         Map.entry("save_template", "Save a region as a portable template (op-JSON)."),
         Map.entry("list_templates", "List saved templates."),
         Map.entry("clear_foundation", "Clear or level ground INSIDE the session extent only."),

@@ -52,6 +52,7 @@ public final class ToolRouter {
     private final long bulkOpsPerCall;
     private final Map<String, Integer> fineEditUsed = new HashMap<>();
     private final Set<String> templates = new HashSet<>();
+    private final Set<String> builtinTemplates = new HashSet<>();
 
     /** Per-op chunk size for bulk ops; keeps every applied op bounded for TPS. */
     public static final int CHUNK_BLOCKS = 2048;
@@ -74,6 +75,57 @@ public final class ToolRouter {
         return Set.copyOf(templates);
     }
 
+    public Set<String> builtinTemplates() {
+        return Set.copyOf(builtinTemplates);
+    }
+
+    /** Registers a prefab shipped inside the jar (still listed by list_templates). */
+    public void registerBuiltinTemplate(String name) {
+        templates.add(name);
+        builtinTemplates.add(name);
+    }
+
+    private Result composeZone(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        JsonNode placements = a.path("placements");
+        if (!placements.isArray() || placements.size() < 1 || placements.size() > 64) {
+            return Result.err("schema", "placements must be an array of 1..64 entries");
+        }
+        for (JsonNode p : placements) {
+            String name = p.path("template").asText("");
+            if (!templates.contains(name)) return Result.err("unknown_template", "unknown template: " + name);
+            JsonNode anchor = p.path("anchor");
+            if (!anchor.isArray() || anchor.size() != 3) {
+                return Result.err("schema", "anchor must be [x,y,z]");
+            }
+            Bounds pt = new Bounds(anchor.get(0).asInt(), anchor.get(1).asInt(), anchor.get(2).asInt(), 1, 1, 1);
+            if (!sessions.contains(s, pt)) return Result.err("out_of_extent", "anchor outside session extent");
+        }
+        long first = 0;
+        long last = 0;
+        int n = 0;
+        for (JsonNode p : placements) {
+            ObjectNode payload = MAPPER.createObjectNode();
+            payload.put("session_id", s.id());
+            payload.put("template", p.path("template").asText(""));
+            ArrayNode anchor = payload.putArray("anchor");
+            p.path("anchor").forEach(anchor::add);
+            OpJournal.JOp op = journal.enqueue(s.id(), "paste_template", payload);
+            if (first == 0) first = op.seq();
+            last = op.seq();
+            n++;
+        }
+        drainer.kick(s.id());
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ticket_id", s.id() + ":" + first);
+        out.put("seq", first);
+        out.put("seq_end", last);
+        out.put("placements", n);
+        return Result.ok(out);
+    }
+
     public Result handle(String tool, JsonNode args) {
         try {
             return switch (tool) {
@@ -84,6 +136,7 @@ public final class ToolRouter {
                 case "capture_view" -> getHeightmap(args, true);
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
+                case "compose_zone" -> composeZone(args);
                 case "fill_box", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last"
                     -> mutate(tool, args);
                 default -> Result.err("unknown_tool", "unknown tool");
@@ -178,6 +231,8 @@ public final class ToolRouter {
         ObjectNode out = MAPPER.createObjectNode();
         ArrayNode arr = out.putArray("templates");
         templates.forEach(arr::add);
+        ArrayNode builtins = out.putArray("builtin");
+        builtinTemplates.forEach(builtins::add);
         return Result.ok(out);
     }
 

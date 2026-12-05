@@ -97,6 +97,7 @@ public final class NeoForgeMod {
             sid -> mc.execute(() -> drainWithBudget(sid)),
             this::heightmapNow,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         if (config.embeddedEnabled()) {
             try {
                 startEmbedded();

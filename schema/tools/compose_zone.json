@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "placements": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "anchor": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "template",
+          "anchor"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "session_id",
+    "placements"
+  ],
+  "additionalProperties": false
+}

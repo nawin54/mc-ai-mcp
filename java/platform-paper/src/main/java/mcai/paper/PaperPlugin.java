@@ -98,6 +98,7 @@ public final class PaperPlugin extends JavaPlugin {
         };
         router = new ToolRouter(registry, journal, applier, drainer, heightmap,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
             getPluginMeta().getVersion());

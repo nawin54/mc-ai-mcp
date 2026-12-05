@@ -1,4 +1,4 @@
-import { validateCall, registerTemplate, TEMPLATES } from "../validation/layer1.js";
+import { validateCall, registerTemplate, TEMPLATES, BUILTIN_TEMPLATES } from "../validation/layer1.js";
 import type { Ctx } from "../validation/layer1.js";
 import { chunkPayload } from "./chunks.js";
 
@@ -38,8 +38,18 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     if (r.value.action === "cancel") ctx.queue.cancelAll(r.value.session_id);
     return { state: r.value.action };
   }
-  if (name === "list_templates") return { templates: [...TEMPLATES.keys()] };
+  if (name === "list_templates") return { templates: [...TEMPLATES.keys()], builtin: BUILTIN_TEMPLATES };
   if (name === "save_template") registerTemplate(r.value.name);
+  if (name === "compose_zone") {
+    let first = 0;
+    let last = 0;
+    for (const p of r.value.placements) {
+      const op = ctx.queue.enqueue(r.value.session_id, "paste_template", { session_id: r.value.session_id, template: p.template, anchor: p.anchor });
+      if (!first) first = op.seq;
+      last = op.seq;
+    }
+    return { ticket_id: `${r.value.session_id}:${first}`, seq: first, seq_end: last, placements: r.value.placements.length };
+  }
   const payloads = chunkPayload(name, r.value);
   if (payloads.length > 1) {
     let first = 0;

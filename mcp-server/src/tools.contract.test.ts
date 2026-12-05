@@ -90,7 +90,7 @@ afterAll(async () => {
   await srv?.close().catch(() => undefined);
 }, 15000);
 
-describe("14-tool contract suite", () => {
+describe("15-tool contract suite", () => {
   it("session_start returns a session; overlapping start rejected", async () => {
     const sid = await newSession("start");
     expect(sid).toBeTruthy();

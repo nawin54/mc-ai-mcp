@@ -37,6 +37,22 @@ describe("handlers", () => {
     expect(queue.depth(s.id)).toBe(128);
   });
 
+  it("compose_zone enqueues one paste op per placement", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("compose_zone", { session_id: s.id, placements: [
+      { template: "hut-8x8", anchor: [0,64,0] },
+      { template: "walkway-4x16", anchor: [8,64,0] },
+    ] }, ctx);
+    expect(r.placements).toBe(2);
+    expect(r.seq_end - r.seq).toBe(1);
+    expect(queue.depth(s.id)).toBe(2);
+    await expect(handleTool("compose_zone", { session_id: s.id, placements: [{ template: "nope", anchor: [0,64,0] }] }, ctx))
+      .rejects.toMatchObject({ code: "unknown_template" });
+    await expect(handleTool("compose_zone", { session_id: s.id, placements: [{ template: "hut-8x8", anchor: [100,64,0] }] }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+
   it("set_block is rejected once the fine-edit quota is exhausted", async () => {
     const { ctx, sessions } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

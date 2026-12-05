@@ -14,7 +14,7 @@ Source of truth ของรายละเอียด: `docs/specs/2026-12-05-
 
 ## Phase 0 — MCP Server + Tool Contracts
 
-- [ ] MCP SDK + tool schemas ครบ 14 tools
+- [x] MCP SDK + tool schemas ครบ 14 tools — T-002 (14 JSON ใน `schema/tools/`, 3 tests เขียว, CI 47483808745)
 - [ ] SessionManager / OpQueue (SQLite) / AuditLog
 - [ ] Connector protocol v1 + mock adapter (in-memory)
 - [ ] docker-compose + `.env.example`

@@ -2,7 +2,7 @@
 
 **English** · [Read this in Thai](README.th.md)
 
-> MCP-first world-building bridge for Minecraft. AI agents (Claude, Codex, Cursor, Qoder, any MCP host) build large structures through 14 guarded MCP tools. Version **0.3.0** adds Fabric and NeoForge mods (same MCP server, same tools) on top of the plugin-only easy install.
+> MCP-first world-building bridge for Minecraft. AI agents (Claude, Codex, Cursor, Qoder, any MCP host) build large structures through 15 guarded MCP tools. Version **0.4.0** adds chunked large builds (2048-block chunks, 64^3 per call), a builtin prefab library, and the `compose_zone` tool.
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
@@ -21,7 +21,7 @@ All three modes can run side by side. Bedrock (BDS) always needs the broker/brid
 
 ## Easy install (plugin only)
 
-1. Download `mc-ai-mcp-paper-0.3.0.jar` from [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
+1. Download `mc-ai-mcp-paper-0.4.0.jar` from [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start Paper once with embedded mode enabled:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
    (open TCP port **8877** if the AI app runs on another machine).
@@ -29,14 +29,14 @@ All three modes can run side by side. Bedrock (BDS) always needs the broker/brid
    - the MCP endpoint URL and LAN candidates,
    - a ready-to-paste JSON block with the bearer token,
    - `/aibuild setup rotate` to invalidate the old token instantly.
-4. Paste the JSON into your MCP client (see [MCP JSON examples](#mcp-json-examples)) and start building with the 14 tools.
+4. Paste the JSON into your MCP client (see [MCP JSON examples](#mcp-json-examples)) and start building with the 15 tools.
 
 ### Mods (Fabric / NeoForge)
 
 The same MCP server works with the Fabric and NeoForge builds; only the adapter jar changes.
 
-1. Download `mc-ai-mcp-fabric-0.3.0.jar` (needs Fabric Loader 0.16+ and Fabric API for MC 1.21.1) or
-   `mc-ai-mcp-neoforge-0.3.0.jar` (NeoForge 21.1.77+, MC 1.21.1) into `mods/`.
+1. Download `mc-ai-mcp-fabric-0.4.0.jar` (needs Fabric Loader 0.16+ and Fabric API for MC 1.21.1) or
+   `mc-ai-mcp-neoforge-0.4.0.jar` (NeoForge 21.1.77+, MC 1.21.1) into `mods/`.
 2. Start the server once to generate `config/mc-ai-mcp/config.properties`, set
    `embedded-mcp=true` (and `embedded-host=0.0.0.0` if the AI app is remote), restart.
 3. Run `/aibuild setup` in game and paste the printed JSON into your MCP client.
@@ -94,20 +94,35 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 
 Or `docker compose up`. Agents connect to `http://<broker>:8876/mcp`. In this mode the AI key never touches any game server.
 
-## MCP tools (14)
+## MCP tools (15)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
-| Building | `fill_box`, `clone_region`, `paste_template`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512) |
+| Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512) |
 | Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir`, `heightmap`; `topdown_png` = Phase 4) |
 
-Bulk rule: `fill_box` / `clone_region` / `paste_template`; `set_block` is a fine-edit tool with a hard quota. Two guardrail layers (tool router + world adapter) enforce extents, quotas, and budgets.
+Bulk rule: `fill_box` / `clone_region` / `paste_template` / `compose_zone`; `set_block` is a fine-edit tool with a hard quota. Two guardrail layers (tool router + world adapter) enforce extents, quotas, and budgets.
+
+## Large builds
+
+- Calls may cover up to **262,144 blocks (64^3)**; the router splits them into **2,048-block chunks** and the adapters drain those chunks under a per-tick budget, so a big fill never blocks one tick.
+- Three prefab modules are built in: `hut-8x8`, `tower-r6`, `walkway-4x16`. `list_templates` reports them under `builtin`.
+- `compose_zone` pastes 1-64 modules in one call:
+
+```json
+{"session_id":"<uuid>","placements":[
+  {"template":"hut-8x8","anchor":[0,64,0]},
+  {"template":"walkway-4x16","anchor":[8,64,0]}
+]}
+```
+
+Each placement becomes one queued `paste_template` op; anchors are validated against the session extent. `save_template` regions are capped at 8,192 blocks (module scale), and replacing a huge volume with air triggers light updates — split big clears into smaller regions.
 
 ## Build & test
 
 ```bash
-npm test                                        # 45 JS tests (incl. stdio bridge)
+npm test                                        # 47 JS tests (incl. stdio bridge)
 bash ./gradlew build --no-daemon                          # all Java modules (core, Paper, Fabric, NeoForge)
 bash ./gradlew :java:platform-paper:shadowJar             # plugin jar
 bash ./gradlew :java:platform-fabric:build                # Fabric mod jar
@@ -119,6 +134,7 @@ bash ./gradlew :java:platform-neoforge:build              # NeoForge mod jar
 - v0.1.0 gate on Paper 1.21.1: house = 374 real blocks; TPS ~20.0 (60 samples, 10 min); `kill -9` resume replayed 98 blocks; guards enforced; gitleaks clean.
 - v0.2.0 embedded mode: JSON-RPC `initialize/tools/list/tools/call` on `:8877` with no broker; a real fill placed 64 stone blocks in-world; live token rotation; direct-AI plan path covered by fake-provider tests that end in real queued/applied ops.
 - v0.3.0 Fabric + NeoForge: real dedicated-server smokes on Fabric (loader 0.16.5) and NeoForge 21.1.77 — mod 0.3.0 loaded, embedded endpoint served `initialize 2025-06-18` + 14 tools, `fill_box`/`set_block`/`save_template` produced a 257-block template (256 stone + 1 gold) from the live world; 19 common + 41 core Java tests green on CI.
+- v0.4.0 large builds: Purpur 1.21.1 soak placed **442,368 blocks** (96x48x96) in 384 chunks plus ~3.5M rewrite writes with TPS 20.0 in every sample and no new tick warnings; `compose_zone` placed hut+tower+walkway and the exported `soak-hut` template (320 blocks) matched the live world; Paper 1.21.1 smoke: 15 tools, compose + save (208-op hut template), no warnings; 24 common + 45 core + 48 JS tests green.
 
 See `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, and `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`.
 

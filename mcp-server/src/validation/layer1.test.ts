@@ -40,6 +40,11 @@ describe("layer1", () => {
     const r = validateCall("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [15,64,15] }, block: "minecraft:stone" }, { sessions, queue, now: 1, config: { ...config, bulkOpsPerCall: 10 } });
     expect(r).toMatchObject({ ok: false, code: "op_too_large" });
   });
+  it("rejects save_template regions above module scale", () => {
+    const { sessions, queue, s, config } = setup();
+    const big = validateCall("save_template", { session_id: s.id, name: "too-big", region: { min: [0,64,0], max: [63,127,63] } }, { sessions, queue, now: 1, config });
+    expect(big).toMatchObject({ ok: false, code: "op_too_large" });
+  });
   it("accepts paste_template for a registered template; rejects unknown", () => {
     const { sessions, queue, s, config } = setup();
     registerTemplate("dorm-wing");

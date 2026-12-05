@@ -58,6 +58,8 @@ public final class ToolRouter {
     public static final int CHUNK_BLOCKS = 2048;
     /** Default per-CALL cap for bulk ops (64^3). */
     public static final long DEFAULT_BULK_CALL_CAP = 262_144;
+    /** save_template stays one-tick; keep module-scale to avoid stalls. */
+    public static final long SAVE_TEMPLATE_MAX_BLOCKS = 8192;
 
     public ToolRouter(SessionRegistry sessions, OpJournal journal, Applier applier, Drainer drainer,
                       HeightmapProvider heightmap, LongSupplier clock, int fineEditMaxCalls, long bulkOpsPerCall) {
@@ -266,6 +268,15 @@ public final class ToolRouter {
         if (tool.equals("save_template")) {
             String name = a.path("name").asText("");
             if (!name.matches("[a-z0-9_-]+")) return Result.err("schema", "invalid template name");
+            JsonNode region = a.path("region");
+            long saveVolume = region.path("min").isArray()
+                ? Bounds.ofCorners(region.path("min").get(0).asInt(), region.path("min").get(1).asInt(),
+                    region.path("min").get(2).asInt(), region.path("max").get(0).asInt(),
+                    region.path("max").get(1).asInt(), region.path("max").get(2).asInt()).volume()
+                : 0;
+            if (saveVolume > SAVE_TEMPLATE_MAX_BLOCKS) {
+                return Result.err("op_too_large", "save region too large; modules <= " + SAVE_TEMPLATE_MAX_BLOCKS + " blocks");
+            }
             templates.add(name);
         }
         boolean chunkable = tool.equals("fill_box") || tool.equals("clone_region");

@@ -50,6 +50,13 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
       if (n > ctx.config.bulkOpsPerCall) return { ok: false, error: "op too large; split the call", code: "op_too_large" };
     }
   }
+  if (tool === "save_template") {
+    const b = v.region;
+    if (b) {
+      const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
+      if (n > 8192) return { ok: false, error: "save region too large; modules <= 8192 blocks", code: "op_too_large" };
+    }
+  }
   if (tool === "set_block") {
     const used = quota.get(s.id) ?? 0;
     if (used >= ctx.config.fineEditMaxCalls) return { ok: false, error: "fine-edit quota exhausted; use bulk tools", code: "fine_edit_quota" };

@@ -177,6 +177,18 @@ class ToolRouterTest {
     }
 
     @Test
+    void saveTemplateRegionIsBoundedToModuleScale() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"big\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":64,\"dz\":64}}").path("id").asText();
+        assertEquals("op_too_large", h.err("save_template", "{\"session_id\":\"" + sid + "\","
+            + "\"name\":\"too-big\",\"region\":{\"min\":[0,64,0],\"max\":[63,127,63]}}").code());
+        assertTrue(h.ok("save_template", "{\"session_id\":\"" + sid + "\","
+            + "\"name\":\"ok-module\",\"region\":{\"min\":[0,64,0],\"max\":[15,79,15]}}")
+            .path("seq").asLong() > 0);
+    }
+
+    @Test
     void bulkCallCapAppliesPerCall() throws Exception {
         Harness h = new Harness(2, 100);
         String sid = h.start("a", 0);

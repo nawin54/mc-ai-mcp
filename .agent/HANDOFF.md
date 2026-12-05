@@ -4,28 +4,28 @@
 
 | Field | Value |
 |---|---|
-| Last actor | qoder (role: implementer, declared — model unknown) · session 6e76fc59 |
-| Time | 2026-12-05T12:32:00+07:00 |
-| Milestone | Phase 0 — T-002 scaffold + 14 tool contracts DONE (CI green; next T-003) |
-| HEAD | 59973dd (main, before this AHP checkpoint commit) |
-| Verified work | T-002: npm workspaces (mcp-server + connector) + exact pins — @modelcontextprotocol/sdk 1.32.2, zod 4.6.7, better-sqlite3 13.2.0, ws 8.23.1 (KI-003 closed); `mcp-server/src/tools/schemas.ts` with all 14 ToolDefs (set_block guarded: "Fine-edit only" + "Do not use for bulk builds"); TDD red→green: 3/3 schema tests (vitest 2.1.9); `tsc -b` exit 0; gen-schemas → 14 JSON files in `schema/tools/`; `cache: npm` restored in ci.yml; commits 640dac6 + 59973dd DCO-signed and pushed (d7dfb18..59973dd); CI green on 59973dd: ci run 47483808745 (node = npm ci + lint + tsc -b + vitest, success; java guard success), secret-scan run 47483808731 success; gitleaks pre-commit "no leaks found" on both commits. Prior baseline (T-001): private repo + branch protection (ADR-009) + local gitleaks gate. |
-| Not yet verified | Connector runtime + MCP server e2e land in T-006; GitHub secret scanning/push protection deferred (KI-008, retry at Task 14 public flip); required-check contexts (`ci`/`secret-scan`) vs Actions job names (node/java/gitleaks) — revisit T-014; `doctor` CLI not available (views rebuilt manually from journal); npm 12 blocked install scripts locally — better-sqlite3 native approved/rebuilt on this machine only (CI runs scripts normally) |
-| Next step | Parent review T-002 evidence → taskflow_complete T-002 → start T-003 (SessionManager extent/overlap/TTL) |
+| Last actor | qoder (role: implementer, declared — model unknown) · session b8b284fa |
+| Time | 2026-12-05T12:45:07+07:00 |
+| Milestone | Phase 0 — T-003 SessionManager DONE (CI green; next T-004 OpQueue) |
+| HEAD | 1d44092 (main, feature commit; AHP checkpoint commit follows on top) |
+| Verified work | T-003: `mcp-server/src/sessions/manager.ts` — SessionManager start/get/list/end/expireStale/contains + boxOf/intersects/within; maxExtent 256×128×256 cap, same-adapter overlap rejection, lockTtlMs expiry, contains() bounds. TDD red (module missing, exit 1) → 5/5 green; full suite 8/8 (manager 5 + schemas 3); `tsc -b` exit 0 after adding exact-pin `@types/node` 24.19.4 (plan omission → KI-010); lint exit 0; commit 1d44092 DCO, gitleaks "no leaks found"; pushed (1bd1031..1d44092, admin bypass per ADR-009); CI green on 1d44092: ci run 47485288687 (38s, node = npm ci + lint + tsc -b + vitest 2 files), secret-scan run 47485288589 (10s). Prior baseline: T-001 repo gate (private + branch protection ADR-009, KI-008 pending) + T-002 scaffold/14 contracts (@modelcontextprotocol/sdk 1.32.2, zod 4.6.7, better-sqlite3 13.2.0, ws 8.23.1). |
+| Not yet verified | OpQueue (T-004) + AuditLog ยังไม่เริ่ม — Phase 0 checkbox ยังไม่ tick (plan file เป็นของ parent; รอ parent อัปเดต); connector runtime + MCP server e2e land ใน T-006; GitHub secret scanning/push protection รอ Task 14 (KI-008); required-check contexts (`ci`/`secret-scan`) vs Actions job names (node/java/gitleaks) — revisit T-014; `doctor` CLI ไม่มี (views rebuild manually); npm 12 blocked install scripts locally — better-sqlite3 native approved on this machine only, @types/node has no scripts (CI รัน scripts ปกติ) |
+| Next step | Parent review T-003 evidence → taskflow_complete T-003 → start T-004 (OpQueue: SQLite journal, watermark replay) |
 | Blockers | ไม่มี |
 
 ## Links
 
 - Repo: https://github.com/nawin54/mc-ai-mcp (private)
 - Spec: `docs/specs/2026-12-05-mc-ai-mcp-design.md` (approved)
-- Plan: `docs/superpowers/plans/2026-12-05-mc-ai-mcp.md` (Task 2 deviations recorded as KI-009)
-- Taskflow plan: `ab664fb7-8cc7-4d23-8737-52352e82693c` (T-001, T-002 done; T-003..T-014 pending)
-- ADRs: `.agent/DECISIONS.md` · Journal: 9 events across 3 files (parent ×7, implementer 926f456b ×1, implementer 6e76fc59 ×1)
+- Plan: `docs/superpowers/plans/2026-12-05-mc-ai-mcp.md` (deviations: KI-009, KI-010)
+- Taskflow plan: `ab664fb7-8cc7-4d23-8737-52352e82693c` (T-001..T-003 done; T-004..T-014 pending)
+- ADRs: `.agent/DECISIONS.md` · Journal: 12 events across 4 files (parent ×9, implementer 926f456b ×1, implementer 6e76fc59 ×1, implementer b8b284fa ×1)
 
 ## Resume prompt
 
 ```
 อ่าน .agent/INDEX.md + .agent/HANDOFF.md + .agent/RULES.md + docs/superpowers/plans/2026-12-05-mc-ai-mcp.md
-โปรเจกต์: mc-ai-mcp — MCP-first. สถานะ: T-001 + T-002 เสร็จ (repo private, CI เขียว @ 59973dd, 14 tool schemas + 3 tests, npm cache restored)
-งานถัดไป: Task 3 — SessionManager (extent/overlap/lock TTL) ตาม plan (TDD)
+โปรเจกต์: mc-ai-mcp — MCP-first. สถานะ: T-001..T-003 เสร็จ (repo private, CI เขียว @ 1d44092, SessionManager 5 tests + schemas 3 tests)
+งานถัดไป: Task 4 — OpQueue (SQLite journal, per-session seq, watermark replay) ตาม plan (TDD)
 กติกา: ห้าม secret; commit ทุกครั้งใช้ -s; อัปเดต AHP journal + rebuild views ก่อนจบ task
 ```

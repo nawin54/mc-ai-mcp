@@ -2,7 +2,7 @@
 
 **English** · [Read this in Thai](README.th.md)
 
-> MCP-first world-building bridge for Minecraft. AI agents (Claude, Codex, Cursor, Qoder, any MCP host) build large structures through 14 guarded MCP tools. Version **0.2.0** adds a plugin-only easy install.
+> MCP-first world-building bridge for Minecraft. AI agents (Claude, Codex, Cursor, Qoder, any MCP host) build large structures through 14 guarded MCP tools. Version **0.3.0** adds Fabric and NeoForge mods (same MCP server, same tools) on top of the plugin-only easy install.
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
@@ -21,7 +21,7 @@ All three modes can run side by side. Bedrock (BDS) always needs the broker/brid
 
 ## Easy install (plugin only)
 
-1. Download `mc-ai-mcp-paper-0.2.0.jar` from [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
+1. Download `mc-ai-mcp-paper-0.3.0.jar` from [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start Paper once with embedded mode enabled:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
    (open TCP port **8877** if the AI app runs on another machine).
@@ -30,6 +30,16 @@ All three modes can run side by side. Bedrock (BDS) always needs the broker/brid
    - a ready-to-paste JSON block with the bearer token,
    - `/aibuild setup rotate` to invalidate the old token instantly.
 4. Paste the JSON into your MCP client (see [MCP JSON examples](#mcp-json-examples)) and start building with the 14 tools.
+
+### Mods (Fabric / NeoForge)
+
+The same MCP server works with the Fabric and NeoForge builds; only the adapter jar changes.
+
+1. Download `mc-ai-mcp-fabric-0.3.0.jar` (needs Fabric Loader 0.16+ and Fabric API for MC 1.21.1) or
+   `mc-ai-mcp-neoforge-0.3.0.jar` (NeoForge 21.1.77+, MC 1.21.1) into `mods/`.
+2. Start the server once to generate `config/mc-ai-mcp/config.properties`, set
+   `embedded-mcp=true` (and `embedded-host=0.0.0.0` if the AI app is remote), restart.
+3. Run `/aibuild setup` in game and paste the printed JSON into your MCP client.
 
 ### Which URL goes in the JSON?
 
@@ -98,20 +108,23 @@ Bulk rule: `fill_box` / `clone_region` / `paste_template`; `set_block` is a fine
 
 ```bash
 npm test                                        # 45 JS tests (incl. stdio bridge)
-bash ./gradlew build --no-daemon                # Java core + Paper adapter
-bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
+bash ./gradlew build --no-daemon                          # all Java modules (core, Paper, Fabric, NeoForge)
+bash ./gradlew :java:platform-paper:shadowJar             # plugin jar
+bash ./gradlew :java:platform-fabric:build                # Fabric mod jar
+bash ./gradlew :java:platform-neoforge:build              # NeoForge mod jar
 ```
 
 ## Evidence (real runtime)
 
 - v0.1.0 gate on Paper 1.21.1: house = 374 real blocks; TPS ~20.0 (60 samples, 10 min); `kill -9` resume replayed 98 blocks; guards enforced; gitleaks clean.
 - v0.2.0 embedded mode: JSON-RPC `initialize/tools/list/tools/call` on `:8877` with no broker; a real fill placed 64 stone blocks in-world; live token rotation; direct-AI plan path covered by fake-provider tests that end in real queued/applied ops.
+- v0.3.0 Fabric + NeoForge: real dedicated-server smokes on Fabric (loader 0.16.5) and NeoForge 21.1.77 — mod 0.3.0 loaded, embedded endpoint served `initialize 2025-06-18` + 14 tools, `fill_box`/`set_block`/`save_template` produced a 257-block template (256 stone + 1 gold) from the live world; 19 common + 41 core Java tests green on CI.
 
 See `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, and `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`.
 
 ## Platform support
 
-Supported today: **Paper / Purpur 1.21.x** (embedded, direct-AI, and broker modes). Fabric, NeoForge, and Bedrock are planned; no binaries are published for them yet.
+Supported today: **Paper / Purpur 1.21.x**, **Fabric (MC 1.21.1)**, and **NeoForge 21.1.x (MC 1.21.1)** — all with embedded, direct-AI, and broker modes. Bedrock (BDS) is planned and needs a bridge; no Bedrock binary is published yet.
 
 ## Security
 

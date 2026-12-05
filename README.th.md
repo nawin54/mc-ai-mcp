@@ -2,7 +2,7 @@
 
 **ภาษาไทย** · [Read this in English](README.md)
 
-> สะพานสร้างโลก Minecraft แบบ MCP-first — ให้ AI agent (Claude, Codex, Cursor, Qoder หรือ MCP host ใด ๆ) สร้างสิ่งก่อสร้างใหญ่ผ่าน 14 MCP tools ที่มี guardrail ครบ เวอร์ชัน **0.2.0** เพิ่มโหมดติดตั้งง่ายแบบ "ปลั๊กอินตัวเดียว"
+> สะพานสร้างโลก Minecraft แบบ MCP-first — ให้ AI agent (Claude, Codex, Cursor, Qoder หรือ MCP host ใด ๆ) สร้างสิ่งก่อสร้างใหญ่ผ่าน 14 MCP tools ที่มี guardrail ครบ เวอร์ชัน **0.3.0** เพิ่มมอด Fabric และ NeoForge (ใช้ MCP server + tools ชุดเดียวกัน) ต่อยอดจากโหมดติดตั้งง่ายแบบ "ปลั๊กอินตัวเดียว"
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
@@ -21,7 +21,7 @@
 
 ## ติดตั้งง่าย (ปลั๊กอินตัวเดียว)
 
-1. ดาวน์โหลด `mc-ai-mcp-paper-0.2.0.jar` จาก [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
+1. ดาวน์โหลด `mc-ai-mcp-paper-0.3.0.jar` จาก [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่ม Paper ครั้งแรกด้วยโหมด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
    (เปิดพอร์ต TCP **8877** หากแอป AI อยู่คนละเครื่อง)
@@ -30,6 +30,16 @@
    - JSON พร้อม token สำหรับแปะในแอป AI
    - `/aibuild setup rotate` เพื่อเปลี่ยนกุญแจ (ของเก่าใช้ไม่ได้ทันที)
 4. แปะ JSON ใน MCP client (ดูตัวอย่างด้านล่าง) แล้วเริ่มสั่งสร้างด้วย 14 tools
+
+### มอด Fabric / NeoForge
+
+MCP server ชุดเดียวกันใช้ได้กับมอด Fabric และ NeoForge — เปลี่ยนแค่นามสกุล jar ของ adapter
+
+1. ดาวน์โหลด `mc-ai-mcp-fabric-0.3.0.jar` (ต้องมี Fabric Loader 0.16+ และ Fabric API สำหรับ MC 1.21.1) หรือ
+   `mc-ai-mcp-neoforge-0.3.0.jar` (NeoForge 21.1.77+, MC 1.21.1) ใส่ `mods/`
+2. เริ่มเซิร์ฟเวอร์หนึ่งครั้งเพื่อสร้าง `config/mc-ai-mcp/config.properties` แล้วตั้ง
+   `embedded-mcp=true` (และ `embedded-host=0.0.0.0` หากแอป AI อยู่คนละเครื่อง) จากนั้นรีสตาร์ต
+3. พิมพ์ `/aibuild setup` ในเกม แล้วแปะ JSON ที่พิมพ์ออกมาใน MCP client
 
 ### URL ใน JSON ใช้อะไร?
 
@@ -98,20 +108,23 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 
 ```bash
 npm test                                        # 45 เทสต์ JS (รวม stdio bridge)
-bash ./gradlew build --no-daemon                # Java core + Paper adapter
-bash ./gradlew :java:platform-paper:shadowJar   # jar สำหรับ plugins/
+bash ./gradlew build --no-daemon                          # Java ทุกโมดูล (core, Paper, Fabric, NeoForge)
+bash ./gradlew :java:platform-paper:shadowJar             # jar สำหรับ plugins/
+bash ./gradlew :java:platform-fabric:build                # jar มอด Fabric
+bash ./gradlew :java:platform-neoforge:build              # jar มอด NeoForge
 ```
 
 ## หลักฐาน (รันจริง)
 
-- Gate v0.1.0 บน Paper 1.21.1: บ้าน 374 บล็อกจริง; TPS ~20.0 (60 samples, 10 นาที); `kill -9` แล้ว replay 98 บล็อก; guardrail บังคับจริง; gitleaks ไม่พบ secret
+- v0.1.0 gate บน Paper 1.21.1: บ้าน 374 บล็อกจริง; TPS ~20.0 (60 samples, 10 นาที); `kill -9` แล้ว replay 98 บล็อก; guardrail บังคับจริง; gitleaks ไม่พบ secret
 - v0.2.0 embedded: JSON-RPC `initialize/tools/list/tools/call` บน `:8877` โดยไม่มี broker; fill จริง 64 บล็อก stone ในโลก; rotate token ได้สด; เส้นทาง direct-AI มี fake-provider tests ที่จบด้วย ops เข้า queue/applied จริง
+- v0.3.0 Fabric + NeoForge: smoke บน dedicated server จริงทั้ง Fabric (loader 0.16.5) และ NeoForge 21.1.77 — มอด 0.3.0 โหลดขึ้น, embedded endpoint ตอบ `initialize 2025-06-18` + 14 tools, `fill_box`/`set_block`/`save_template` ได้ template 257 บล็อก (256 stone + 1 gold) จากโลกจริง; เทสต์ Java 19 common + 41 core เขียบบน CI
 
 ดู `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`
 
 ## แพลตฟอร์มที่รองรับ
 
-วันนี้: **Paper / Purpur 1.21.x** (embedded, direct-AI และ broker) — Fabric, NeoForge และ Bedrock อยู่ในแผน ยังไม่มีไฟล์ให้ดาวน์โหลด
+วันนี้: **Paper / Purpur 1.21.x**, **Fabric (MC 1.21.1)** และ **NeoForge 21.1.x (MC 1.21.1)** — ใช้ได้ทั้ง embedded, direct-AI และ broker. Bedrock (BDS) อยู่ในแผนและต้องใช้ bridge; ยังไม่มีไฟล์ Bedrock ให้ดาวน์โหลด
 
 ## ความปลอดภัย
 

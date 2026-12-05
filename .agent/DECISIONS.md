@@ -13,6 +13,11 @@
 | ADR-007 | 2026-12-05 | Secret scan 4 ชั้น: gitleaks pre-commit + CI + GitHub Push Protection + AHP doctor | secret หลุดแล้วแพงที่สุด; ลงทุนชั้นป้องกันต่ำ |
 | ADR-008 | 2026-12-05 | ลำดับงาน Phase 0a → 0 → 1 (Paper) ก่อน 3 (loaders) และ 4 (Bedrock) | Paper ให้ feedback เร็วสุดด้วย API เสถียรสุด |
 | ADR-009 | 2026-12-05 | Branch protection: `enforce_admins:false` + ไม่บังคับ PR review ใน Phase 0–1 (คง required checks สำหรับ PR ไว้) | Solo maintainer ต้อง direct push ได้ระหว่างพัฒนา; จะทบทวนความเข้มอีกครั้งตอน public flip (Task 14) |
+| ADR-010 | 2026-12-05 | **Embedded mode**: plugin host MCP endpoint เอง (Java JDK HttpServer, zero-dep) เป็นค่าเริ่มต้นของ easy-install; `/aibuild setup` พิมพ์ MCP JSON | เป้าหมาย "ลง plugin ก็เริ่มใช้ได้เลย"; ตัด broker ออกจากเส้นทางง่ายสุด; broker ยังอยู่สำหรับ multi-server |
+| ADR-011 | 2026-12-05 | **Direct-AI mode opt-in exception**: plugin เรียก LLM ได้ด้วย key ที่ตั้งในเกม; key เก็บ `plugins/mc-ai-mcp/config.properties` (plaintext) + warnings/masked/no-log; env override ยังชนะ | ผู้ใช้ยืนยันความจำเป็นสำหรับ host ที่ไม่มี console/root/agent ภายนอก; ยอมรับ tradeoff ชัดเจน; broker mode ยังแนะนำ production |
+| ADR-012 | 2026-12-05 | แจก MCP JSON สำเร็จรูป (Claude/Cursor/Codex/VS Code) ผ่าน command + `mcp.json.example` + README | "agent/harness/IDE รองรับ MCP ใส่ JSON ได้ทันที" |
+| ADR-013 | 2026-12-05 | Bedrock ยังต้อง bridge ภายนอก; **one-click bridge script** เป็น deliverable Phase 4 | script API เปิด server/เรียก HTTP เองไม่ได้ (ข้อจำกัดแพลตฟอร์มจริง) |
+| ADR-014 | 2026-12-05 | Roadmap ใหม่: v0.2 (embedded+direct+docs) **ก่อน** Phase 3 Fabric/NeoForge | easy-install ให้คุณค่าเร็วสุด; Fabric/NeoForge reuse embedded host ทีหลังได้ทันที |
 
 ## Open questions (ติดตาม ไม่บล็อก)
 

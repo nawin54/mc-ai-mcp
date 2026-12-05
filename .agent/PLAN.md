@@ -1,8 +1,18 @@
 # .agent/PLAN.md — Milestones (mc-ai-mcp)
 
-Source of truth ของรายละเอียด: `docs/specs/2026-12-05-mc-ai-mcp-design.md` §6
+Source of truth ของรายละเอียด: `docs/specs/2026-12-05-mc-ai-mcp-design.md` §6 + §12
 
-## Phase 0a — Repo Gate (ปัจจุบัน)
+## Phase v0.2 — Easy-Install (ก่อน Fabric/NeoForge ตาม ADR-014)
+
+- [ ] **T-015 Embedded MCP host** — java/core control plane parity (SessionManager, OpQueue in-memory+watermark file, tool router 14 tools, guardrail ชั้น 1) + plugin เปิด `http://<host>:8877/mcp` (JDK HttpServer, bearer) ; fixture เดียวกับ TS ต้องได้ผล identical
+- [ ] **T-016 In-game setup** — `/aibuild setup|config json|test` (admin-only, masked, no-log), generate/rotate token, พิมพ์ MCP JSON หลายรูปแบบ (Claude/Cursor/Codex/VS Code) + `mcp.json.example`
+- [ ] **T-017 Direct-AI mode** — opt-in (`ai.mode=direct`): OpenAI-compatible client (async), plan→ops ผ่าน core validator, effort capability table (Java), vision ir/heightmap; warnings + token cap + rate limit; key ใน `plugins/mc-ai-mcp/config.properties` (ADR-011)
+- [ ] **T-018 Docs + v0.2.0** — README EN/TH update, security warnings, MCP JSON docs, bump 0.2.0 + release jar
+- [ ] **T-019 (Phase 4 dep)** — Bedrock one-click bridge script (ห่อ Phase 4 bridge เป็น one-command) + docs ข้อจำกัด BDS
+
+**Acceptance v0.2:** ลง plugin → `/aibuild setup` → agent ภายนอกเรียก MCP ผ่าน JSON ได้สร้างบ้านโดยไม่ต้องมี broker; direct mode สร้างบ้านจากในเกมได้ด้วย key ที่ตั้งในเกม; CI เขียว + gate fixture ผ่าน
+
+## Phase 0a — Repo Gate (อดีต — เสร็จแล้ว v0.1.0)
 
 - [x] ยืนยัน GitHub account ผู้ใช้ (nawin54)
 - [x] สร้าง repo `mc-ai-mcp` (private) — https://github.com/nawin54/mc-ai-mcp

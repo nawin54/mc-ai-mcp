@@ -12,7 +12,7 @@ jobs:
       - name: Install & test (auto-skips until scaffold exists)
         run: |
           if [ -f package.json ]; then
-            npm ci && npm run lint && npm run typecheck && npm test
+            node scripts/check-readme-lang.mjs && npm ci && npm run lint && npm run typecheck && npm test
           else
             echo "package.json not present yet - skipping node checks"
           fi

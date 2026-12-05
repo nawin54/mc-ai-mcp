@@ -1,5 +1,7 @@
 # mc-ai-mcp
 
+**English** · [Read this in Thai](README.th.md)
+
 > MCP-first world-building bridge for Minecraft — AI agents (Claude, Codex, Qoder, any MCP host) build large structures through guarded MCP tools on **Paper/Purpur**, **Fabric**, **NeoForge**, and **Bedrock (BDS)**.
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)

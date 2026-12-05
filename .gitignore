@@ -42,3 +42,6 @@ Thumbs.db
 
 # Local toolchain (downloaded Gradle etc.)
 .tools/
+
+# Phase-1 gate runtime (broker, paper server, logs — local only)
+.gate/

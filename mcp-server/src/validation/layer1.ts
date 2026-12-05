@@ -3,7 +3,11 @@ import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
 
 export type Limits = { fineEditMaxCalls: number; bulkOpsPerCall: number };
-export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits };
+export type AdapterHubLike = {
+  requestHeightmap(sessionId: string, adapterId: string, timeoutMs?: number): Promise<string[]>;
+  metrics(adapterId?: string): unknown;
+};
+export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike };
 type Result = { ok: true; value: any } | { ok: false; error: string; code: string };
 
 const BULK = new Set(["fill_box", "clone_region", "paste_template", "clear_foundation"]);

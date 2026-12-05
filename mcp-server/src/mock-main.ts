@@ -15,9 +15,10 @@ if (!token) {
   process.exit(1);
 }
 
-const adapter = new MockAdapter({ url: `ws://127.0.0.1:${port}/adapter`, adapterId, token });
+const url = process.env.CONNECTOR_URL ?? `ws://127.0.0.1:${port}/adapter`;
+const adapter = new MockAdapter({ url, adapterId, token });
 adapter.start().then(
-  () => console.error(`mock adapter ${adapterId} connected to ws://127.0.0.1:${port}/adapter`),
+  () => console.error(`mock adapter ${adapterId} connected to ${url}`),
   (e) => { console.error("mock adapter failed:", e.message); process.exit(1); },
 );
 

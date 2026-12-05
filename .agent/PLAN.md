@@ -4,11 +4,11 @@ Source of truth ของรายละเอียด: `docs/specs/2026-12-05-
 
 ## Phase 0a — Repo Gate (ปัจจุบัน)
 
-- [ ] ยืนยัน GitHub account ผู้ใช้
-- [ ] สร้าง repo `mc-ai-mcp` (private)
-- [ ] เปิด Secret Scanning + Push Protection + branch protection (main)
-- [ ] ตั้ง CI skeleton (build/test) + gitleaks workflow
-- [ ] push แรกผ่าน protection
+- [x] ยืนยัน GitHub account ผู้ใช้ (nawin54)
+- [x] สร้าง repo `mc-ai-mcp` (private) — https://github.com/nawin54/mc-ai-mcp
+- [ ] เปิด Secret Scanning + Push Protection + branch protection (main) — branch protection ✅ (ADR-009); GitHub secret scanning/push protection เลื่อน → KI-008 (Task 14)
+- [x] ตั้ง CI skeleton (build/test) + gitleaks workflow — ci + secret-scan เขียว @ 3f46288
+- [ ] push แรกผ่าน protection — push แรกผ่าน gitleaks pre-commit gate แล้ว; GitHub-side push protection รอ Task 14
 
 **Acceptance:** push แรกผ่าน push protection; CI เขียว; `doctor` สะอาด
 

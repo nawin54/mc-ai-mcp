@@ -4,8 +4,9 @@
 |---|---|---|---|---|
 | KI-001 | `@minecraft/server-net` (BDS) ยัง beta — signature อาจเปลี่ยน | Bedrock bridge อาจต้องแก้ API | Phase 4 | เปิด |
 | KI-002 | GitHub account ยืนยันแล้ว: **nawin54** (gh keyring, logged in) | — | — | ปิด |
-| KI-006 | gh token ไม่มี scope `workflow` — push ไฟล์ `.github/workflows/*` จะถูกปฏิเสธ | Task 1 push ไม่ผ่าน | ก่อน Task 1 | เปิด — ต้องรัน `gh auth refresh -s workflow` (interactive, ผู้ใช้ต้องทำ) |
-| KI-007 | gitleaks ยังไม่ติดตั้ง (exit 127) | pre-commit hook ของ Task 1 fail-closed | ก่อน Task 1 | เปิด — ติดตั้งด้วย `winget install gitleaks.gitleaks` |
+| KI-006 | gh token ไม่มี scope `workflow` | Task 1 push ไม่ผ่าน | ก่อน Task 1 | ปิด — พบ scope `workflow` ใน `gh auth status` ตอน T-001 (2026-12-05) |
+| KI-007 | gitleaks ยังไม่ติดตั้ง | pre-commit hook fail-closed | ก่อน Task 1 | ปิด — gitleaks 8.30.1 บน PATH; staged scan "no leaks found" ทุก commit ของ T-001 |
 | KI-003 | MCP SDK/protocol version ยังไม่ pin | contract tests อาจ flaky ข้ามเวอร์ชัน | Phase 0 | เปิด |
 | KI-004 | Heightmap grid >128 ยังไม่รองรับ | งานใหญ่มากต้องตรวจเป็นช่วง region | Phase 2 | เปิด |
 | KI-005 | Bedrock dynamic property มีขีดจำกัดขนาด | เก็บได้แค่ watermark — Op log ต้องอยู่ MCP Server | Phase 4 | รับทราบ (by design) |
+| KI-008 | Secret Scanning + Push Protection เปิดบน private repo ไม่ได้ — PATCH คืน HTTP 422 "Secret scanning is not available for this repository" (ต้องมี GHAS) | GitHub-side secret gate ยังไม่ทำงาน; gitleaks (pre-commit + CI) เป็น gate จริงแทน | Task 14 (public flip) | เปิด — re-run PATCH `security_and_analysis` ตอน flip public |

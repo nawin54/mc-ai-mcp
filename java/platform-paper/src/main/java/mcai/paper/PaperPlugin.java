@@ -9,6 +9,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class PaperPlugin extends JavaPlugin {
     private ConnectorClient client;
     private PaperWorldWriter writer;
+    private OpExecutor executor;
 
     @Override
     public void onEnable() {
@@ -26,6 +27,8 @@ public final class PaperPlugin extends JavaPlugin {
             return;
         }
         writer = new PaperWorldWriter(getServer().getWorlds().get(0));
+        executor = new OpExecutor(writer, new SnapshotRing(8),
+            new TemplateStore(getDataFolder().toPath().resolve("templates")));
         WatermarkStore watermarks = new WatermarkStore(getDataFolder().toPath().resolve("watermarks.json"));
         client = new ConnectorClient(
             java.net.URI.create(url), adapterId, token,
@@ -46,32 +49,7 @@ public final class PaperPlugin extends JavaPlugin {
 
     private void executeOp(String sessionId, JsonNode op) {
         long seq = op.path("seq").asLong();
-        try {
-            String type = op.path("type").asText();
-            JsonNode payload = op.path("payload");
-            boolean ok = switch (type) {
-                case "fill_box" -> fillBox(payload);
-                case "set_block" -> setBlock(payload);
-                default -> true; // clone/paste/clear/save handled by later tasks
-            };
-            client.sendAck(sessionId, seq, ok ? "applied" : "rejected", ok ? null : "write_failed");
-        } catch (RuntimeException e) {
-            client.sendAck(sessionId, seq, "rejected", e.getClass().getSimpleName());
-        }
-    }
-
-    private boolean fillBox(JsonNode payload) {
-        JsonNode min = payload.path("box").path("min");
-        JsonNode max = payload.path("box").path("max");
-        return writer.fillBox(
-            min.get(0).asInt(), min.get(1).asInt(), min.get(2).asInt(),
-            max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
-            payload.path("block").asText()) > 0;
-    }
-
-    private boolean setBlock(JsonNode payload) {
-        JsonNode pos = payload.path("pos");
-        return writer.setBlock(pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt(),
-            payload.path("block").asText());
+        OpExecutor.Outcome outcome = executor.apply(op);
+        client.sendAck(sessionId, seq, outcome.ok() ? "applied" : "rejected", outcome.reason());
     }
 }

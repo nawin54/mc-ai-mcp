@@ -13,6 +13,12 @@ type Result = { ok: true; value: any } | { ok: false; error: string; code: strin
 const BULK = new Set(["fill_box", "clone_region", "paste_template", "clear_foundation"]);
 const quota = new Map<string, number>(); // sessionId -> set_block count (process-local; resets on restart, acceptable v1)
 
+export const TEMPLATES = new Map<string, true>();
+
+export function registerTemplate(name: string): void {
+  TEMPLATES.set(name, true);
+}
+
 export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   let def;
   try { def = getTool(tool); } catch { return { ok: false, error: "unknown tool", code: "unknown_tool" }; }
@@ -27,11 +33,12 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   if (s.state !== "active") return { ok: false, error: "session is not active", code: "session_inactive" };
   ctx.sessions.expireStale(ctx.now);
 
-  if (BULK.has(tool) && v.box) {
-    if (!ctx.sessions.contains(s, v.box)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
+  if (BULK.has(tool)) {
+    const b = v.box ?? v.region ?? v.src;
+    if (b && !ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
   }
   if (tool === "fill_box" || tool === "clone_region" || tool === "clear_foundation" || tool === "paste_template") {
-    const b = v.box ?? v.src;
+    const b = v.box ?? v.region ?? v.src;
     if (b) {
       const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
       if (n > ctx.config.bulkOpsPerCall) return { ok: false, error: "op too large; split the call", code: "op_too_large" };
@@ -46,4 +53,4 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   return { ok: true, value: v };
 }
 
-function templateExists(_name: string): boolean { return true; } // wired to template store in Task 12; Phase 0 mock accepts all
+function templateExists(name: string): boolean { return TEMPLATES.has(name); }

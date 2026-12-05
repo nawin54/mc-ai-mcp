@@ -1,0 +1,249 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { MockAdapter } from "./adapters/mockAdapter.js";
+import { startServer } from "./server.js";
+
+const AUTH = "contract-token";
+const ADAPTER_TOKEN = "contract-adapter-secret";
+
+type RunningServer = Awaited<ReturnType<typeof startServer>>;
+
+let srv: RunningServer;
+let adapter: MockAdapter;
+let client: Client;
+let originX = 0;
+
+async function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error("timeout waiting for condition");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+async function call(name: string, args: Record<string, unknown>): Promise<any> {
+  const r: any = await client.callTool({ name, arguments: args });
+  const body = JSON.parse(r.content?.[0]?.text ?? "{}");
+  if (r.isError) throw new Error(`tool ${name} failed: ${body.error ?? ""} [${body.code ?? ""}]`);
+  return body;
+}
+
+async function expectErr(name: string, args: Record<string, unknown>, needle: string): Promise<void> {
+  try {
+    await call(name, args);
+  } catch (e: any) {
+    expect(String(e.message)).toContain(needle);
+    return;
+  }
+  throw new Error(`expected tool ${name} to fail with ${needle}`);
+}
+
+async function newSession(label: string): Promise<string> {
+  const origin = [originX, 0, 0];
+  originX += 16;
+  const s = await call("session_start", { name: label, origin, rotation: 0, extent: { dx: 8, dy: 4, dz: 8 } });
+  return s.id;
+}
+
+async function depthOf(sid: string): Promise<number> {
+  const st = await call("get_status", { session_id: sid });
+  return st.queue?.find((q: any) => q.session_id === sid)?.depth ?? -1;
+}
+
+async function poll0(sid: string): Promise<void> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 2000) {
+    if ((await depthOf(sid)) === 0) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("queue did not drain");
+}
+
+function originOf(sid: string): number {
+  const entries = [...(srv.sessions as any).sessions?.values?.() ?? []] as any[];
+  const s = entries.find((x: any) => x.id === sid);
+  return s ? s.origin[0] : 0;
+}
+
+beforeAll(async () => {
+  srv = await startServer({
+    mcpPort: 0,
+    authTokens: [AUTH],
+    adapterTokens: { "paper-1": ADAPTER_TOKEN },
+    dbPath: ":memory:",
+    limits: { fineEditMaxCalls: 2, bulkOpsPerCall: 256 },
+  });
+  adapter = new MockAdapter({ url: `ws://127.0.0.1:${srv.port}/adapter`, adapterId: "paper-1", token: ADAPTER_TOKEN });
+  await adapter.start();
+  await waitFor(() => srv.hub.isOnline("paper-1"));
+  const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${srv.port}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${AUTH}` } },
+  });
+  client = new Client({ name: "contract", version: "0.0.0" });
+  await client.connect(transport);
+}, 15000);
+
+afterAll(async () => {
+  await client?.close().catch(() => undefined);
+  await adapter?.stop().catch(() => undefined);
+  await srv?.close().catch(() => undefined);
+}, 15000);
+
+describe("14-tool contract suite", () => {
+  it("session_start returns a session; overlapping start rejected", async () => {
+    const sid = await newSession("start");
+    expect(sid).toBeTruthy();
+    const x = originOf(sid);
+    await expectErr(
+      "session_start",
+      { name: "overlap", origin: [x, 0, 0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 } },
+      "overlap",
+    );
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("session_end then fill_box -> session_inactive", async () => {
+    const sid = await newSession("end");
+    const x = originOf(sid);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+    await expectErr(
+      "fill_box",
+      { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" },
+      "session is not active",
+    );
+  }, 15000);
+
+  it("get_status lists active session then empty after end", async () => {
+    const sid = await newSession("status");
+    const st = await call("get_status", { session_id: sid });
+    expect(st.sessions.some((s: any) => s.id === sid)).toBe(true);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+    const st2 = await call("get_status", {});
+    expect(st2.sessions.some((s: any) => s.id === sid)).toBe(false);
+  }, 15000);
+
+  it("fill_box floor then get_heightmap returns 8x8 lines", async () => {
+    const sid = await newSession("hm");
+    const x = originOf(sid);
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 0, 7] }, block: "minecraft:stone" });
+    await poll0(sid);
+    const hm = await call("get_heightmap", { session_id: sid });
+    expect(hm.lines).toHaveLength(8);
+    for (const line of hm.lines) expect(line).toHaveLength(8);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("fill_box returns ticket and applies; outside extent rejected", async () => {
+    const sid = await newSession("fill");
+    const x = originOf(sid);
+    const before = adapter.world.size;
+    const fill = await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" });
+    expect(fill.ticket_id).toBeTruthy();
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 4);
+    await expectErr(
+      "fill_box",
+      { session_id: sid, box: { min: [x, 0, 0], max: [x + 8, 0, 0] }, block: "minecraft:stone" },
+      "out_of_extent",
+    );
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("set_block allows 2 then fine_edit_quota", async () => {
+    const sid = await newSession("quota");
+    const x = originOf(sid);
+    await call("set_block", { session_id: sid, pos: [x, 0, 0], block: "minecraft:stone" });
+    await call("set_block", { session_id: sid, pos: [x + 1, 0, 0], block: "minecraft:stone" });
+    await expectErr("set_block", { session_id: sid, pos: [x + 2, 0, 0], block: "minecraft:stone" }, "fine_edit_quota");
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("clone_region copies blocks; mirror accepted", async () => {
+    const sid = await newSession("clone");
+    const x = originOf(sid);
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" });
+    await poll0(sid);
+    const before = adapter.world.size;
+    await call("clone_region", {
+      session_id: sid,
+      src: { min: [x, 0, 0], max: [x + 1, 0, 1] },
+      dst: [x + 4, 0, 0],
+      mirror: "x",
+    });
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 4);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("save_template + list_templates + paste twice + unknown template rejected", async () => {
+    const sid = await newSession("tpl");
+    const x = originOf(sid);
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" });
+    await poll0(sid);
+    await call("save_template", { session_id: sid, name: "shed", region: { min: [x, 0, 0], max: [x + 1, 0, 1] } });
+    const list = await call("list_templates", {});
+    expect(list.templates).toContain("shed");
+    const before = adapter.world.size;
+    await call("paste_template", { session_id: sid, template: "shed", anchor: [x, 0, 2] });
+    await poll0(sid);
+    await call("paste_template", { session_id: sid, template: "shed", anchor: [x + 4, 0, 2] });
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 8);
+    await expectErr("paste_template", { session_id: sid, template: "nope", anchor: [x, 0, 4] }, "unknown template");
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 20000);
+
+  it("clear_foundation applies in extent; outside rejected", async () => {
+    const sid = await newSession("clear");
+    const x = originOf(sid);
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 3, 0, 3] }, block: "minecraft:stone" });
+    await poll0(sid);
+    const p = await call("clear_foundation", { session_id: sid, region: { min: [x, 0, 0], max: [x + 3, 0, 3] }, depth: 2 });
+    expect(p.ticket_id).toBeTruthy();
+    await poll0(sid);
+    await expectErr(
+      "clear_foundation",
+      { session_id: sid, region: { min: [x, 0, 0], max: [x + 9, 0, 0] }, depth: 1 },
+      "out_of_extent",
+    );
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("queue_control pause/resume/cancel", async () => {
+    const sid = await newSession("qc");
+    const x = originOf(sid);
+    expect((await call("queue_control", { session_id: sid, action: "pause" })).state).toBe("pause");
+    expect((await call("queue_control", { session_id: sid, action: "resume" })).state).toBe("resume");
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" });
+    await call("queue_control", { session_id: sid, action: "cancel" });
+    expect(await depthOf(sid)).toBe(0);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("undo_last restores blocks", async () => {
+    const sid = await newSession("undo");
+    const x = originOf(sid);
+    const before = adapter.world.size;
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" });
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 4);
+    await call("undo_last", { session_id: sid });
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("capture_view heightmap text; topdown_png falls back without throwing", async () => {
+    const sid = await newSession("view");
+    const x = originOf(sid);
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 0, 7] }, block: "minecraft:stone" });
+    await poll0(sid);
+    const hm = await call("capture_view", { session_id: sid, mode: "heightmap" });
+    expect(Array.isArray(hm.lines)).toBe(true);
+    const png = await call("capture_view", { session_id: sid, mode: "topdown_png" });
+    expect(String(png.fallback ?? "")).toContain("unsupported");
+    expect(Array.isArray(png.lines)).toBe(true);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+});

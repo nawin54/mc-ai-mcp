@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { SessionManager } from "../sessions/manager.js";
 import { OpQueue } from "../queue/opQueue.js";
-import { validateCall } from "./layer1.js";
+import { validateCall, registerTemplate } from "./layer1.js";
 
 const setup = () => {
   const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
@@ -40,9 +40,12 @@ describe("layer1", () => {
     const r = validateCall("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [15,64,15] }, block: "minecraft:stone" }, { sessions, queue, now: 1, config: { ...config, bulkOpsPerCall: 10 } });
     expect(r).toMatchObject({ ok: false, code: "op_too_large" });
   });
-  it("accepts paste_template while the template store is stubbed open", () => {
+  it("accepts paste_template for a registered template; rejects unknown", () => {
     const { sessions, queue, s, config } = setup();
+    registerTemplate("dorm-wing");
     const r = validateCall("paste_template", { session_id: s.id, template: "dorm-wing", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
     expect(r.ok).toBe(true);
+    const r2 = validateCall("paste_template", { session_id: s.id, template: "nope", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
+    expect(r2).toMatchObject({ ok: false, code: "unknown_template" });
   });
 });

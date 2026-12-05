@@ -1,4 +1,4 @@
-import { validateCall } from "../validation/layer1.js";
+import { validateCall, registerTemplate, TEMPLATES } from "../validation/layer1.js";
 import type { Ctx } from "../validation/layer1.js";
 
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
@@ -34,6 +34,8 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     if (r.value.action === "cancel") ctx.queue.cancelAll(r.value.session_id);
     return { state: r.value.action };
   }
+  if (name === "list_templates") return { templates: [...TEMPLATES.keys()] };
+  if (name === "save_template") registerTemplate(r.value.name);
   const op = ctx.queue.enqueue(r.value.session_id, name, r.value);
   return { ticket_id: `${r.value.session_id}:${op.seq}`, seq: op.seq };
 }

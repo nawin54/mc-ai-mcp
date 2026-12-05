@@ -2,108 +2,127 @@
 
 **English** · [Read this in Thai](README.th.md)
 
-> MCP-first world-building bridge for Minecraft — AI agents (Claude, Codex, Qoder, any MCP host) build large structures through guarded MCP tools on **Paper/Purpur**, **Fabric**, **NeoForge**, and **Bedrock (BDS)**.
+> MCP-first world-building bridge for Minecraft. AI agents (Claude, Codex, Cursor, Qoder, any MCP host) build large structures through 14 guarded MCP tools. Version **0.2.0** adds a plugin-only easy install.
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
-**Phase 1 MVP (v0.1.0)** ships the full control plane + Paper data plane, validated end-to-end on a real Paper 1.21.1 server: a house was built through MCP tools, TPS held ~20.0 under load, and a `kill -9` mid-build resumed from the server watermark.
-
 ---
 
-## Architecture
+## Choose your mode (30 seconds)
+
+| You have... | Use | How |
+|---|---|---|
+| A Paper/Purpur 1.21.x server and an AI app that speaks MCP | **Embedded (easiest)** | Drop the plugin in, type `/aibuild setup` in-game, paste the printed JSON into your AI app |
+| A server where no outside AI can connect (no inbound ports), but outbound internet works | **Direct-AI (opt-in)** | `/aibuild ai mode direct` then set `base_url`, `api_key`, `model`; build with `/aibuild build "..."` |
+| Many servers, or you want AI keys to never touch any game server | **Broker (advanced)** | Run the small MCP server separately; plugins dial out to it |
+
+All three modes can run side by side. Bedrock (BDS) always needs the broker/bridge because Bedrock scripts cannot listen on a port.
+
+## Easy install (plugin only)
+
+1. Download `mc-ai-mcp-paper-0.2.0.jar` from [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
+2. Start Paper once with embedded mode enabled:
+   `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
+   (open TCP port **8877** if the AI app runs on another machine).
+3. Join the game as an admin and run `/aibuild setup`. It prints:
+   - the MCP endpoint URL and LAN candidates,
+   - a ready-to-paste JSON block with the bearer token,
+   - `/aibuild setup rotate` to invalidate the old token instantly.
+4. Paste the JSON into your MCP client (see [MCP JSON examples](#mcp-json-examples)) and start building with the 14 tools.
+
+### Which URL goes in the JSON?
+
+Use the **same address players use to join the game**, with port 8877:
+`http://YOUR-SERVER-ADDRESS:8877/mcp`
+
+- Same machine as the AI app: `http://127.0.0.1:8877/mcp`
+- Domain with SRV record: the domain still works, port stays 8877
+- Behind BungeeCord/Velocity: use the real host of the plugin server, not the proxy
+- `curl http://YOUR-SERVER-ADDRESS:8877/health` from the AI machine should return `{"ok":true}`
+
+## Direct-AI mode (opt-in, in-game settings)
+
+For hosts where nothing outside can reach the server (for example managed free hosts without port openings), but the server itself can make outbound HTTPS requests:
 
 ```
-AI / Agent Host (LLM, API key, model, effort)      <- keys never leave this layer
-        │ MCP protocol (Streamable HTTP, bearer)
-        ▼
-MCP Server (Node 22 + SQLite)                      <- control plane: 14 tools,
-        │ WebSocket (adapters dial out)               sessions, op queue, guardrails
-        ▼
-World Adapter (data plane)                         <- writes blocks, dual budget,
-  Paper/Purpur │ Fabric* │ NeoForge* │ Bedrock*      snapshot/undo, watermark resume
+/aibuild ai mode direct
+/aibuild ai base_url https://api.your-provider.example/v1
+/aibuild ai api_key sk-...        (echo is masked; stored in plugins/mc-ai-mcp/config.properties)
+/aibuild ai model your-model
+/aibuild ai effort med            (off|low|med|high|max)
+/aibuild build "build a 10x10 stone hut with a door"
 ```
 
-- **MCP Server never calls an LLM.** `base_url` / `api_key` / `model` / `effort` live on the agent host; the game only ever sees throwaway per-server tokens.
-- **Two-layer guardrails:** every tool call is validated server-side (schema, session, extent, quotas, rate) *and* re-validated adapter-side (bounds, budget, physics-off writes).
-- **Bulk rule:** agents build with `fill_box` / `clone_region` / `paste_template`. `set_block` is a quota-capped fine-edit tool.
+Warnings by design: the API key is stored **in plaintext** in `plugins/mc-ai-mcp/config.properties` (admin-only file). Prefer Embedded or Broker mode when possible. If the host blocks outbound internet too, no direct mode can work.
+
+## MCP JSON examples
+
+Native HTTP (Cursor / VS Code / Claude Code and other HTTP-capable hosts):
+
+```json
+{"mcpServers":{"mc-ai-mcp":{"type":"http","url":"http://YOUR-SERVER-ADDRESS:8877/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
+```
+
+Universal `command+args` form (any client that supports stdio servers), token inline:
+
+```json
+{"mcpServers":{"mc-ai-mcp":{"command":"node","args":["%LOCALAPPDATA%\\mc-ai-mcp\\mcp-bridge.mjs","--url","http://YOUR-SERVER-ADDRESS:8877/mcp","--token","TOKEN"]}}}
+```
+
+Token-file variant (keeps the token out of process listings): pass `--token-file path\to\token.txt`; the bridge also accepts the `MCP_TOKEN` env var. See `mcp.json.example`, `mcp.stdio.example`, `mcp.stdio.tokenfile.example`.
+
+## Advanced: broker mode (multi-server)
+
+```bash
+npm ci
+(cd mcp-server && npx tsc -p tsconfig.json)
+MCP_PORT=8876 MCP_AUTH_TOKENS=<agent-token> ADAPTER_TOKENS='{"paper-1":"<adapter-token>"}' node mcp-server/dist/server.js
+# per game server:
+MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-token> MC_AI_ADAPTER_ID=paper-1 ...
+```
+
+Or `docker compose up`. Agents connect to `http://<broker>:8876/mcp`. In this mode the AI key never touches any game server.
 
 ## MCP tools (14)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
-| Building | `fill_box`, `clone_region`, `paste_template`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota) |
-| Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir` / `heightmap`, `topdown_png` = Java Phase 4) |
+| Building | `fill_box`, `clone_region`, `paste_template`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512) |
+| Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir`, `heightmap`; `topdown_png` = Phase 4) |
 
-## Quickstart (Paper)
-
-1. **Run the broker** (any Node 22 host):
-
-   ```bash
-   npm ci
-   (cd mcp-server && npx tsc -p tsconfig.json)
-   MCP_PORT=8876 MCP_AUTH_TOKENS=<agent-token> \
-   ADAPTER_TOKENS='{"paper-1":"<adapter-token>"}' \
-   node mcp-server/dist/server.js
-   ```
-
-   or `docker compose up` (see `docker-compose.yml`, `.env.example`).
-
-2. **Install the plugin** — download `mc-ai-mcp-paper-0.1.0.jar` from the [v0.1.0 release](https://github.com/nawin54/mc-ai-mcp/releases/tag/v0.1.0) into `plugins/`, start Paper 1.21.x with:
-
-   ```bash
-   MC_AI_CONNECTOR_URL=ws://127.0.0.1:8876/adapter \
-   MC_AI_ADAPTER_TOKEN=<adapter-token> MC_AI_ADAPTER_ID=paper-1 \
-   java -Xmx2G -jar paper.jar nogui
-   ```
-
-   Expect `[mc-ai-mcp] mc-ai-mcp adapter connected as paper-1`.
-
-3. **Connect your agent host** to `http://<broker>:8876/mcp` with `Authorization: Bearer <agent-token>` (Streamable HTTP MCP). Then call `session_start` → `fill_box` → `get_heightmap` → `session_end`.
-
-Config precedence: **env > config file** (`plugins/mc-ai-mcp/config.properties`); the adapter token is env-only and is never read from files. In-game `/aibuild` panel is admin-only (`mc-ai-mcp.admin`).
+Bulk rule: `fill_box` / `clone_region` / `paste_template`; `set_block` is a fine-edit tool with a hard quota. Two guardrail layers (tool router + world adapter) enforce extents, quotas, and budgets.
 
 ## Build & test
 
 ```bash
-npm test                              # 42 JS tests (schemas, sessions, queue, guardrails, hub, e2e)
-bash ./gradlew build --no-daemon      # java core + paper adapter (+ shadow fat jar)
-bash ./gradlew :java:platform-paper:shadowJar   # plugins/mc-ai-mcp jar
+npm test                                        # 45 JS tests (incl. stdio bridge)
+bash ./gradlew build --no-daemon                # Java core + Paper adapter
+bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
 ```
 
-## Phase 1 exit-gate evidence (real runtime)
+## Evidence (real runtime)
 
-| Gate | Result |
-|---|---|
-| House via MCP | `shed` template = **374 real blocks** (200 stone bricks, 105 planks, 4 torches) |
-| TPS soak (10 min, 3 builds) | 60 samples, **TPS ≈ 20.0**, MSPT ≈ 0.13 |
-| `kill -9` resume | reconnect in 24 s → queue drained → **98 replayed stone blocks** at far pad |
-| Guardrails | `out_of_extent` + `fine_edit_quota` enforced |
-| Secret audit | gitleaks full history (65 commits): **no leaks**; GitHub push protection **enabled** |
-| Release | v0.1.0, repo **public** |
+- v0.1.0 gate on Paper 1.21.1: house = 374 real blocks; TPS ~20.0 (60 samples, 10 min); `kill -9` resume replayed 98 blocks; guards enforced; gitleaks clean.
+- v0.2.0 embedded mode: JSON-RPC `initialize/tools/list/tools/call` on `:8877` with no broker; a real fill placed 64 stone blocks in-world; live token rotation; direct-AI plan path covered by fake-provider tests that end in real queued/applied ops.
 
-Runbook: [`docs/runbooks/phase1-gate.md`](docs/runbooks/phase1-gate.md) · Design: [`docs/specs/2026-12-05-mc-ai-mcp-design.md`](docs/specs/2026-12-05-mc-ai-mcp-design.md)
+See `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, and `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`.
 
 ## Roadmap
 
-- **Phase 2** — large builds: module templates, bigger extents, soak/stress matrix.
-- **Phase 3** — Fabric + NeoForge adapters (`*.jar`, same core journal/queue) — *assets will be attached to their own releases; not yet built.*
-- **Phase 4** — Bedrock BDS adapter (`.mcaddon` behavior pack + WS bridge) and Java-only `topdown_png` vision — *not yet built; `.mcaddon` will be attached when Phase 4 ships.*
-
-> Release assets in v0.1.0: **Paper plugin jar only**. Fabric/NeoForge jars and the Bedrock `.mcaddon` are **Phase 3/4 deliverables** and are intentionally not attached yet — no placeholder binaries.
+Phase 2 large-build soak/templates reuse; Phase 3 Fabric + NeoForge (reuse the Java core and embedded endpoint); Phase 4 Bedrock BDS adapter, one-click bridge script, and `topdown_png`.
 
 ## Security
 
-- AI provider keys live **only** on the agent host (env/keychain). Never in-game, never in this repo.
-- Game adapters hold a scoped, rotatable broker token (env-only); Bedrock will use BDS server-admin variables.
-- Repo hygiene: gitleaks pre-commit + CI, GitHub Secret Scanning + Push Protection, Apache-2.0 SPDX files, and `.agent/` (AHP) journaling with hash-chained, secret-free handoffs.
+- Embedded and broker modes: the AI key stays with the AI app. Games hold only scoped broker tokens (env-only) or an auto-generated embedded token (rotatable).
+- Direct-AI mode (opt-in): key in the plugin config file, plaintext, masked in chat, never logged — documented risk, admin-only commands.
+- Repo hygiene: gitleaks in pre-commit and CI, GitHub secret scanning + push protection, Apache-2.0 SPDX files.
 
 ## Contributing
 
-Contributions are welcome under **DCO** (`git commit -s`). See `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and `SECURITY.md`.
+DCO sign-off required (`git commit -s`). See `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`.
 
 ## License & disclaimer
 
-Apache-2.0 — see `LICENSE` / `NOTICE`.
-Not affiliated with, endorsed by, or sponsored by Mojang Studios or Microsoft. “Minecraft” is a trademark of Mojang Studios. No Minecraft game assets are distributed in this repository.
+Apache-2.0. Not affiliated with Mojang Studios or Microsoft. "Minecraft" is a trademark of Mojang Studios. No game assets are distributed in this repository.

@@ -2,108 +2,127 @@
 
 **ภาษาไทย** · [Read this in English](README.md)
 
-> สะพานสร้างโลก Minecraft แบบ **MCP-first** — ให้ AI agent (Claude, Codex, Qoder หรือ MCP host ใดก็ได้) สร้างสิ่งก่อสร้างขนาดใหญ่ผ่าน MCP tools ที่มี guardrail ครบ รองรับ **Paper/Purpur**, **Fabric**, **NeoForge** และ **Bedrock (BDS)**
+> สะพานสร้างโลก Minecraft แบบ MCP-first — ให้ AI agent (Claude, Codex, Cursor, Qoder หรือ MCP host ใด ๆ) สร้างสิ่งก่อสร้างใหญ่ผ่าน 14 MCP tools ที่มี guardrail ครบ เวอร์ชัน **0.2.0** เพิ่มโหมดติดตั้งง่ายแบบ "ปลั๊กอินตัวเดียว"
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
-**Phase 1 MVP (v0.1.0)** มาพร้อม control plane เต็ม + data plane ฝั่ง Paper — ผ่านการทดสอบจริงบน Paper 1.21.1: สร้างบ้านผ่าน MCP tools สำเร็จ, TPS ทรงตัว ~20.0 ระหว่างใช้งาน, และ `kill -9` กลางการวางแล้วระบบ resume จาก watermark เอง
-
 ---
 
-## สถาปัตยกรรม
+## เลือกโหมดของคุณ (30 วินาที)
+
+| คุณมี... | ใช้โหมด | วิธี |
+|---|---|---|
+| เซิร์ฟเวอร์ Paper/Purpur 1.21.x + แอป AI ที่รองรับ MCP | **Embedded (ง่ายสุด)** | วางปลั๊กอิน → ในเกมพิมพ์ `/aibuild setup` → แปะ JSON ที่ได้ลงแอป AI |
+| เซิร์ฟเวอร์ที่ AI ภายนอกเข้าไม่ถึง (ไม่มี inbound) แต่เซิร์ฟเวอร์ออกเน็ตได้ | **Direct-AI (opt-in)** | `/aibuild ai mode direct` แล้วตั้ง `base_url`, `api_key`, `model` → `/aibuild build "..."` |
+| หลายเซิร์ฟเวอร์ หรืออยากให้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย | **Broker (ขั้นสูง)** | รัน MCP server แยก; ปลั๊กอิน dial-out ไปหา |
+
+ใช้ร่วมกันได้ทั้ง 3 โหมด — Bedrock (BDS) ยังต้องใช้ broker/bridge เสมอ เพราะ script เปิดพอร์ตเองไม่ได้
+
+## ติดตั้งง่าย (ปลั๊กอินตัวเดียว)
+
+1. ดาวน์โหลด `mc-ai-mcp-paper-0.2.0.jar` จาก [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
+2. เริ่ม Paper ครั้งแรกด้วยโหมด embedded:
+   `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
+   (เปิดพอร์ต TCP **8877** หากแอป AI อยู่คนละเครื่อง)
+3. เข้าเกมด้วยสิทธิ์แอดมิน พิมพ์ `/aibuild setup` จะได้:
+   - URL ของ MCP endpoint + ตัวเลือก LAN
+   - JSON พร้อม token สำหรับแปะในแอป AI
+   - `/aibuild setup rotate` เพื่อเปลี่ยนกุญแจ (ของเก่าใช้ไม่ได้ทันที)
+4. แปะ JSON ใน MCP client (ดูตัวอย่างด้านล่าง) แล้วเริ่มสั่งสร้างด้วย 14 tools
+
+### URL ใน JSON ใช้อะไร?
+
+ใช้ **ที่อยู่เดียวกับที่ผู้เล่นใช้เข้าเกม** แต่พอร์ตเป็น 8877:
+`http://ที่อยู่เซิร์ฟเวอร์:8877/mcp`
+
+- AI อยู่เครื่องเดียวกับเซิร์ฟเวอร์: `http://127.0.0.1:8877/mcp`
+- โดเมนแบบมี SRV: ใช้โดเมนเดิมได้ แต่พอร์ต HTTP ยังเป็น 8877
+- หลัง BungeeCord/Velocity: ใช้โฮสต์จริงของเครื่องที่ลงปลั๊กอิน ไม่ใช่ proxy
+- จากเครื่อง AI ลอง `curl http://ที่อยู่เซิร์ฟเวอร์:8877/health` ต้องได้ `{"ok":true}`
+
+## Direct-AI mode (opt-in ตั้งค่าในเกม)
+
+สำหรับ host ที่ไม่มีใครต่อเข้ามาได้ (เช่น free host ที่ไม่ให้เปิดพอร์ต) แต่เซิร์ฟเวอร์ออก HTTPS ได้:
 
 ```
-AI / Agent Host (LLM, api_key, model, effort)      <- กุญแจอยู่ชั้นนี้เท่านั้น
-        │ MCP protocol (Streamable HTTP + bearer)
-        ▼
-MCP Server (Node 22 + SQLite)                      <- control plane: 14 tools,
-        │ WebSocket (adapter ต่อออก)                 session, คิว, guardrail ชั้น 1
-        ▼
-World Adapter (data plane)                         <- เขียนบล็อกจริง, dual budget,
-  Paper/Purpur │ Fabric* │ NeoForge* │ Bedrock*      snapshot/undo, watermark resume
+/aibuild ai mode direct
+/aibuild ai base_url https://api.provider.example/v1
+/aibuild ai api_key sk-...        (echo แบบ masked; เก็บใน plugins/mc-ai-mcp/config.properties)
+/aibuild ai model ชื่อโมเดล
+/aibuild ai effort med            (off|low|med|high|max)
+/aibuild build "สร้างบ้านหิน 10x10 มีประตู"
 ```
 
-- **MCP Server ไม่เรียก LLM เอง** — `base_url` / `api_key` / `model` / `effort` อยู่ฝั่ง agent host; ตัวเกมถือแค่ token ชั่วคราวต่อเซิร์ฟเวอร์
-- **Guardrail สองชั้น:** ตรวจทุก tool call ที่ server (schema, session, extent, quota, rate limit) + ตรวจซ้ำที่ adapter (bounds, budget, เขียนแบบ physics-off)
-- **กฎ bulk:** AI ต้องใช้ `fill_box` / `clone_region` / `paste_template` เป็นหลัก; `set_block` เป็น fine-edit ที่มีโควตา
+คำเตือนโดยดีไซน์: กุญแจถูกเก็บ **plaintext** ในไฟล์ config ของปลั๊กอิน (ไฟล์เฉพาะแอดมิน) — แนะนำ Embedded/Broker เมื่อทำได้; ถ้า host บล็อค outbound ด้วย จะใช้ direct mode ไม่ได้เลย
+
+## ตัวอย่าง MCP JSON
+
+Native HTTP (Cursor / VS Code / Claude Code และ host ที่รองรับ HTTP):
+
+```json
+{"mcpServers":{"mc-ai-mcp":{"type":"http","url":"http://ที่อยู่เซิร์ฟเวอร์:8877/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
+```
+
+Universal command+args (client ที่รองรับ stdio) token inline:
+
+```json
+{"mcpServers":{"mc-ai-mcp":{"command":"node","args":["%LOCALAPPDATA%\\mc-ai-mcp\\mcp-bridge.mjs","--url","http://ที่อยู่เซิร์ฟเวอร์:8877/mcp","--token","TOKEN"]}}}
+```
+
+แบบ token-file (token ไม่โผล่ใน process list): `--token-file path\to\token.txt`; bridge รับ env `MCP_TOKEN` ด้วย — ดูไฟล์ `mcp.json.example`, `mcp.stdio.example`, `mcp.stdio.tokenfile.example`
+
+## โหมดขั้นสูง: Broker (หลายเซิร์ฟเวอร์)
+
+```bash
+npm ci
+(cd mcp-server && npx tsc -p tsconfig.json)
+MCP_PORT=8876 MCP_AUTH_TOKENS=<agent-token> ADAPTER_TOKENS='{"paper-1":"<adapter-token>"}' node mcp-server/dist/server.js
+# ฝั่งเกม:
+MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-token> MC_AI_ADAPTER_ID=paper-1 ...
+```
+
+หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`; กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
 ## MCP tools (14 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
-| Building | `fill_box`, `clone_region`, `paste_template`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา) |
-| Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir` / `heightmap`; `topdown_png` = Java Phase 4) |
+| Building | `fill_box`, `clone_region`, `paste_template`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512) |
+| Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir`, `heightmap`; `topdown_png` = Phase 4) |
 
-## เริ่มต้นเร็ว (Paper)
-
-1. **รัน broker** (เครื่องไหนก็ได้ที่มี Node 22):
-
-   ```bash
-   npm ci
-   (cd mcp-server && npx tsc -p tsconfig.json)
-   MCP_PORT=8876 MCP_AUTH_TOKENS=<agent-token> \
-   ADAPTER_TOKENS='{"paper-1":"<adapter-token>"}' \
-   node mcp-server/dist/server.js
-   ```
-
-   หรือใช้ `docker compose up` (ดู `docker-compose.yml`, `.env.example`)
-
-2. **ติดตั้งปลั๊กอิน** — ดาวน์โหลด `mc-ai-mcp-paper-0.1.0.jar` จาก [release v0.1.0](https://github.com/nawin54/mc-ai-mcp/releases/tag/v0.1.0) ไปไว้ใน `plugins/` แล้วเริ่ม Paper 1.21.x ด้วย:
-
-   ```bash
-   MC_AI_CONNECTOR_URL=ws://127.0.0.1:8876/adapter \
-   MC_AI_ADAPTER_TOKEN=<adapter-token> MC_AI_ADAPTER_ID=paper-1 \
-   java -Xmx2G -jar paper.jar nogui
-   ```
-
-   ต้องเห็น log `[mc-ai-mcp] mc-ai-mcp adapter connected as paper-1`
-
-3. **เชื่อม agent host** ไปที่ `http://<broker>:8876/mcp` แนบ `Authorization: Bearer <agent-token>` (Streamable HTTP MCP) แล้วเรียก `session_start` → `fill_box` → `get_heightmap` → `session_end`
-
-ลำดับ config: **env > ไฟล์ config** (`plugins/mc-ai-mcp/config.properties`); adapter token รับจาก env เท่านั้น ห้ามอยู่ในไฟล์; คำสั่ง `/aibuild` ในเกมเป็น admin-only (`mc-ai-mcp.admin`)
+กฎ bulk: ใช้ `fill_box`/`clone_region`/`paste_template` เป็นหลัก; `set_block` เป็น fine-edit มีโควต้าแข็ง — guardrail สองชั้น (router + adapter) บังคับ extent/quota/budget
 
 ## Build & test
 
 ```bash
-npm test                                        # 42 เทสต์ JS
-bash ./gradlew build --no-daemon                # java core + paper adapter (+ shadow jar)
+npm test                                        # 45 เทสต์ JS (รวม stdio bridge)
+bash ./gradlew build --no-daemon                # Java core + Paper adapter
 bash ./gradlew :java:platform-paper:shadowJar   # jar สำหรับ plugins/
 ```
 
-## หลักฐาน Phase 1 exit gate (รันจริง)
+## หลักฐาน (รันจริง)
 
-| เกณฑ์ | ผลลัพธ์ |
-|---|---|
-| สร้างบ้านผ่าน MCP | template `shed` = **374 บล็อกจริง** (stone bricks 200, planks 105, torches 4) |
-| TPS soak (10 นาที, 3 หลัง) | 60 samples, **TPS ≈ 20.0**, MSPT ≈ 0.13 |
-| `kill -9` resume | reconnect 24 วิ → คิวระบายจนหมด → **98 บล็อกที่ replay จริง** ที่ far pad |
-| Guardrails | `out_of_extent` + `fine_edit_quota` บังคับใช้จริง |
-| ตรวจ secret | gitleaks ทั้ง history (65 commits): **ไม่พบ**; เปิด push protection แล้ว |
-| Release | v0.1.0, repo **public** |
+- Gate v0.1.0 บน Paper 1.21.1: บ้าน 374 บล็อกจริง; TPS ~20.0 (60 samples, 10 นาที); `kill -9` แล้ว replay 98 บล็อก; guardrail บังคับจริง; gitleaks ไม่พบ secret
+- v0.2.0 embedded: JSON-RPC `initialize/tools/list/tools/call` บน `:8877` โดยไม่มี broker; fill จริง 64 บล็อก stone ในโลก; rotate token ได้สด; เส้นทาง direct-AI มี fake-provider tests ที่จบด้วย ops เข้า queue/applied จริง
 
-Runbook: [`docs/runbooks/phase1-gate.md`](docs/runbooks/phase1-gate.md) · ดีไซน์: [`docs/specs/2026-12-05-mc-ai-mcp-design.md`](docs/specs/2026-12-05-mc-ai-mcp-design.md)
+ดู `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`
 
 ## Roadmap
 
-- **Phase 2** — งานใหญ่: module/template ระดับใหญ่, extent ใหญ่ขึ้น, ชุด soak/stress
-- **Phase 3** — Fabric + NeoForge adapter (`*.jar` ใช้ core เดียวกัน) — *จะแนบ asset ใน release ของเฟสนั้น; ยังไม่ได้สร้าง*
-- **Phase 4** — Bedrock BDS (`.mcaddon` + WS bridge) และ `topdown_png` เฉพาะ Java — *ยังไม่ได้สร้าง; `.mcaddon` จะแนบเมื่อถึง Phase 4*
-
-> Asset ใน v0.1.0: **มีเฉพาะ Paper plugin jar** — Fabric/NeoForge jar และ `.mcaddon` ของ Bedrock เป็นของ Phase 3/4 โดยตั้งใจ **ไม่แนบไฟล์หลอก**
+Phase 2 large-build soak/templates; Phase 3 Fabric + NeoForge (reuse Java core + embedded endpoint); Phase 4 Bedrock BDS + one-click bridge + `topdown_png`
 
 ## ความปลอดภัย
 
-- API key ของ AI provider อยู่ **เฉพาะฝั่ง agent host** (env/keychain) — ไม่เข้าเกม ไม่เข้า repo นี้
-- Adapter ถือ broker token แบบ scoped/rotatable (env เท่านั้น); Bedrock จะใช้ BDS server-admin variables
-- Repo hygiene: gitleaks pre-commit + CI, GitHub Secret Scanning + Push Protection, ไฟล์ Apache-2.0 SPDX และ `.agent/` (AHP) ที่ journal แบบ hash-chain ไม่มี secret
+- Embedded/Broker: กุญแจ AI อยู่ฝั่งแอป AI; เกมถือเฉพาะ broker token (env) หรือ embedded token ที่สร้างอัตโนมัติ (rotate ได้)
+- Direct-AI (opt-in): กุญแจในไฟล์ config ปลั๊กอิน (plaintext) — masked ในแชท, ไม่ log, คำสั่งแอดมินเท่านั้น; เป็น tradeoff ที่บันทึกไว้ (ADR-011)
+- Repo hygiene: gitleaks pre-commit + CI, GitHub secret scanning + push protection, ไฟล์ SPDX Apache-2.0
 
 ## ร่วมพัฒนา
 
-ยินดีรับ PR ภายใต้ **DCO** (`git commit -s`) — ดู `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`
+ใช้ DCO (`git commit -s`) — ดู `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`
 
 ## License & disclaimer
 
-Apache-2.0 — ดู `LICENSE` / `NOTICE`
-ไม่ใช่ผลิตภัณฑ์ทางการของ Mojang Studios หรือ Microsoft; “Minecraft” เป็นเครื่องหมายการค้าของ Mojang Studios และ repo นี้ไม่แจกจ่าย asset ของเกมใด ๆ
+Apache-2.0 — ไม่ใช่ผลิตภัณฑ์ทางการของ Mojang Studios หรือ Microsoft; "Minecraft" เป็นเครื่องหมายการค้าของ Mojang Studios และ repo นี้ไม่แจกจ่าย asset ของเกม

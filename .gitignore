@@ -1,0 +1,41 @@
+# ── Secrets — ห้าม commit เด็ดขาด ─────────────────────────
+.env
+.env.*
+!.env.example
+*.local.*
+*.secrets.*
+config/local/
+*.pem
+*.key
+*.p12
+*.jks
+docker-compose.override.yml
+
+# ── Agent runtime (local only — AHP) ─────────────────────
+.agent/.session
+.agent/.lock
+.agent/tmp/
+.scratch/
+
+# ── Logs / temp ──────────────────────────────────────────
+*.log
+logs/
+tmp/
+
+# ── Node ─────────────────────────────────────────────────
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# ── Java / Gradle ────────────────────────────────────────
+.gradle/
+build/
+out/
+*.class
+
+# ── IDE / OS ─────────────────────────────────────────────
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store

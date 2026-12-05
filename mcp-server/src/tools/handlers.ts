@@ -6,7 +6,30 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
   if (name === "session_start") return ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId: (raw as any).adapter_id ?? "paper-1", now: ctx.now });
   if (name === "session_end") { ctx.queue.cancelAll(r.value.session_id); return ctx.sessions.end(r.value.session_id, r.value.keep_blocks); }
-  if (name === "get_status") return { sessions: ctx.sessions.list() };
+  if (name === "get_status") {
+    const list = ctx.sessions.list();
+    return {
+      sessions: list,
+      queue: list.map((s) => ({ session_id: s.id, depth: ctx.queue.depth(s.id) })),
+      adapters: ctx.hub?.metrics() ?? [],
+    };
+  }
+  if (name === "get_heightmap" || name === "capture_view") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (name === "capture_view" && r.value.mode === "ir") {
+      return {
+        mode: "ir",
+        sessions: ctx.sessions.list().map((x) => ({ id: x.id, name: x.name, depth: ctx.queue.depth(x.id) })),
+        adapters: ctx.hub?.metrics() ?? [],
+      };
+    }
+    if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    const lines = await ctx.hub.requestHeightmap(s.id, s.adapterId);
+    if (name === "capture_view") {
+      return { mode: "heightmap", lines, fallback: r.value.mode === "topdown_png" ? "topdown_png unsupported; returned heightmap" : undefined };
+    }
+    return { lines };
+  }
   if (name === "queue_control") {
     if (r.value.action === "cancel") ctx.queue.cancelAll(r.value.session_id);
     return { state: r.value.action };

@@ -24,7 +24,10 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       };
     }
     if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
-    const lines = await ctx.hub.requestHeightmap(s.id, s.adapterId);
+    const lines = await ctx.hub.requestHeightmap(
+      s.id, s.adapterId, 5000,
+      { minX: s.origin[0], minY: s.origin[1], minZ: s.origin[2], dx: s.extent.dx, dy: s.extent.dy, dz: s.extent.dz },
+    );
     if (name === "capture_view") {
       return { mode: "heightmap", lines, fallback: r.value.mode === "topdown_png" ? "topdown_png unsupported; returned heightmap" : undefined };
     }

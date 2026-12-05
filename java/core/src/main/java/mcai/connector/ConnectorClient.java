@@ -33,6 +33,16 @@ public final class ConnectorClient implements AutoCloseable {
         Map<String, Long> snapshot();
     }
 
+    public interface HeightmapResponder {
+        java.util.List<String> heightmap(int minX, int minZ, int dx, int dz, int maxY);
+    }
+
+    private volatile HeightmapResponder heightmapResponder;
+
+    public void setHeightmapResponder(HeightmapResponder responder) {
+        this.heightmapResponder = responder;
+    }
+
     private final URI url;
     private final String adapterId;
     private final String token;
@@ -212,8 +222,26 @@ public final class ConnectorClient implements AutoCloseable {
                 List<JsonNode> ops = new ArrayList<>();
                 msg.path("ops").forEach(ops::add);
                 handler.onOps(sessionId, ops);
+            } else if ("request_heightmap".equals(kind)) {
+                String requestId = msg.path("requestId").asText();
+                JsonNode b = msg.path("bounds");
+                HeightmapResponder responder = heightmapResponder;
+                List<String> lines = java.util.List.of();
+                if (responder != null && !b.isMissingNode() && !b.isNull()) {
+                    int minY = b.path("minY").asInt();
+                    int maxY = minY + Math.max(1, b.path("dy").asInt(1)) - 1;
+                    lines = responder.heightmap(
+                        b.path("minX").asInt(), b.path("minZ").asInt(),
+                        Math.max(1, b.path("dx").asInt(1)), Math.max(1, b.path("dz").asInt(1)), maxY);
+                }
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "heightmap_result");
+                reply.put("requestId", requestId);
+                var arr = reply.putArray("lines");
+                for (String line : lines) arr.add(line);
+                send(reply.toString());
             }
-            // control / request_heightmap: v1 adapter ignores; server tolerates silence.
         } catch (Exception ignored) {
             // malformed frame: drop; heartbeat will surface liveness.
         }

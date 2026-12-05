@@ -1,0 +1,119 @@
+package mcai.core.control;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+class ToolRouterTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static final class Harness {
+        final SessionRegistry sessions = new SessionRegistry(256, 128, 256, 60_000);
+        final OpJournal journal = new OpJournal();
+        final AtomicInteger applied = new AtomicInteger();
+        final ToolRouter router;
+
+        Harness(int fineEditMax, long bulkCap) {
+            ToolRouter.Applier applier = (sid, op, s) -> {
+                journal.ack(sid, op.seq(), "applied", null);
+                applied.incrementAndGet();
+            };
+            ToolRouter.HeightmapProvider hm = s -> List.of("zz", "zz");
+            router = new ToolRouter(sessions, journal, applier, sid -> { }, hm, () -> 0L, fineEditMax, bulkCap);
+        }
+
+        JsonNode ok(String tool, String json) throws Exception {
+            ToolRouter.Result r = router.handle(tool, MAPPER.readTree(json));
+            if (!r.ok()) throw new AssertionError(tool + " failed: " + r.error() + " [" + r.code() + "]");
+            return r.body();
+        }
+
+        ToolRouter.Result err(String tool, String json) throws Exception {
+            return router.handle(tool, MAPPER.readTree(json));
+        }
+
+        String start(String name, int x) throws Exception {
+            return ok("session_start", "{\"name\":\"" + name + "\",\"origin\":[" + x + ",64,0],\"rotation\":0,"
+                + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}").path("id").asText();
+        }
+    }
+
+    @Test
+    void sessionStartAndOverlap() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        JsonNode s = h.ok("session_start", "{\"name\":\"a\",\"origin\":[0,64,0],\"rotation\":0,\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertNotNull(s.path("id").asText());
+        assertTrue(s.path("capabilities").has("topdown_png"));
+        ToolRouter.Result over = h.err("session_start", "{\"name\":\"b\",\"origin\":[4,64,0],\"rotation\":0,\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertFalse(over.ok());
+        assertEquals("session_overlap", over.code());
+    }
+
+    @Test
+    void fillBoxTicketDrainAndExtentGuard() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode fill = h.ok("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}");
+        assertTrue(fill.path("ticket_id").asText().startsWith(sid));
+        h.router.drain(sid);
+        assertEquals(1, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+        ToolRouter.Result out = h.err("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[9,64,0]},\"block\":\"minecraft:stone\"}");
+        assertEquals("out_of_extent", out.code());
+    }
+
+    @Test
+    void fineEditQuotaEnforced() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        h.ok("set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0],\"block\":\"minecraft:stone\"}");
+        h.ok("set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,0],\"block\":\"minecraft:stone\"}");
+        ToolRouter.Result third = h.err("set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[2,64,0],\"block\":\"minecraft:stone\"}");
+        assertEquals("fine_edit_quota", third.code());
+    }
+
+    @Test
+    void templatesRegisterAndGatePaste() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        h.ok("save_template", "{\"session_id\":\"" + sid + "\",\"name\":\"shed\",\"region\":{\"min\":[0,64,0],\"max\":[1,64,1]}}");
+        assertTrue(h.router.templates().contains("shed"));
+        h.ok("paste_template", "{\"session_id\":\"" + sid + "\",\"template\":\"shed\",\"anchor\":[4,64,4]}");
+        ToolRouter.Result unknown = h.err("paste_template", "{\"session_id\":\"" + sid + "\",\"template\":\"nope\",\"anchor\":[0,64,0]}");
+        assertEquals("unknown_template", unknown.code());
+    }
+
+    @Test
+    void statusQueueControlAndSessionEnd() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode st = h.ok("get_status", "{}");
+        assertEquals(sid, st.path("sessions").get(0).path("id").asText());
+        h.ok("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}");
+        assertEquals(1, h.journal.depth(sid));
+        h.ok("queue_control", "{\"session_id\":\"" + sid + "\",\"action\":\"cancel\"}");
+        assertEquals(0, h.journal.depth(sid));
+        h.ok("session_end", "{\"session_id\":\"" + sid + "\",\"keep_blocks\":true}");
+        ToolRouter.Result after = h.err("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}");
+        assertEquals("session_inactive", after.code());
+    }
+
+    @Test
+    void heightmapAndPngFallback() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode hm = h.ok("get_heightmap", "{\"session_id\":\"" + sid + "\"}");
+        assertEquals(2, hm.path("lines").size());
+        JsonNode png = h.ok("capture_view", "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\"}");
+        assertTrue(png.path("fallback").asText().contains("unsupported"));
+        assertNull(png.get("error"));
+    }
+}

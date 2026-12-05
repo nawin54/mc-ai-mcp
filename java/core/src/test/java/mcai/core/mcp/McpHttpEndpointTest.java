@@ -1,0 +1,91 @@
+package mcai.core.mcp;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Set;
+import mcai.core.control.OpJournal;
+import mcai.core.control.SessionRegistry;
+import mcai.core.control.ToolRouter;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class McpHttpEndpointTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String TOKEN = "test-token";
+
+    private McpHttpEndpoint endpoint;
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @BeforeEach
+    void setUp() throws Exception {
+        SessionRegistry sessions = new SessionRegistry(256, 128, 256, 60_000);
+        OpJournal journal = new OpJournal();
+        ToolRouter router = new ToolRouter(sessions, journal,
+            (sid, op, s) -> journal.ack(sid, op.seq(), "applied", null), sid -> { },
+            s -> List.of("zz", "zz"), () -> 0L, 512, 100_000);
+        endpoint = new McpHttpEndpoint("127.0.0.1", 0, Set.of(TOKEN), router, "0.2.0-test");
+        endpoint.start();
+    }
+
+    @AfterEach
+    void tearDown() {
+        endpoint.close();
+    }
+
+    private HttpResponse<String> post(String body, boolean auth) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + endpoint.port() + "/mcp"))
+            .header("content-type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (auth) b.header("Authorization", "Bearer " + TOKEN);
+        return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void rejectsMissingBearer() throws Exception {
+        HttpResponse<String> r = post("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}", false);
+        assertEquals(401, r.statusCode());
+    }
+
+    @Test
+    void initializeAndToolsList() throws Exception {
+        HttpResponse<String> init = post("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", true);
+        JsonNode initBody = MAPPER.readTree(init.body());
+        assertEquals("2025-06-18", initBody.path("result").path("protocolVersion").asText());
+
+        HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
+        JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
+        assertEquals(14, tools.size());
+        boolean hasBulk = false;
+        for (JsonNode t : tools) {
+            if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
+                hasBulk = true;
+            }
+        }
+        assertTrue(hasBulk);
+    }
+
+    @Test
+    void toolsCallSessionStartReturnsContent() throws Exception {
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"session_start\","
+            + "\"arguments\":{\"name\":\"a\",\"origin\":[0,64,0],\"rotation\":0,\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}}}";
+        HttpResponse<String> r = post(call, true);
+        JsonNode body = MAPPER.readTree(r.body());
+        String text = body.path("result").path("content").get(0).path("text").asText();
+        assertTrue(text.contains("\"id\""));
+    }
+
+    @Test
+    void unknownMethodReturnsJsonRpcError() throws Exception {
+        HttpResponse<String> r = post("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"nope\"}", true);
+        assertEquals(-32601, MAPPER.readTree(r.body()).path("error").path("code").asInt());
+    }
+}

@@ -1,0 +1,185 @@
+package mcai.core.mcp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import mcai.core.control.ToolRouter;
+
+/**
+ * Dependency-free MCP endpoint for embedded mode (JDK HttpServer).
+ * Implements the JSON-RPC subset used by MCP hosts: initialize, ping,
+ * tools/list, tools/call. Bearer auth; tools return MCP content results.
+ */
+public final class McpHttpEndpoint implements AutoCloseable {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String PROTOCOL_VERSION = "2025-06-18";
+
+    private static final Map<String, String> DESCRIPTIONS = Map.ofEntries(
+        Map.entry("session_start", "Reserve an absolute build region (origin+rotation+extent). Required before writes."),
+        Map.entry("session_end", "Close a session; keep_blocks=false reverts from snapshots."),
+        Map.entry("get_status", "Read-only: sessions, queue depth, adapter info."),
+        Map.entry("get_heightmap", "Compact top-down height grid (base36) for review."),
+        Map.entry("fill_box", "PRIMARY BULK TOOL. Fill an axis-aligned box inside the session extent."),
+        Map.entry("set_block", "Fine-edit only: place ONE block (quota 512/session). Do not use for bulk builds - use fill_box/clone_region/paste_template."),
+        Map.entry("clone_region", "PRIMARY BULK TOOL. Copy a region inside the extent to another anchor."),
+        Map.entry("paste_template", "PRIMARY BULK TOOL. Paste a saved template at an anchor (use for repeated modules)."),
+        Map.entry("save_template", "Save a region as a portable template (op-JSON)."),
+        Map.entry("list_templates", "List saved templates."),
+        Map.entry("clear_foundation", "Clear or level ground INSIDE the session extent only."),
+        Map.entry("queue_control", "Pause, resume, or cancel the session's placement queue."),
+        Map.entry("undo_last", "Revert the last N applied ops from snapshots."),
+        Map.entry("capture_view", "Vision hook: ir digest / heightmap grid; topdown_png falls back.")
+    );
+
+    private final HttpServer server;
+    private final Set<String> tokens;
+    private final ToolRouter router;
+    private final String version;
+
+    public McpHttpEndpoint(String host, int port, Set<String> tokens, ToolRouter router, String version) throws IOException {
+        this.tokens = tokens;
+        this.router = router;
+        this.version = version;
+        this.server = HttpServer.create(new InetSocketAddress(host, port), 0);
+        this.server.setExecutor(Executors.newFixedThreadPool(2));
+        this.server.createContext("/health", ex -> respond(ex, 200, MAPPER.createObjectNode().put("ok", true)));
+        this.server.createContext("/mcp", this::handleMcp);
+    }
+
+    public void start() {
+        server.start();
+    }
+
+    public int port() {
+        return server.getAddress().getPort();
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+    }
+
+    private void handleMcp(HttpExchange ex) throws IOException {
+        if (!"POST".equalsIgnoreCase(ex.getRequestMethod())) {
+            respond(ex, 405, MAPPER.createObjectNode().put("error", "method not allowed"));
+            return;
+        }
+        String auth = ex.getRequestHeaders().getFirst("Authorization");
+        String token = auth != null && auth.startsWith("Bearer ") ? auth.substring(7).trim() : "";
+        if (token.isEmpty() || !tokens.contains(token)) {
+            respond(ex, 401, MAPPER.createObjectNode().put("error", "unauthorized"));
+            return;
+        }
+        JsonNode req;
+        try (InputStream in = ex.getRequestBody()) {
+            req = MAPPER.readTree(in);
+        } catch (IOException e) {
+            respond(ex, 200, jsonRpcError(null, -32700, "parse error", null));
+            return;
+        }
+        ObjectNode resp = dispatch(req);
+        respond(ex, 200, resp);
+    }
+
+    private ObjectNode dispatch(JsonNode req) {
+        JsonNode id = req.get("id");
+        String method = req.path("method").asText("");
+        JsonNode params = req.path("params");
+        switch (method) {
+            case "initialize": {
+                ObjectNode result = MAPPER.createObjectNode();
+                result.put("protocolVersion", PROTOCOL_VERSION);
+                result.putObject("capabilities").putObject("tools");
+                ObjectNode info = result.putObject("serverInfo");
+                info.put("name", "mc-ai-mcp-embedded");
+                info.put("version", version);
+                return jsonRpcResult(id, result);
+            }
+            case "ping":
+                return jsonRpcResult(id, MAPPER.createObjectNode());
+            case "tools/list":
+                return jsonRpcResult(id, toolsList());
+            case "tools/call": {
+                ToolRouter.Result r = router.handle(params.path("name").asText(""), params.path("arguments"));
+                ObjectNode result = MAPPER.createObjectNode();
+                ArrayNode content = result.putArray("content");
+                ObjectNode text = content.addObject();
+                text.put("type", "text");
+                String payload;
+                try {
+                    payload = r.ok() ? MAPPER.writeValueAsString(r.body())
+                        : MAPPER.writeValueAsString(Map.of("error", r.error(), "code", r.code()));
+                } catch (IOException e) {
+                    payload = "{\"error\":\"serialization_failed\"}";
+                }
+                text.put("text", payload);
+                if (!r.ok()) result.put("isError", true);
+                return jsonRpcResult(id, result);
+            }
+            default:
+                return jsonRpcError(id, -32601, "method not found: " + method, null);
+        }
+    }
+
+    private ObjectNode toolsList() {
+        ObjectNode result = MAPPER.createObjectNode();
+        ArrayNode tools = result.putArray("tools");
+        for (Map.Entry<String, String> e : DESCRIPTIONS.entrySet()) {
+            ObjectNode t = tools.addObject();
+            t.put("name", e.getKey());
+            t.put("description", e.getValue());
+            t.set("inputSchema", schemaFor(e.getKey()));
+        }
+        return result;
+    }
+
+    private JsonNode schemaFor(String name) {
+        try (InputStream in = getClass().getResourceAsStream("/tool-schemas/" + name + ".json")) {
+            if (in != null) return MAPPER.readTree(in);
+        } catch (IOException ignored) {
+            // fall through to the permissive schema
+        }
+        ObjectNode fallback = MAPPER.createObjectNode();
+        fallback.put("type", "object");
+        return fallback;
+    }
+
+    private static ObjectNode jsonRpcResult(JsonNode id, JsonNode result) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("jsonrpc", "2.0");
+        out.set("id", id);
+        out.set("result", result);
+        return out;
+    }
+
+    private static ObjectNode jsonRpcError(JsonNode id, int code, String message, JsonNode data) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("jsonrpc", "2.0");
+        if (id != null) out.set("id", id);
+        ObjectNode err = out.putObject("error");
+        err.put("code", code);
+        err.put("message", message);
+        if (data != null) err.set("data", data);
+        return out;
+    }
+
+    private static void respond(HttpExchange ex, int status, JsonNode body) throws IOException {
+        byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("content-type", "application/json");
+        ex.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+}

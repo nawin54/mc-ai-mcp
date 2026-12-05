@@ -18,3 +18,9 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.processResources {
+    from(rootProject.file("schema/tools")) {
+        into("tool-schemas")
+    }
+}

@@ -1,0 +1,61 @@
+import { z } from "zod";
+
+export type ToolDef = { name: string; description: string; mutating: boolean; input: z.ZodType };
+
+const pos = z.tuple([z.number().int(), z.number().int(), z.number().int()]);
+const box = z.object({ min: pos, max: pos }); // inclusive
+const BLOCK = z.string().regex(/^minecraft:[a-z0-9_]+$/);
+const sessionId = z.string().uuid();
+
+export const TOOLS: ToolDef[] = [
+  { name: "session_start", mutating: false,
+    description: "Reserve an absolute build region (origin+rotation+extent). Returns session_id and adapter capabilities. Required before any write.",
+    input: z.object({ name: z.string().min(1).max(64), origin: pos, rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+      extent: z.object({ dx: z.number().int().positive(), dy: z.number().int().positive(), dz: z.number().int().positive() }),
+      fine_edit: z.boolean().optional() }) },
+  { name: "session_end", mutating: true,
+    description: "Close a session. keep_blocks=false reverts the whole session from snapshots. Always releases the footprint lock.",
+    input: z.object({ session_id: sessionId, keep_blocks: z.boolean(), release_lock: z.boolean().default(true) }) },
+  { name: "get_status", mutating: false,
+    description: "Read-only status: sessions, queue depth, per-adapter TPS/MSPT and capabilities.",
+    input: z.object({ session_id: sessionId.optional() }) },
+  { name: "get_heightmap", mutating: false,
+    description: "Compact top-down height grid (text) for review. Scale <= 128.",
+    input: z.object({ session_id: sessionId, region: box.optional(), scale: z.number().int().min(8).max(128).optional() }) },
+  { name: "fill_box", mutating: true,
+    description: "PRIMARY BULK TOOL. Fill an axis-aligned box with a block. Must be inside the session extent. Asynchronous: returns ticket_id.",
+    input: z.object({ session_id: sessionId, box, block: BLOCK, wait: z.boolean().optional() }) },
+  { name: "set_block", mutating: true,
+    description: "Fine-edit only: place ONE block. Do not use for bulk builds - use fill_box/clone_region/paste_template. Quota 512 calls/session.",
+    input: z.object({ session_id: sessionId, pos, block: BLOCK }) },
+  { name: "clone_region", mutating: true,
+    description: "PRIMARY BULK TOOL. Copy a region inside the extent to another anchor. Optional mirror on one axis.",
+    input: z.object({ session_id: sessionId, src: box, dst: pos, mirror: z.enum(["x","z"]).optional() }) },
+  { name: "paste_template", mutating: true,
+    description: "PRIMARY BULK TOOL. Paste a saved template at an anchor with rotation. Use for repeated modules (e.g., dorm wing x4).",
+    input: z.object({ session_id: sessionId, template: z.string().min(1), anchor: pos, rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional() }) },
+  { name: "save_template", mutating: false,
+    description: "Save a region as a portable template (op-JSON) and optionally native export (.schem / .mcstructure) when the adapter supports it.",
+    input: z.object({ session_id: sessionId, name: z.string().regex(/^[a-z0-9_-]+$/), region: box, export_native: z.boolean().optional() }) },
+  { name: "list_templates", mutating: false,
+    description: "List saved templates with dimensions and formats.",
+    input: z.object({}) },
+  { name: "clear_foundation", mutating: true,
+    description: "Clear or level ground INSIDE the session extent only. Not terrain sculpting.",
+    input: z.object({ session_id: sessionId, region: box, depth: z.number().int().min(1).max(32).optional() }) },
+  { name: "queue_control", mutating: true,
+    description: "Pause, resume, or cancel the session's placement queue. Cancel does NOT release the lock; use session_end.",
+    input: z.object({ session_id: sessionId, action: z.enum(["pause","resume","cancel"]) }) },
+  { name: "undo_last", mutating: true,
+    description: "Revert the last N applied ops from the adapter snapshot ring buffer.",
+    input: z.object({ session_id: sessionId, ops: z.number().int().min(1).max(64).optional() }) },
+  { name: "capture_view", mutating: false,
+    description: "Vision hook. mode=ir returns an applied-vs-queued digest; heightmap returns a grid; topdown_png returns an image (Java Phase 4). Falls back when unsupported.",
+    input: z.object({ session_id: sessionId, mode: z.enum(["ir","heightmap","topdown_png"]), region: box.optional() }) },
+];
+
+export function getTool(name: string): ToolDef {
+  const t = TOOLS.find((x) => x.name === name);
+  if (!t) throw new Error(`unknown tool: ${name}`);
+  return t;
+}

@@ -1,6 +1,7 @@
 pluginManagement {
     repositories {
         maven("https://maven.fabricmc.net/")
+        maven("https://maven.neoforged.net/releases")
         gradlePluginPortal()
     }
 }
@@ -10,3 +11,4 @@ include(":java:core")
 include(":java:platform-common")
 include(":java:platform-paper")
 include(":java:platform-fabric")
+include(":java:platform-neoforge")

@@ -83,6 +83,7 @@ async function main() {
     name: "shed",
     region: { min: [0, 64, 0], max: [9, 68, 9] },
   });
+  await poll0(sid);
   results.template = tpl;
 
   const view = await call("capture_view", { session_id: sid, mode: "heightmap" });

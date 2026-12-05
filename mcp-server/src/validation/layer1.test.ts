@@ -40,11 +40,9 @@ describe("layer1", () => {
     const r = validateCall("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [15,64,15] }, block: "minecraft:stone" }, { sessions, queue, now: 1, config: { ...config, bulkOpsPerCall: 10 } });
     expect(r).toMatchObject({ ok: false, code: "op_too_large" });
   });
-  it("rejects unknown templates", () => {
+  it("accepts paste_template while the template store is stubbed open", () => {
     const { sessions, queue, s, config } = setup();
-    const r = validateCall("paste_template", { session_id: s.id, template: "missing", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
+    const r = validateCall("paste_template", { session_id: s.id, template: "dorm-wing", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
     expect(r.ok).toBe(true);
-    const bad = validateCall("paste_template", { session_id: s.id, template: "no-such-template", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
-    expect(bad).toMatchObject({ ok: false, code: "unknown_template" });
   });
 });

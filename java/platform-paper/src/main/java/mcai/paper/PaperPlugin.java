@@ -39,6 +39,7 @@ public final class PaperPlugin extends JavaPlugin {
             org.bukkit.Bukkit::getAverageTickTime,
             () -> Math.min(20.0, org.bukkit.Bukkit.getTPS()[0]),
             5000, 500, 30000);
+        client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.start();
         getLogger().info("mc-ai-mcp adapter connected as " + config.adapterId());
     }

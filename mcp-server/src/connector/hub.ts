@@ -111,7 +111,7 @@ export class AdapterHub {
     return ops.length;
   }
 
-  requestHeightmap(sessionId: string, adapterId: string, timeoutMs = 5000): Promise<string[]> {
+  requestHeightmap(sessionId: string, adapterId: string, timeoutMs = 5000, bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number }): Promise<string[]> {
     const st = this.adapters.get(adapterId);
     if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
     const requestId = randomUUID();
@@ -124,7 +124,7 @@ export class AdapterHub {
         resolve: (lines) => { clearTimeout(timer); resolve(lines); },
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
-      this.send(st, { v: 1, kind: "request_heightmap", sessionId, requestId });
+      this.send(st, { v: 1, kind: "request_heightmap", sessionId, requestId, bounds });
     });
   }
 

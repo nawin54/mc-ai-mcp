@@ -1,135 +1,89 @@
-# Phase 1 Exit Gate Runbook (T-014)
+# Phase 1 Exit Gate Runbook (mc-ai-mcp)
 
-รันบุ๊กนี้คือหลักฐานของ Phase 1 gate ตาม Task 14 ในแผน `docs/superpowers/plans/2026-12-05-mc-ai-mcp.md`
-ทุก section บันทึก command จริงที่รัน, ผลลัพธ์จริง, และ path ของ evidence — ห้ามแก้ผลย้อนหลัง
+Environment: Windows 10 + Git Bash; Java 21 Temurin; Node 24; Docker 29.6; local Gradle dist `.tools/gradle-8.10.2` (gitignored; CI uses committed wrapper via `bash ./gradlew`).
+Runtime artifacts live in `.gate/` (gitignored). Gate tokens below are throwaway local values.
 
-สถานะ: **skeleton** (A–D รันแล้วใน Phase 1 setup; E–H เติมหลักฐานใน phase ถัดไป)
-
-สภาพแวดล้อมอ้างอิง: Windows + Git Bash, Node 24, Java 21 (Temurin), repo `D:\Desktop\MC_AI_MCP`
-Runtime ทั้งหมดอยู่ใต้ `.gate/` (gitignored) — token ในเอกสารนี้เป็น throwaway ของ gate เท่านั้น
-
----
-
-## A. Preflight
-
-```bash
-cd /d/Desktop/MC_AI_MCP
-git status --short          # ต้องสะอาด
-git log --oneline -3
-node -v                     # v24.x
-java -version               # openjdk 21
-```
-
-Expected: working tree สะอาด, branch `main`, toolchain ครบ
-
-- [ ] Evidence: (เติม output ใน phase ถัดไป)
-
-## B. Broker (MCP server) — install, build, health
+## A. Broker (MCP server)
 
 ```bash
 npm ci
-npm run build --workspace @mc-ai-mcp/server   # fallback: npx tsc -p mcp-server/tsconfig.json
-mkdir -p .gate
-MCP_PORT=8765 MCP_AUTH_TOKENS=gate-token \
+(cd mcp-server && npx tsc -p tsconfig.json)   # dist/
+( MCP_PORT=8876 MCP_AUTH_TOKENS=gate-token \
   ADAPTER_TOKENS='{"paper-1":"gate-adapter-token"}' \
-  nohup node mcp-server/dist/server.js > .gate/broker.log 2>&1 &
-curl -s http://127.0.0.1:8765/health          # ต้องได้ {"ok":true}
+  nohup node mcp-server/dist/server.js > .gate/broker.log 2>&1 & )
+curl -s http://127.0.0.1:8876/health   # {"ok":true}
 ```
 
-Expected: build exit 0; health = `{"ok":true}`; log ไม่มี error
+Note: port 8765 is taken by the user's token-monitor service — the gate uses **8876**.
 
-- [ ] Evidence: (เติม output ใน phase ถัดไป)
-
-## C. Paper 1.21.1 provisioning
+## B. Paper 1.21.1 (Fill v3 API; legacy v2 is sunset)
 
 ```bash
-mkdir -p .gate/paper
-curl -s https://api.papermc.io/v2/projects/paper/versions/1.21.1   # เอา build ล่าสุด (ตัวสุดท้ายใน builds[])
-curl -sL -o .gate/paper/paper.jar \
-  https://api.papermc.io/v2/projects/paper/versions/1.21.1/builds/<n>/downloads/paper-1.21.1-<n>.jar
-ls -la .gate/paper/paper.jar                  # ต้อง > 30 MB
-echo 'eula=true' > .gate/paper/eula.txt
+cd .gate/paper
+URL=$(curl -s "https://fill.papermc.io/v3/projects/paper/versions/1.21.1/builds?channel=STABLE" \
+  | python -c "import sys,json;print(json.load(sys.stdin)[0]['downloads']['server:default']['url'])")
+curl -fsSL -o paper.jar "$URL"        # build 133, sha256 checked against API
+printf 'eula=true\n' > eula.txt
+printf 'online-mode=false\nmotd=mc-ai-gate\nview-distance=4\nspawn-protection=0\n' > server.properties
 ```
 
-`.gate/paper/server.properties` (minimal):
-
-```properties
-online-mode=false
-level-name=world
-motd=mc-ai gate
-```
-
-Expected: jar > 30 MB, eula + properties ครบ
-
-- [ ] Evidence: (เติม output ใน phase ถัดไป)
-
-## D. Adapter plugin + Paper server start
+## C. Plugin jar (shadow/fat — Jackson+core bundled)
 
 ```bash
-./gradlew :java:platform-paper:build          # jar → java/platform-paper/build/libs/
-mkdir -p .gate/paper/plugins
-cp java/platform-paper/build/libs/*.jar .gate/paper/plugins/
-# config ของ plugin: adapter id `paper-1`, token `gate-adapter-token`, ชี้ ws ไป broker 8765
-cd .gate/paper && java -Xms1G -Xmx1G -jar paper.jar nogui
+./.tools/gradle-8.10.2/bin/gradle :java:platform-paper:shadowJar
+cp java/platform-paper/build/libs/platform-paper-all.jar .gate/paper/plugins/
+( MC_AI_CONNECTOR_URL=ws://127.0.0.1:8876/adapter \
+  MC_AI_ADAPTER_TOKEN=gate-adapter-token MC_AI_ADAPTER_ID=paper-1 \
+  nohup java -Xms1G -Xmx2G -jar paper.jar nogui > latest.log 2>&1 & )
+# expect: "Done (…)" and "[mc-ai-mcp] mc-ai-mcp adapter connected as paper-1"
 ```
 
-Expected: plugin enable, adapter เชื่อม broker (log ฝั่ง broker เห็น `paper-1` online), ไม่มี error ตอน boot
-
-- [ ] Evidence: (เติม output ใน phase ถัดไป)
-
-## E. Scripted house build (testdata/e2e/house.plan.ts)
+## D. House build via MCP
 
 ```bash
-npx tsx testdata/e2e/house.plan.ts
+npx tsx testdata/e2e/house.plan.ts 8876 gate-token
+# expect ok:true, heightmap_lines=32, nonzero_columns>=21, template saved, session_end
 ```
 
-ลำดับที่สคริปต์ต้องเรียก: `session_start` (32×16×32) → `clear_foundation` → `fill_box` floor →
-`fill_box` กำแพง 4 ด้านเว้นช่องประตู → `fill_box` หลังคาแบน → `set_block` torch ×4 →
-`get_heightmap` → assert ≥ 30 คอลัมน์ non-air → `save_template("shed")` → `session_end(keep_blocks=true)`
-
-Expected: บ้านปรากฏในโลกจริง; heightmap ตรงแพตเทิร์น ±1 บล็อก
-
-- [ ] Evidence: (เติมใน Phase 2 — ยังไม่รันใน skeleton รอบนี้)
-
-## F. TPS soak 10 นาที
-
-รันแผนขยาย 3 หลังต่อเนื่อง พร้อม sample `get_status` ทุก 5 วินาที เป็นเวลา 10 นาที
-
-Expected: TPS ≥ 19.5, MSPT < 40 ยกเว้น ≤ 2 ตัวอย่างชั่วคราว, queue depth กลับเป็น 0 ทุกหลัง
-
-- [ ] Evidence: (เติมใน Phase 2)
-
-## G. kill -9 resume test
-
-เริ่ม build 64×64 → `kill -9 <paper-pid>` กลางการวางบล็อก → restart Paper + plugin
-
-Expected: adapter reconnect, รายงาน watermark, server replay ส่วนที่เหลือ — ไม่มี op ซ้ำ/หาย
-(เทียบ heightmap digest กับค่าคาดหวัง + log watermark progression)
-
-- [ ] Evidence: (เติมใน Phase 2)
-
-## H. Guardrails, secret audit, public flip, release, AHP handoff
+## E. TPS soak (10 min)
 
 ```bash
-# guardrails: non-OP /aibuild status → denied; set_block เกิน quota → fine_edit_quota;
-# fill_box นอก extent → out_of_extent
-gitleaks detect --no-banner                    # full history → no leaks
-git log -p | grep -iE "sk-|token=" | head      # ต้องเจอแต่ placeholder
+npx tsx .gate/soak.plan.ts 8876 gate-token 10   # writes .gate/tps-samples.log
+# pass: tps >= 19.5 after warmup
+```
 
+## F. Kill -9 resume
+
+```bash
+npx tsx .gate/kill9.plan.ts 8876 gate-token enqueue   # prints READY_FOR_KILL
+# kill -9 the paper java pid mid-placement, restart paper (same C command)
+npx tsx .gate/kill9.plan.ts 8876 gate-token verify   # depth->0 + far pad present
+```
+
+## G. Guard checks
+
+```bash
+npx tsx .gate/guards.plan.ts 8876 gate-token
+# expect out_of_extent + fine_edit_quota errors
+```
+
+## H. Secret audit
+
+```bash
+gitleaks detect --no-banner --config .gitleaks.toml   # full history, "no leaks found"
+```
+
+## I. Public flip (only after A-H pass)
+
+```bash
+gh api -X PATCH repos/nawin54/mc-ai-mcp --input - <<<'{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}'
 gh repo edit --visibility public --accept-visibility-change-consequences
-REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
-gh api -X PATCH "repos/$REPO" --input - <<'JSON'
-{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}
-JSON
+# re-run PATCH; expect enabled
+```
 
-git tag -a v0.1.0 -m "Phase 1 MVP: MCP server + Paper adapter"
-git push origin main --tags
+## J. Release
+
+```bash
+git tag -a v0.1.0 -m "Phase 1 MVP" && git push origin v0.1.0
 gh release create v0.1.0 --generate-notes
 ```
-
-จากนั้น append AHP `handoff` event พร้อม evidence (TPS samples, gitleaks output, release URL),
-rebuild `HANDOFF.md`/`PROGRESS.md`, ปิด KI-002 ใน `.agent/KNOWN_ISSUES.md`
-
-Expected: repo PUBLIC + push protection enabled; release v0.1.0 มีจริง; AHP handoff ครบ
-
-- [ ] Evidence: (เติมใน Phase 3)

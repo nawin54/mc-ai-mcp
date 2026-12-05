@@ -24,4 +24,4 @@ export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg;
 export type OutMsg =
   | { v: 1; kind: "dispatch"; sessionId: string; ops: Op[] }
   | { v: 1; kind: "control"; sessionId: string; action: "pause" | "resume" | "cancel" }
-  | { v: 1; kind: "request_heightmap"; sessionId: string; requestId: string };
+  | { v: 1; kind: "request_heightmap"; sessionId: string; requestId: string; bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number } };

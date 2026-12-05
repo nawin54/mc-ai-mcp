@@ -4,7 +4,12 @@ import type { OpQueue } from "../queue/opQueue.js";
 
 export type Limits = { fineEditMaxCalls: number; bulkOpsPerCall: number };
 export type AdapterHubLike = {
-  requestHeightmap(sessionId: string, adapterId: string, timeoutMs?: number): Promise<string[]>;
+  requestHeightmap(
+    sessionId: string,
+    adapterId: string,
+    timeoutMs?: number,
+    bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number },
+  ): Promise<string[]>;
   metrics(adapterId?: string): unknown;
 };
 export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike };

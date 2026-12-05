@@ -1,0 +1,25 @@
+services:
+  mcp-server:
+    build:
+      context: .
+      dockerfile: mcp-server/Dockerfile
+    env_file: .env
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8765"
+    ports:
+      - "8765:8765"
+
+  mock-adapter:
+    build:
+      context: .
+      dockerfile: mcp-server/Dockerfile
+    command: ["node", "mcp-server/dist/mock-main.js"]
+    env_file: .env
+    environment:
+      CONNECTOR_URL: ws://mcp-server:8765/adapter
+      ADAPTER_ID: paper-1
+      ADAPTER_TOKEN: ${ADAPTER_TOKEN_PAPER1}
+    profiles: [mock]
+    depends_on:
+      - mcp-server

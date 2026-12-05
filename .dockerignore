@@ -1,0 +1,13 @@
+.git
+.agent
+.scratch
+.env
+.env.*
+!.env.example
+docs
+node_modules
+**/node_modules
+**/dist
+coverage
+*.log
+*.tsbuildinfo

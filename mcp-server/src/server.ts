@@ -146,7 +146,7 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
 
-  await new Promise<void>((resolve) => httpServer.listen(cfg.mcpPort, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => httpServer.listen(cfg.mcpPort, cfg.mcpHost ?? "127.0.0.1", resolve));
   const address = httpServer.address();
   const port = typeof address === "object" && address ? address.port : cfg.mcpPort;
 

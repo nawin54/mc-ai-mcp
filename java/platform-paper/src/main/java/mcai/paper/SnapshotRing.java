@@ -5,7 +5,7 @@ import java.util.Optional;
 
 /** Bounded ring of pre-write region snapshots for /aibuild undo (default capacity 8). */
 public final class SnapshotRing {
-    public record Snap(long seq, String region, byte[] data) {}
+    public record Snap(long seq, String region, int minX, int minY, int minZ, byte[] data) {}
 
     private final int capacity;
     private final ArrayDeque<Snap> ring = new ArrayDeque<>();

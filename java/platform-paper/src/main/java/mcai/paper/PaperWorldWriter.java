@@ -7,7 +7,7 @@ import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 
 /** Data-plane block writer. Physics updates are off by default for TPS safety. */
-public final class PaperWorldWriter {
+public final class PaperWorldWriter implements WorldOps {
     private final World world;
 
     public PaperWorldWriter(World world) {

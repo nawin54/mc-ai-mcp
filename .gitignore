@@ -45,3 +45,6 @@ Thumbs.db
 
 # Phase-1 gate runtime (broker, paper server, logs — local only)
 .gate/
+
+# AHP local-only (never commit agent working data again)
+.agent/

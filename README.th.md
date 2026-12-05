@@ -109,9 +109,9 @@ bash ./gradlew :java:platform-paper:shadowJar   # jar สำหรับ plugins
 
 ดู `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`
 
-## Roadmap
+## แพลตฟอร์มที่รองรับ
 
-Phase 2 large-build soak/templates; Phase 3 Fabric + NeoForge (reuse Java core + embedded endpoint); Phase 4 Bedrock BDS + one-click bridge + `topdown_png`
+วันนี้: **Paper / Purpur 1.21.x** (embedded, direct-AI และ broker) — Fabric, NeoForge และ Bedrock อยู่ในแผน ยังไม่มีไฟล์ให้ดาวน์โหลด
 
 ## ความปลอดภัย
 

@@ -6,8 +6,8 @@
 | License | Apache-2.0 |
 | Spec | [docs/specs/2026-12-05-mc-ai-mcp-design.md](docs/specs/2026-12-05-mc-ai-mcp-design.md) |
 
-## Agent handoff
-If `.agent/INDEX.md` exists, read it and `.agent/HANDOFF.md` before editing.
+## Agent handoff (local-only)
+`.agent/` is **not committed** (see `.gitignore`). If `.agent/INDEX.md` exists locally, read it and `.agent/HANDOFF.md` before editing.
 
 ## กติกาหลัก (บังคับทุก agent ทุก harness)
 

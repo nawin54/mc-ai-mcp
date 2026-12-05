@@ -109,9 +109,9 @@ bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
 
 See `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, and `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`.
 
-## Roadmap
+## Platform support
 
-Phase 2 large-build soak/templates reuse; Phase 3 Fabric + NeoForge (reuse the Java core and embedded endpoint); Phase 4 Bedrock BDS adapter, one-click bridge script, and `topdown_png`.
+Supported today: **Paper / Purpur 1.21.x** (embedded, direct-AI, and broker modes). Fabric, NeoForge, and Bedrock are planned; no binaries are published for them yet.
 
 ## Security
 

@@ -1,0 +1,50 @@
+import { describe, it, expect } from "vitest";
+import { SessionManager } from "../sessions/manager.js";
+import { OpQueue } from "../queue/opQueue.js";
+import { validateCall } from "./layer1.js";
+
+const setup = () => {
+  const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
+  const queue = new OpQueue(":memory:");
+  const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+  return { sessions, queue, s, config: { fineEditMaxCalls: 3, bulkOpsPerCall: 100000 } };
+};
+
+describe("layer1", () => {
+  it("rejects writes before any active session", () => {
+    const { sessions, queue, config } = setup();
+    sessions.end([...sessions.list()][0].id, true);
+    const r = validateCall("fill_box", { session_id: crypto.randomUUID(), box: { min: [0,0,0], max: [1,1,1] }, block: "minecraft:stone" }, { sessions, queue, now: 1, config });
+    expect(r).toMatchObject({ ok: false, code: "session_inactive" });
+  });
+  it("rejects boxes outside the session extent", () => {
+    const { sessions, queue, s, config } = setup();
+    const r = validateCall("fill_box", { session_id: s.id, box: { min: [0,0,0], max: [20,1,1] }, block: "minecraft:stone" }, { sessions, queue, now: 1, config });
+    expect(r).toMatchObject({ ok: false, code: "out_of_extent" });
+  });
+  it("enforces the set_block fine-edit quota", () => {
+    const { sessions, queue, s, config } = setup();
+    const call = () => validateCall("set_block", { session_id: s.id, pos: [1,64,1], block: "minecraft:stone" }, { sessions, queue, now: 1, config });
+    expect(call()).toMatchObject({ ok: true });
+    const r = validateCall("set_block", { session_id: s.id, pos: [2,64,2], block: "minecraft:stone" }, { sessions, queue, now: 1, config: { ...config, fineEditMaxCalls: 1 } });
+    expect(r).toMatchObject({ ok: false, code: "fine_edit_quota" });
+  });
+  it("rejects invalid block ids and unknown tools", () => {
+    const { sessions, queue, s, config } = setup();
+    expect(validateCall("fill_box", { session_id: s.id, box: { min: [0,0,0], max: [1,1,1] }, block: "minecraft:Not A Block" }, { sessions, queue, now: 1, config }))
+      .toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("nope", {}, { sessions, queue, now: 1, config })).toMatchObject({ ok: false, code: "unknown_tool" });
+  });
+  it("rejects bulk ops above the per-call size cap", () => {
+    const { sessions, queue, s, config } = setup();
+    const r = validateCall("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [15,64,15] }, block: "minecraft:stone" }, { sessions, queue, now: 1, config: { ...config, bulkOpsPerCall: 10 } });
+    expect(r).toMatchObject({ ok: false, code: "op_too_large" });
+  });
+  it("rejects unknown templates", () => {
+    const { sessions, queue, s, config } = setup();
+    const r = validateCall("paste_template", { session_id: s.id, template: "missing", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
+    expect(r.ok).toBe(true);
+    const bad = validateCall("paste_template", { session_id: s.id, template: "no-such-template", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
+    expect(bad).toMatchObject({ ok: false, code: "unknown_template" });
+  });
+});

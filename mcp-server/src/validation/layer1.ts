@@ -1,0 +1,45 @@
+import { getTool } from "../tools/schemas.js";
+import type { SessionManager, Session } from "../sessions/manager.js";
+import type { OpQueue } from "../queue/opQueue.js";
+
+export type Limits = { fineEditMaxCalls: number; bulkOpsPerCall: number };
+export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits };
+type Result = { ok: true; value: any } | { ok: false; error: string; code: string };
+
+const BULK = new Set(["fill_box", "clone_region", "paste_template", "clear_foundation"]);
+const quota = new Map<string, number>(); // sessionId -> set_block count (process-local; resets on restart, acceptable v1)
+
+export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
+  let def;
+  try { def = getTool(tool); } catch { return { ok: false, error: "unknown tool", code: "unknown_tool" }; }
+  const parsed = def.input.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: parsed.error.message, code: "schema" };
+  const v: any = parsed.data;
+
+  if (tool === "session_start" || tool === "list_templates" || tool === "get_status") return { ok: true, value: v };
+
+  let s: Session;
+  try { s = ctx.sessions.get(v.session_id); } catch { return { ok: false, error: "session is not active", code: "session_inactive" }; }
+  if (s.state !== "active") return { ok: false, error: "session is not active", code: "session_inactive" };
+  ctx.sessions.expireStale(ctx.now);
+
+  if (BULK.has(tool) && v.box) {
+    if (!ctx.sessions.contains(s, v.box)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
+  }
+  if (tool === "fill_box" || tool === "clone_region" || tool === "clear_foundation" || tool === "paste_template") {
+    const b = v.box ?? v.src;
+    if (b) {
+      const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
+      if (n > ctx.config.bulkOpsPerCall) return { ok: false, error: "op too large; split the call", code: "op_too_large" };
+    }
+  }
+  if (tool === "set_block") {
+    const used = quota.get(s.id) ?? 0;
+    if (used >= ctx.config.fineEditMaxCalls) return { ok: false, error: "fine-edit quota exhausted; use bulk tools", code: "fine_edit_quota" };
+    quota.set(s.id, used + 1);
+  }
+  if (tool === "paste_template" && !templateExists(v.template)) return { ok: false, error: "unknown template", code: "unknown_template" };
+  return { ok: true, value: v };
+}
+
+function templateExists(_name: string): boolean { return true; } // wired to template store in Task 12; Phase 0 mock accepts all

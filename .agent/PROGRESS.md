@@ -20,3 +20,5 @@
 | 14 | 2026-12-05T12:59:58+07:00 | checkpoint | qoder / implementer (1145e962) | T-004 เสร็จ: OpQueue (SQLite journal, per-session seq, states queued/dispatched/applied/rejected/canceled, watermark replay pendingAfter, cancelAll, depth) 4 tests red→green; full suite 12/12; tsc -b 0; @types/better-sqlite3 9.6.0 exact pin → KI-011; commit 1fefaff; CI เขียว @ 1fefaff (ci 47486473592, secret-scan 47486473469) |
 
 | 13 | 2026-12-05T13:27:00+07:00 | checkpoint | qoder / solo | T-005 COMPLETED (24 tests, CI เขียว, `b16dfa6`) — Phase 0 เหลือ T-006..T-014; goal paused 40/40 |
+
+| 17 | 2026-12-05T14:20:00+07:00 | checkpoint | qoder / solo | T-006 COMPLETED (hub+mock+HTTP server+e2e, 30 tests, CI เขียว `76aa7c9`) — Phase 0 เหลือ T-007..T-014 |

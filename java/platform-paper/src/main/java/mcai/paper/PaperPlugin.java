@@ -8,7 +8,11 @@ import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import mcai.connector.ConnectorClient;
+import mcai.core.Rotation;
 import mcai.core.WatermarkStore;
+import mcai.core.ai.EffortMap;
+import mcai.core.ai.HttpLlm;
+import mcai.core.ai.PlanService;
 import mcai.core.control.OpJournal;
 import mcai.core.control.SessionRegistry;
 import mcai.core.control.ToolRouter;
@@ -58,6 +62,15 @@ public final class PaperPlugin extends JavaPlugin {
         }
         if (PluginConfig.brokerConfigured(config)) {
             startBroker();
+        }
+        if ("direct".equalsIgnoreCase(config.aiMode())) {
+            if (!config.embeddedEnabled()) {
+                getLogger().warning("ai-mode=direct requires embedded mode (MC_AI_EMBEDDED=true); direct-AI is idle.");
+            }
+            if (PluginConfig.directAiEnabled(config)) {
+                getLogger().warning("DIRECT-AI MODE: api_key is stored in plugins/mc-ai-mcp/config.properties "
+                    + "(plaintext). Prefer embedded+agent or broker mode for stronger key isolation.");
+            }
         }
     }
 
@@ -199,6 +212,88 @@ public final class PaperPlugin extends JavaPlugin {
     public void reloadAdapterConfig() {
         config = loadAdapterConfig();
         getLogger().info("adapter config reloaded (restart server to reconnect with new values)");
+    }
+
+    /** Writes one ai-* key into config.properties; returns the display line for chat. */
+    public String saveAiSetting(String key, String value) {
+        String fileKey = "ai-" + key.replace('_', '-');
+        try {
+            var dir = getDataFolder().toPath();
+            java.nio.file.Files.createDirectories(dir);
+            var file = dir.resolve("config.properties");
+            java.util.Properties props = new java.util.Properties();
+            if (java.nio.file.Files.exists(file)) {
+                try (var in = java.nio.file.Files.newInputStream(file)) {
+                    props.load(in);
+                }
+            }
+            props.setProperty(fileKey, value);
+            try (var out = java.nio.file.Files.newOutputStream(file)) {
+                props.store(out, "mc-ai-mcp config (PRIVATE - may contain direct-AI api_key)");
+            }
+            reloadAdapterConfig();
+            String display = key.equals("api_key")
+                ? "****" + (value.length() >= 4 ? value.substring(value.length() - 4) : "")
+                : value;
+            return "mc-ai-mcp: " + fileKey + " = " + display;
+        } catch (java.io.IOException e) {
+            return "mc-ai-mcp: failed to write config: " + e.getMessage();
+        }
+    }
+
+    public boolean directAiReady() {
+        return router != null && PluginConfig.directAiEnabled(config);
+    }
+
+    /** Async plan->tool-calls for /aibuild build; guardrails apply via the router. */
+    public void runDirectBuild(org.bukkit.command.CommandSender sender, String prompt) {
+        if (router == null) {
+            sender.sendMessage("mc-ai-mcp: direct-AI needs embedded mode (MC_AI_EMBEDDED=true)");
+            return;
+        }
+        if (!PluginConfig.directAiEnabled(config)) {
+            sender.sendMessage("mc-ai-mcp: direct-AI not configured. Use /aibuild ai mode direct, "
+                + "then ai base_url / ai_api_key / ai_model (warning: api_key is stored in plaintext config).");
+            return;
+        }
+        SessionRegistry.Session session = pickOrCreateAiSession();
+        if (session == null) {
+            sender.sendMessage("mc-ai-mcp: could not reserve an AI build session (extent overlap).");
+            return;
+        }
+        sender.sendMessage("mc-ai-mcp: planning with " + config.aiModel() + " (effort " + config.aiEffort() + ") ...");
+        getServer().getScheduler().runTaskAsynchronously(this, () -> {
+            String summary;
+            try {
+                HttpLlm llm = new HttpLlm(config.aiBaseUrl(), config.aiApiKey(), config.aiModel(),
+                    EffortMap.parse(config.aiEffort()));
+                PlanService.PlanResult r = new PlanService(router, llm, 40).plan(prompt, session);
+                summary = "planned " + r.ops() + " ops, queued " + r.tickets().size()
+                    + ", rejected " + r.rejected().size();
+                if (!r.rejected().isEmpty()) summary += " (first: " + r.rejected().get(0).code() + ")";
+            } catch (IllegalStateException e) {
+                summary = "plan failed: " + e.getMessage();
+            } catch (Exception e) {
+                summary = "plan failed: " + e.getClass().getSimpleName();
+            }
+            final String msg = "mc-ai-mcp: " + summary;
+            getServer().getScheduler().runTask(this, () -> sender.sendMessage(msg));
+        });
+    }
+
+    private SessionRegistry.Session pickOrCreateAiSession() {
+        for (SessionRegistry.Session s : registry.list()) {
+            if (s.name().startsWith("ai-")) return s;
+        }
+        for (int attempt = 0; attempt < 10; attempt++) {
+            try {
+                return registry.start(new SessionRegistry.StartInput("ai-build", config.adapterId(),
+                    attempt * 64, 64, 0, Rotation.ZERO, 32, 16, 32, false, System.currentTimeMillis()));
+            } catch (IllegalStateException ignored) {
+                // try the next slot
+            }
+        }
+        return null;
     }
 
     private void executeOp(String sessionId, JsonNode op) {

@@ -48,4 +48,28 @@ class PluginConfigTest {
             Map.of("MC_AI_CONNECTOR_URL", "ws://x/y", "MC_AI_ADAPTER_TOKEN", "tok"), file());
         assertTrue(PluginConfig.usable(ok));
     }
+
+    @Test
+    void aiDefaultsOffAndGateRequiresModeBaseKeyModel() {
+        PluginConfig.Values off = PluginConfig.load(Map.of("MC_AI_EMBEDDED", "true"), file());
+        assertFalse(PluginConfig.directAiEnabled(off));
+        PluginConfig.Values ready = PluginConfig.load(Map.of(
+            "MC_AI_EMBEDDED", "true", "MC_AI_AI_MODE", "direct",
+            "MC_AI_AI_BASE_URL", "http://llm.local/v1",
+            "MC_AI_AI_API_KEY", "sk-env", "MC_AI_AI_MODEL", "m1"), file());
+        assertTrue(PluginConfig.directAiEnabled(ready));
+    }
+
+    @Test
+    void aiApiKeyFromFileIsAllowedButEnvWins() {
+        Properties p = file();
+        p.setProperty("ai-mode", "direct");
+        p.setProperty("ai-base-url", "http://file-llm/v1");
+        p.setProperty("ai-api-key", "sk-file");
+        p.setProperty("ai-model", "m-file");
+        PluginConfig.Values v = PluginConfig.load(Map.of(), p);
+        assertTrue(PluginConfig.directAiEnabled(v)); // ADR-011 opt-in exception
+        PluginConfig.Values envWins = PluginConfig.load(Map.of("MC_AI_AI_BASE_URL", "http://env-llm/v1"), p);
+        assertEquals("http://env-llm/v1", envWins.aiBaseUrl());
+    }
 }

@@ -36,9 +36,18 @@ public final class Commands implements CommandExecutor {
                 }
             }
             case "test" -> testEndpoint(sender);
+            case "ai" -> aiSetting(sender, args);
+            case "build" -> {
+                if (args.length < 2) {
+                    sender.sendMessage("usage: /aibuild build \"<what to build>\"");
+                } else {
+                    String prompt = String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length));
+                    plugin.runDirectBuild(sender, prompt);
+                }
+            }
             case "queue", "session", "undo" ->
                 sender.sendMessage("mc-ai-mcp: " + sub + " is controlled MCP-side in v1 (server: queue_control/session_end/undo_last tools)");
-            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config json [flavor]|test|status|version|queue|session|undo>");
+            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <mode|base_url|api_key|model|effort|vision> <value>|build \"<prompt>\"|status|version>");
         }
         return true;
     }
@@ -75,6 +84,51 @@ public final class Commands implements CommandExecutor {
             sender.sendMessage(McpJsonSnippets.build(flavor, plugin.embeddedBaseUrl(), "", McpJsonSnippets.Opts.masked()));
         } catch (IllegalArgumentException e) {
             sender.sendMessage("mc-ai-mcp: flavors = " + String.join(", ", McpJsonSnippets.flavors()));
+        }
+    }
+
+    private void aiSetting(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            sender.sendMessage("usage: /aibuild ai <mode|base_url|api_key|model|effort|vision> <value>");
+            return;
+        }
+        String key = args[1].toLowerCase();
+        String value = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)).trim();
+        switch (key) {
+            case "mode" -> {
+                if (!value.equals("direct") && !value.equals("off")) {
+                    sender.sendMessage("mc-ai-mcp: ai mode must be direct or off");
+                    return;
+                }
+            }
+            case "base_url", "model" -> { }
+            case "api_key" -> { }
+            case "effort" -> {
+                try {
+                    mcai.core.ai.EffortMap.parse(value);
+                } catch (IllegalArgumentException e) {
+                    sender.sendMessage("mc-ai-mcp: " + e.getMessage());
+                    return;
+                }
+            }
+            case "vision" -> {
+                if (!value.equals("ir") && !value.equals("heightmap")) {
+                    sender.sendMessage("mc-ai-mcp: vision must be ir or heightmap (topdown_png is Java Phase 4)");
+                    return;
+                }
+            }
+            default -> {
+                sender.sendMessage("mc-ai-mcp: unknown ai key " + key);
+                return;
+            }
+        }
+        sender.sendMessage(plugin.saveAiSetting(key, value));
+        if (key.equals("api_key")) {
+            sender.sendMessage("mc-ai-mcp: WARNING - direct-AI api_key is stored in plugins/mc-ai-mcp/config.properties "
+                + "(plaintext, admin-only file). Prefer embedded+agent or broker mode for stronger isolation.");
+        }
+        if (key.equals("mode") && value.equals("direct")) {
+            sender.sendMessage("mc-ai-mcp: direct mode enabled; set base_url, api_key, model, then /aibuild build \"...\"");
         }
     }
 

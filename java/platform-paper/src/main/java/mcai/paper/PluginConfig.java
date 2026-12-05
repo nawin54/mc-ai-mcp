@@ -10,7 +10,9 @@ import java.util.Properties;
 public final class PluginConfig {
     public record Values(String connectorUrl, String adapterToken, String adapterId,
                          int opsPerTick, long msPerTick, int fineEditMaxCalls, int lockTtlMinutes,
-                         boolean embeddedEnabled, String embeddedHost, int embeddedPort) {}
+                         boolean embeddedEnabled, String embeddedHost, int embeddedPort,
+                         String aiMode, String aiBaseUrl, String aiApiKey, String aiModel,
+                         String aiEffort, String aiVision) {}
 
     private PluginConfig() {}
 
@@ -26,8 +28,16 @@ public final class PluginConfig {
         boolean embedded = boolOf(env, "MC_AI_EMBEDDED", file, "embedded-mcp", false);
         String embeddedHost = env.getOrDefault("MC_AI_EMBEDDED_HOST", file.getProperty("embedded-host", "127.0.0.1"));
         int embeddedPort = intOf(env, "MC_AI_EMBEDDED_PORT", file, "embedded-port", 8877);
+        String aiMode = env.getOrDefault("MC_AI_AI_MODE", file.getProperty("ai-mode", "off"));
+        String aiBaseUrl = env.getOrDefault("MC_AI_AI_BASE_URL", file.getProperty("ai-base-url", ""));
+        // api_key may live in the plugin config file by ADR-011 (opt-in direct mode);
+        // env still wins when present.
+        String aiApiKey = env.getOrDefault("MC_AI_AI_API_KEY", file.getProperty("ai-api-key", ""));
+        String aiModel = env.getOrDefault("MC_AI_AI_MODEL", file.getProperty("ai-model", ""));
+        String aiEffort = env.getOrDefault("MC_AI_AI_EFFORT", file.getProperty("ai-effort", "med"));
+        String aiVision = env.getOrDefault("MC_AI_AI_VISION", file.getProperty("ai-vision", "ir"));
         return new Values(connectorUrl, adapterToken, adapterId, opsPerTick, msPerTick, fineEdit, lockTtl,
-            embedded, embeddedHost, embeddedPort);
+            embedded, embeddedHost, embeddedPort, aiMode, aiBaseUrl, aiApiKey, aiModel, aiEffort, aiVision);
     }
 
     public static boolean usable(Values values) {
@@ -39,6 +49,11 @@ public final class PluginConfig {
     public static boolean brokerConfigured(Values values) {
         return values.connectorUrl() != null && !values.connectorUrl().isBlank()
             && values.adapterToken() != null && !values.adapterToken().isBlank();
+    }
+
+    public static boolean directAiEnabled(Values values) {
+        return "direct".equalsIgnoreCase(values.aiMode())
+            && !values.aiBaseUrl().isBlank() && !values.aiApiKey().isBlank() && !values.aiModel().isBlank();
     }
 
     private static boolean boolOf(Map<String, String> env, String envKey, Properties file, String fileKey, boolean fallback) {

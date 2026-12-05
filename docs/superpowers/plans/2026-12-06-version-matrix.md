@@ -1,0 +1,64 @@
+# Version matrix spike (2026-12-06) — latest JE + LTS targets
+
+Status: T-028 spike result. Read-only: no build matrix changes were made yet.
+Owner decision being served: 5-file matrix (Paper merged, Fabric x2, NeoForge x2).
+
+## Facts (verified live)
+
+| Item | Value | Evidence |
+|---|---|---|
+| Latest JE release | **26.3** (snapshot 26.4-rc-1) | Mojang `version_manifest_v2.json` |
+| MC 26.3 Java | **Java 25** (`java-runtime-epsilon`, majorVersion 25) | 26.3 version JSON from piston-meta |
+| Paper 26.3 build | **273** (STABLE), 55,322,066 B | Fill v3 `projects/paper/versions/26.3/builds/latest` |
+| NeoForge 26.3 | **26.3.0.119** (latest overall) | maven.neoforged.net metadata |
+| Fabric loader 26.3 | **0.20.1** (stable) | meta.fabricmc.net `versions/loader/26.3` |
+| Fabric mappings 26.3 | **Yarn: none; intermediary 0.0.0** -> Fabric uses Mojang official mappings | meta yarn list stops at 1.21.11 |
+| Fabric API 26.3 | **0.153.1+26.3** (latest overall 0.169.0+26.4) | fabric-api maven metadata |
+| Loom | latest stable **1.19.7** (alpha 1.20.0-alpha.36) | fabric-loom maven metadata |
+| ModDevGradle | latest **2.0.149** | moddev plugin metadata |
+| LTS trio (still valid) | Paper 1.21.1 build 133, Yarn 1.21.1+build.3, loader 0.16.5, Fabric API 0.107.0+1.21.1, NeoForge 21.1.77, JDK 21 | v0.3/v0.4 builds + this session |
+
+Bedrock: no public version-manifest API used here; Phase 4 keeps "current major
+only" and will pin the exact BDS version when the bridge lands.
+
+## Paper dual-version compat test (26.3)
+
+- Ran Paper 26.3-273 under Temurin 25.0.5.1 with `mc-ai-mcp-paper-0.4.0.jar`
+  (built against paper-api 1.21.1): plugin **loads** (`Loading server plugin
+  mc-ai-mcp v0.4.0`) and the jar/classpath links, but **enable fails**:
+  `UnsupportedOperationException: You are trying to call JavaPlugin#getCommand on a
+  Paper plugin during startup ... Paper plugins do not support YAML-based command
+  declarations` at `PaperPlugin.onEnable` (getCommand("aibuild")).
+- paper-api 1.21.1 already ships `JavaPlugin#getLifecycleManager` and
+  `io.papermc.paper.command.brigadier.Commands` (bytecode check), so one jar can
+  register `/aibuild` through the Brigadier/lifecycle API for both 1.21 and 26.3,
+  removing YAML commands.
+- Verdict: **conditional GO for the 5-file plan** — requires a Paper command
+  registration migration task (T-031); everything else up to command setup loaded
+  on 26.3 without class errors (full smoke must run after the migration).
+
+## Breaking-change list (adapter impact)
+
+| Area | Change | Impact |
+|---|---|---|
+| Paper commands | YAML command declarations removed for Paper plugins; `getCommand` throws | Move `/aibuild` to lifecycle/Brigadier registration in the shared plugin (T-031) |
+| Fabric mappings | Yarn ends at 1.21.11; 26.3 uses Mojang official mappings (intermediary 0.0.0) | New Fabric 26.x source variant on Mojang names (shares shape with NeoForgeWorldOps); Loom `officialMojangMappings()` |
+| Toolchain | MC 26.3 needs Java 25; Loom 1.19.7, MDG 2.0.149, likely Gradle 9.x | Repo must upgrade the Gradle wrapper + toolchain while still building 1.21 targets (verify Loom 1.19/MDG2 still build 1.21.1) |
+| MC internals | Unknown 26.x registry/heightmap/command/tick changes | Verify when porting WorldOps/commands; keep pure logic shared |
+| Blueprint | world format/version bump | Existing template JSON (op-based, name ids) is version-neutral; re-paste into 26.x worlds only |
+
+## Go / no-go
+
+| Target | Verdict |
+|---|---|
+| Paper 1.21.x (LTS) | GO — current build, no change |
+| Fabric 1.21.1 (LTS) | GO — current build, no change |
+| NeoForge 21.1.x (LTS) | GO — current build, no change |
+| Paper 26.3 (single Paper jar with 1.21.x) | CONDITIONAL GO — after T-031 command migration + full smoke on both servers |
+| Fabric 26.3 | CONDITIONAL GO — Mojang-mapping variant, Loom 1.19.7, JDK 25, Gradle upgrade |
+| NeoForge 26.3 | CONDITIONAL GO — MDG 2.0.149, NeoForge 26.3.0.119, JDK 25, Gradle upgrade |
+
+## Follow-up tasks (to add after owner confirms)
+
+- T-031 Paper command/lifecycle migration (enables the single Paper jar across 1.21.x + 26.3).
+- T-032 Toolchain upgrade spike: Gradle 9.x + Loom 1.19.7 + MDG 2.0.149 still building 1.21.1 targets; then add 26.3 build targets (Fabric/NeoForge) and release v0.5.0 with the 5-file matrix.

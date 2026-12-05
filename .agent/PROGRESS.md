@@ -22,3 +22,5 @@
 | 13 | 2026-12-05T13:27:00+07:00 | checkpoint | qoder / solo | T-005 COMPLETED (24 tests, CI เขียว, `b16dfa6`) — Phase 0 เหลือ T-006..T-014; goal paused 40/40 |
 
 | 17 | 2026-12-05T14:20:00+07:00 | checkpoint | qoder / solo | T-006 COMPLETED (hub+mock+HTTP server+e2e, 30 tests, CI เขียว `76aa7c9`) — Phase 0 เหลือ T-007..T-014 |
+
+| 27 | 2026-12-05T16:00:00+07:00 | checkpoint | qoder / solo | T-012 ✅ (10 paper tests) · T-013 feature pushed (`288050d`, 13 paper tests) รอ ledger close · เหลือ T-014 (gate+flip+v0.1.0) |

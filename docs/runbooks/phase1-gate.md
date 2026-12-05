@@ -48,8 +48,9 @@ npx tsx testdata/e2e/house.plan.ts 8876 gate-token
 ## E. TPS soak (10 min)
 
 ```bash
-npx tsx .gate/soak.plan.ts 8876 gate-token 10   # writes .gate/tps-samples.log
-# pass: tps >= 19.5 after warmup
+npx tsx .gate/soak.plan.ts 8876 gate-token 10   # writes .gate/tps-samples.log + soak-verdict.json
+# pass: every sample AFTER the first 60 s warmup (Paper 1-min rolling TPS average) is >= 19.5
+# (the script marks warmup=true samples and computes the verdict itself; exit 0 = pass)
 ```
 
 ## F. Kill -9 resume

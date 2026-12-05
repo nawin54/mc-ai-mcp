@@ -88,4 +88,17 @@ class McpHttpEndpointTest {
         HttpResponse<String> r = post("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"nope\"}", true);
         assertEquals(-32601, MAPPER.readTree(r.body()).path("error").path("code").asInt());
     }
+
+    @Test
+    void rotateTokenInvalidatesOldToken() throws Exception {
+        endpoint.rotateToken("new-token");
+        HttpResponse<String> old = post("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"ping\"}", true);
+        assertEquals(401, old.statusCode());
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + endpoint.port() + "/mcp"))
+            .header("content-type", "application/json")
+            .header("Authorization", "Bearer new-token")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"}"))
+            .build();
+        assertEquals(200, http.send(req, HttpResponse.BodyHandlers.ofString()).statusCode());
+    }
 }

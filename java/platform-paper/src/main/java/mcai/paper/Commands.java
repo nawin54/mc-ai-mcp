@@ -4,7 +4,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 
-/** Admin-only emergency panel. Building itself is MCP-tool driven; these are human controls. */
+/** Admin emergency panel + easy-install setup. Building itself is MCP-tool driven. */
 public final class Commands implements CommandExecutor {
     public static final String PERMISSION = "mc-ai-mcp.admin";
 
@@ -24,18 +24,86 @@ public final class Commands implements CommandExecutor {
         switch (sub) {
             case "version" -> sender.sendMessage("mc-ai-mcp adapter " + plugin.getPluginMeta().getVersion());
             case "status" -> sender.sendMessage(plugin.statusLine());
+            case "setup" -> setup(sender, args);
             case "config" -> {
                 if (args.length >= 2 && "reload".equalsIgnoreCase(args[1])) {
                     plugin.reloadAdapterConfig();
                     sender.sendMessage("mc-ai-mcp: config reloaded");
+                } else if (args.length >= 2 && "json".equalsIgnoreCase(args[1])) {
+                    configJson(sender, args.length >= 3 ? args[2] : "http");
                 } else {
-                    sender.sendMessage("usage: /aibuild config reload");
+                    sender.sendMessage("usage: /aibuild config <reload|json [flavor]>");
                 }
             }
+            case "test" -> testEndpoint(sender);
             case "queue", "session", "undo" ->
                 sender.sendMessage("mc-ai-mcp: " + sub + " is controlled MCP-side in v1 (server: queue_control/session_end/undo_last tools)");
-            default -> sender.sendMessage("usage: /aibuild <status|version|config reload|queue|session|undo>");
+            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config json [flavor]|test|status|version|queue|session|undo>");
         }
         return true;
+    }
+
+    private void setup(CommandSender sender, String[] args) {
+        if (!plugin.isEmbedded()) {
+            sender.sendMessage("mc-ai-mcp: embedded mode is off. Set MC_AI_EMBEDDED=true (or embedded-mcp=true in config.properties) and restart.");
+            return;
+        }
+        boolean rotate = args.length >= 2 && "rotate".equalsIgnoreCase(args[1]);
+        String token = rotate ? plugin.rotateEmbeddedToken() : plugin.embeddedToken();
+        if (rotate) sender.sendMessage("mc-ai-mcp: token rotated (old token no longer works).");
+
+        String url = plugin.embeddedBaseUrl();
+        sender.sendMessage("mc-ai-mcp: MCP endpoint = " + url);
+        sender.sendMessage("mc-ai-mcp: LAN candidates (use the one AI can reach):");
+        for (String u : McpJsonSnippets.localUrlCandidates(plugin.embeddedPort())) {
+            sender.sendMessage("  - " + u);
+        }
+        sender.sendMessage("mc-ai-mcp: paste this into your MCP client (native HTTP):");
+        sender.sendMessage(McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real()));
+        sender.sendMessage("mc-ai-mcp: universal stdio form (works with command+args clients):");
+        sender.sendMessage(McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real()));
+        sender.sendMessage("mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
+        sender.sendMessage("mc-ai-mcp: keep the token private; rotate anytime with /aibuild setup rotate");
+    }
+
+    private void configJson(CommandSender sender, String flavor) {
+        if (!plugin.isEmbedded()) {
+            sender.sendMessage("mc-ai-mcp: embedded mode is off (MC_AI_EMBEDDED=true).");
+            return;
+        }
+        try {
+            sender.sendMessage(McpJsonSnippets.build(flavor, plugin.embeddedBaseUrl(), "", McpJsonSnippets.Opts.masked()));
+        } catch (IllegalArgumentException e) {
+            sender.sendMessage("mc-ai-mcp: flavors = " + String.join(", ", McpJsonSnippets.flavors()));
+        }
+    }
+
+    private void testEndpoint(CommandSender sender) {
+        if (!plugin.isEmbedded()) {
+            sender.sendMessage("mc-ai-mcp: embedded mode is off (MC_AI_EMBEDDED=true).");
+            return;
+        }
+        String url = plugin.embeddedBaseUrl();
+        String token = plugin.embeddedToken();
+        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+            String result;
+            try {
+                var client = java.net.http.HttpClient.newHttpClient();
+                var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer " + token)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"))
+                    .build();
+                var res = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
+                result = res.statusCode() == 200
+                    ? "OK (" + res.statusCode() + ", " + res.body().length() + " bytes)"
+                    : "FAIL (HTTP " + res.statusCode() + ")";
+            } catch (Exception e) {
+                result = "FAIL (" + e.getClass().getSimpleName() + ")";
+            }
+            final String msg = "mc-ai-mcp: endpoint test " + result;
+            plugin.getServer().getScheduler().runTask(plugin, () -> sender.sendMessage(msg));
+        });
     }
 }

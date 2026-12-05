@@ -43,7 +43,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
     );
 
     private final HttpServer server;
-    private final Set<String> tokens;
+    private volatile Set<String> tokens;
     private final ToolRouter router;
     private final String version;
 
@@ -55,6 +55,11 @@ public final class McpHttpEndpoint implements AutoCloseable {
         this.server.setExecutor(Executors.newFixedThreadPool(2));
         this.server.createContext("/health", ex -> respond(ex, 200, MAPPER.createObjectNode().put("ok", true)));
         this.server.createContext("/mcp", this::handleMcp);
+    }
+
+    /** Live token rotation: the previous token stops working immediately. */
+    public void rotateToken(String newToken) {
+        this.tokens = Set.of(newToken);
     }
 
     public void start() {

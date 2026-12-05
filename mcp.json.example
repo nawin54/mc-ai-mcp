@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mc-ai-mcp": {
+      "type": "http",
+      "url": "http://YOUR-SERVER-ADDRESS:8877/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_WITH_TOKEN_FROM_/aibuild_setup"
+      }
+    }
+  }
+}

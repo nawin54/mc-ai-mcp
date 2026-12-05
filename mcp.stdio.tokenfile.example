@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "mc-ai-mcp": {
+      "command": "node",
+      "args": [
+        "%LOCALAPPDATA%\\mc-ai-mcp\\mcp-bridge.mjs",
+        "--url",
+        "http://YOUR-SERVER-ADDRESS:8877/mcp",
+        "--token-file",
+        "%LOCALAPPDATA%\\mc-ai-mcp\\token.txt"
+      ]
+    }
+  }
+}

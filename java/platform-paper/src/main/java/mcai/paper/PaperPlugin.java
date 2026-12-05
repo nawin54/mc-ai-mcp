@@ -102,17 +102,54 @@ public final class PaperPlugin extends JavaPlugin {
                 String existing = java.nio.file.Files.readString(file).trim();
                 if (!existing.isEmpty()) return existing;
             }
-            byte[] bytes = new byte[32];
-            new java.security.SecureRandom().nextBytes(bytes);
-            StringBuilder sb = new StringBuilder();
-            for (byte b : bytes) sb.append(String.format("%02x", b));
-            String token = sb.toString();
+            String token = newToken();
             java.nio.file.Files.writeString(file, token + System.lineSeparator());
             getLogger().info("generated new embedded MCP token file: " + file);
             return token;
         } catch (java.io.IOException e) {
             throw new IllegalStateException("cannot read/create mcp-token.txt: " + e.getMessage());
         }
+    }
+
+    private static String newToken() {
+        byte[] bytes = new byte[32];
+        new java.security.SecureRandom().nextBytes(bytes);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    public boolean isEmbedded() {
+        return embedded != null;
+    }
+
+    public String embeddedBaseUrl() {
+        return "http://" + config.embeddedHost() + ":" + embedded.port() + "/mcp";
+    }
+
+    public int embeddedPort() {
+        return embedded != null ? embedded.port() : config.embeddedPort();
+    }
+
+    public String embeddedToken() {
+        try {
+            return java.nio.file.Files.readString(getDataFolder().toPath().resolve("mcp-token.txt")).trim();
+        } catch (java.io.IOException e) {
+            return "";
+        }
+    }
+
+    /** Live rotation: old token dies immediately; new token persisted to the file. */
+    public String rotateEmbeddedToken() {
+        String token = newToken();
+        try {
+            java.nio.file.Files.writeString(getDataFolder().toPath().resolve("mcp-token.txt"),
+                token + System.lineSeparator());
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("cannot write mcp-token.txt: " + e.getMessage());
+        }
+        embedded.rotateToken(token);
+        return token;
     }
 
     private void startBroker() {

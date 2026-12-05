@@ -47,7 +47,8 @@ applies the whole queue in a single tick; templates are saved per-adapter only.
 
 ### T-027 — Large-build soak + release v0.4.0
 
-- Real server (Paper preferred; Fabric/NeoForge spot-check) soak: chunked
+- Real server (Paper preferred; **Purpur spot-check since it is a drop-in Paper fork**;
+  Fabric/NeoForge spot-check) soak: chunked
   96x48x96 (~442k blocks) fill and a compose_zone with builtin templates; sample
   MSPT across the run; verdict JSON: MSPT < 40 throughout, all chunks applied,
   template composed.
@@ -82,3 +83,34 @@ Yarn/Fabric API/NeoForge/Paper builds exist for it, (b) test the two Paper build
 first (1.21.x and 26.x) for API compatibility, then try a single Paper jar running
 on both servers; the 5-file plan only ships if that compat test passes — otherwise
 fall back to 6 files (Paper x2).
+
+## Loader surface extension (2026-12-06)
+
+Owner decision: extend the plugin family beyond Paper forks.
+
+### T-029 — Spigot / CraftBukkit support (same plugin jar)
+
+- Ship both `plugin.yml` (Bukkit/Spigot) and `paper-plugin.yml` (Paper prefers it)
+  in the same jar.
+- Remove direct runtime use of Paper-only APIs in platform-paper:
+  `getPluginMeta()`, `Bukkit.getAverageTickTime()`, `Bukkit.getTPS()` — move behind
+  a small capability probe with safe fallbacks (own EWMA tick timer, version from
+  `getDescription()`); world writes already use plain Bukkit API.
+- Evidence: real Spigot 1.21.x server (BuildTools-built) loads the jar, embedded
+  JSON-RPC fill + template export works; Paper smoke still green (no regression).
+
+### T-030 — Folia support (region-aware scheduling)
+
+- Detect Folia at runtime; route world writes through `RegionScheduler` per chunk
+  of the session extent and keep non-world work on global/async schedulers.
+- Mark metadata `folia-supported: true`; if a shared jar proves unsafe, ship a
+  separate `-folia` plugin jar instead (owner prefers fewest files).
+- Evidence: real Folia 1.21.x server loads the plugin, embedded fill completes,
+  region tick budget respected; Paper/Spigot smoke untouched.
+
+### Velocity / BungeeCord — no build task
+
+Proxies do not host worlds, so there is nothing for the MCP tools to build on.
+They only route players between backend servers; the build adapter must run on the
+backend (Paper/Fabric/NeoForge). If "one address, many worlds" is wanted later, a
+proxy config + per-backend broker adapters solve it — no proxy plugin needed.

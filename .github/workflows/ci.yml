@@ -25,5 +25,5 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build (auto-skips until Gradle workspace exists)
         run: |
-          if [ -x ./gradlew ]; then ./gradlew build --no-daemon
+          if [ -f ./gradlew ]; then bash ./gradlew build --no-daemon
           else echo "Gradle wrapper not present yet - skipping java build"; fi

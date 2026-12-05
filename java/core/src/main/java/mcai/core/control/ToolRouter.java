@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -51,6 +52,11 @@ public final class ToolRouter {
     private final long bulkOpsPerCall;
     private final Map<String, Integer> fineEditUsed = new HashMap<>();
     private final Set<String> templates = new HashSet<>();
+
+    /** Per-op chunk size for bulk ops; keeps every applied op bounded for TPS. */
+    public static final int CHUNK_BLOCKS = 2048;
+    /** Default per-CALL cap for bulk ops (64^3). */
+    public static final long DEFAULT_BULK_CALL_CAP = 262_144;
 
     public ToolRouter(SessionRegistry sessions, OpJournal journal, Applier applier, Drainer drainer,
                       HeightmapProvider heightmap, LongSupplier clock, int fineEditMaxCalls, long bulkOpsPerCall) {
@@ -187,6 +193,12 @@ public final class ToolRouter {
         if (box != null && box.volume() > bulkOpsPerCall) {
             return Result.err("op_too_large", "op too large; split the call");
         }
+        if (tool.equals("clone_region") && box != null) {
+            Bounds dst = dstBounds(a, box);
+            if (dst == null || !sessions.contains(s, dst)) {
+                return Result.err("out_of_extent", "dst outside session extent");
+            }
+        }
         if (tool.equals("set_block")) {
             int used = fineEditUsed.getOrDefault(s.id(), 0);
             if (used >= fineEditMaxCalls) return Result.err("fine_edit_quota", "fine-edit quota exhausted; use bulk tools");
@@ -201,12 +213,92 @@ public final class ToolRouter {
             if (!name.matches("[a-z0-9_-]+")) return Result.err("schema", "invalid template name");
             templates.add(name);
         }
+        boolean chunkable = tool.equals("fill_box") || tool.equals("clone_region");
+        if (chunkable && box != null && box.volume() > CHUNK_BLOCKS) {
+            List<JsonNode> payloads = chunkPayloads(tool, a, box);
+            long first = 0;
+            long last = 0;
+            for (JsonNode payload : payloads) {
+                OpJournal.JOp chunk = journal.enqueue(s.id(), tool, payload);
+                if (first == 0) first = chunk.seq();
+                last = chunk.seq();
+            }
+            drainer.kick(s.id());
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("ticket_id", s.id() + ":" + first);
+            out.put("seq", first);
+            out.put("seq_end", last);
+            out.put("chunks", payloads.size());
+            out.put("blocks", box.volume());
+            return Result.ok(out);
+        }
         OpJournal.JOp op = journal.enqueue(s.id(), tool, a);
         drainer.kick(s.id());
         ObjectNode out = MAPPER.createObjectNode();
         out.put("ticket_id", s.id() + ":" + op.seq());
         out.put("seq", op.seq());
         return Result.ok(out);
+    }
+
+    private static Bounds dstBounds(JsonNode a, Bounds src) {
+        JsonNode dst = a.path("dst");
+        if (!dst.isArray() || dst.size() != 3) return null;
+        return new Bounds(dst.get(0).asInt(), dst.get(1).asInt(), dst.get(2).asInt(),
+            src.dx(), src.dy(), src.dz());
+    }
+
+    /** Splits a box into sub-boxes of at most CHUNK_BLOCKS; order x,y,z with z fastest. */
+    static List<int[]> splitBox(Bounds b) {
+        List<int[]> out = new ArrayList<>();
+        long slice = (long) b.dy() * b.dz();
+        int takeX = slice > CHUNK_BLOCKS ? 1 : (int) Math.max(1, CHUNK_BLOCKS / Math.max(1, slice));
+        for (int x0 = b.x(); x0 <= b.maxX(); x0 += takeX) {
+            int x1 = Math.min(b.maxX(), x0 + takeX - 1);
+            int spanX = x1 - x0 + 1;
+            long perX = (long) spanX * b.dy() * b.dz();
+            if (perX <= CHUNK_BLOCKS) {
+                out.add(new int[]{x0, b.y(), b.z(), x1, b.maxY(), b.maxZ()});
+                continue;
+            }
+            if (b.dz() <= CHUNK_BLOCKS) {
+                int takeY = (int) Math.max(1, CHUNK_BLOCKS / ((long) spanX * b.dz()));
+                for (int y0 = b.y(); y0 <= b.maxY(); y0 += takeY) {
+                    int y1 = Math.min(b.maxY(), y0 + takeY - 1);
+                    out.add(new int[]{x0, y0, b.z(), x1, y1, b.maxZ()});
+                }
+            } else {
+                for (int y0 = b.y(); y0 <= b.maxY(); y0++) {
+                    for (int z0 = b.z(); z0 <= b.maxZ(); z0 += CHUNK_BLOCKS) {
+                        int z1 = Math.min(b.maxZ(), z0 + CHUNK_BLOCKS - 1);
+                        out.add(new int[]{x0, y0, z0, x1, y0, z1});
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Builds per-chunk payloads; clone_region dst anchor shifts with each chunk. */
+    private static List<JsonNode> chunkPayloads(String tool, JsonNode a, Bounds b) {
+        JsonNode dstNode = a.path("dst");
+        String boxKey = tool.equals("fill_box") ? "box" : "src";
+        List<JsonNode> out = new ArrayList<>();
+        for (int[] c : splitBox(b)) {
+            ObjectNode p = a.deepCopy();
+            ObjectNode target = p.putObject(boxKey);
+            ArrayNode min = target.putArray("min");
+            min.add(c[0]).add(c[1]).add(c[2]);
+            ArrayNode max = target.putArray("max");
+            max.add(c[3]).add(c[4]).add(c[5]);
+            if (tool.equals("clone_region")) {
+                ArrayNode dst = p.putArray("dst");
+                dst.add(dstNode.get(0).asInt() + (c[0] - b.x()));
+                dst.add(dstNode.get(1).asInt() + (c[1] - b.y()));
+                dst.add(dstNode.get(2).asInt() + (c[2] - b.z()));
+            }
+            out.add(p);
+        }
+        return out;
     }
 
     public void drain(String sessionId) {

@@ -26,6 +26,17 @@ describe("handlers", () => {
     expect(queue.depth(s.id)).toBe(1);
   });
 
+  it("fill_box splits large calls into 2048-block chunks", async () => {
+    const { ctx, sessions, queue } = setup();
+    ctx.config.bulkOpsPerCall = 262144;
+    const s = sessions.start({ name: "big", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 64, dy: 64, dz: 64 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [63,127,63] }, block: "minecraft:stone" }, ctx);
+    expect(r.chunks).toBe(128);
+    expect(r.blocks).toBe(262144);
+    expect(r.seq_end - r.seq).toBe(127);
+    expect(queue.depth(s.id)).toBe(128);
+  });
+
   it("set_block is rejected once the fine-edit quota is exhausted", async () => {
     const { ctx, sessions } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

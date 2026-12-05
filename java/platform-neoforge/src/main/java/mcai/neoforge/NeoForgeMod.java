@@ -94,7 +94,7 @@ public final class NeoForgeMod {
             (sid, op, session) -> applyOp(sid, op),
             sid -> mc.execute(() -> drainWithBudget(sid)),
             this::heightmapNow,
-            System::currentTimeMillis, config.fineEditMaxCalls(), 100_000);
+            System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
         if (config.embeddedEnabled()) {
             try {
                 startEmbedded();

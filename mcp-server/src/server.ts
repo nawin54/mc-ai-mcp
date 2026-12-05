@@ -68,7 +68,7 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
     now: Date.now(),
     config: {
       fineEditMaxCalls: cfg.limits?.fineEditMaxCalls ?? 512,
-      bulkOpsPerCall: cfg.limits?.bulkOpsPerCall ?? 100000,
+      bulkOpsPerCall: cfg.limits?.bulkOpsPerCall ?? 262144,
     },
     hub,
   };

@@ -116,4 +116,52 @@ class ToolRouterTest {
         assertTrue(png.path("fallback").asText().contains("unsupported"));
         assertNull(png.get("error"));
     }
+
+    @Test
+    void fillBoxSplitsLargeCallsIntoBoundedChunks() throws Exception {
+        Harness h = new Harness(2, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.ok("session_start", "{\"name\":\"big\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":64,\"dz\":64}}").path("id").asText();
+        JsonNode body = h.ok("fill_box", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[63,127,63]},\"block\":\"minecraft:stone\"}");
+        assertEquals(128, body.path("chunks").asInt());
+        assertEquals(262_144, body.path("blocks").asLong());
+        assertEquals(body.path("seq").asLong() + 127, body.path("seq_end").asLong());
+        assertEquals(128, h.journal.depth(sid));
+        for (OpJournal.JOp op : h.journal.queued(sid)) {
+            JsonNode b = op.payload().path("box");
+            long vol = (long) (b.path("max").get(0).asInt() - b.path("min").get(0).asInt() + 1)
+                * (b.path("max").get(1).asInt() - b.path("min").get(1).asInt() + 1)
+                * (b.path("max").get(2).asInt() - b.path("min").get(2).asInt() + 1);
+            assertTrue(vol <= ToolRouter.CHUNK_BLOCKS, "chunk volume " + vol);
+        }
+    }
+
+    @Test
+    void cloneRegionChunksShiftDstAndValidateIt() throws Exception {
+        Harness h = new Harness(2, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.ok("session_start", "{\"name\":\"big\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":64,\"dz\":64}}").path("id").asText();
+        ToolRouter.Result bad = h.err("clone_region", "{\"session_id\":\"" + sid + "\","
+            + "\"src\":{\"min\":[0,64,0],\"max\":[63,127,63]},\"dst\":[200,64,0]}");
+        assertEquals("out_of_extent", bad.code());
+        JsonNode body = h.ok("clone_region", "{\"session_id\":\"" + sid + "\","
+            + "\"src\":{\"min\":[0,64,0],\"max\":[63,127,63]},\"dst\":[0,64,0]}");
+        assertEquals(128, body.path("chunks").asInt());
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        JsonNode firstDst = ops.get(0).payload().path("dst");
+        JsonNode lastDst = ops.get(ops.size() - 1).payload().path("dst");
+        assertEquals(0, firstDst.get(0).asInt());
+        assertEquals(0, firstDst.get(2).asInt());
+        assertEquals(63, lastDst.get(0).asInt());
+    }
+
+    @Test
+    void bulkCallCapAppliesPerCall() throws Exception {
+        Harness h = new Harness(2, 100);
+        String sid = h.start("a", 0);
+        ToolRouter.Result r = h.err("fill_box", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[7,67,7]},\"block\":\"minecraft:stone\"}");
+        assertEquals("op_too_large", r.code());
+    }
 }

@@ -1,5 +1,6 @@
 import { validateCall, registerTemplate, TEMPLATES } from "../validation/layer1.js";
 import type { Ctx } from "../validation/layer1.js";
+import { chunkPayload } from "./chunks.js";
 
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   const r = validateCall(name, raw, ctx);
@@ -39,6 +40,19 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   }
   if (name === "list_templates") return { templates: [...TEMPLATES.keys()] };
   if (name === "save_template") registerTemplate(r.value.name);
-  const op = ctx.queue.enqueue(r.value.session_id, name, r.value);
+  const payloads = chunkPayload(name, r.value);
+  if (payloads.length > 1) {
+    let first = 0;
+    let last = 0;
+    for (const payload of payloads) {
+      const chunk = ctx.queue.enqueue(r.value.session_id, name, payload);
+      if (!first) first = chunk.seq;
+      last = chunk.seq;
+    }
+    const b = name === "fill_box" ? r.value.box : r.value.src;
+    const blocks = (b.max[0] - b.min[0] + 1) * (b.max[1] - b.min[1] + 1) * (b.max[2] - b.min[2] + 1);
+    return { ticket_id: `${r.value.session_id}:${first}`, seq: first, seq_end: last, chunks: payloads.length, blocks };
+  }
+  const op = ctx.queue.enqueue(r.value.session_id, name, payloads[0]);
   return { ticket_id: `${r.value.session_id}:${op.seq}`, seq: op.seq };
 }

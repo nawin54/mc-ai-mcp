@@ -1,4 +1,5 @@
 export type ServerConfig = {
+  mcpHost?: string;
   mcpPort: number;
   authTokens: string[];
   adapterTokens: Record<string, string>;
@@ -16,5 +17,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   } catch {
     throw new Error("ADAPTER_TOKENS must be a JSON object of adapterId -> token");
   }
-  return { mcpPort, authTokens, adapterTokens, dbPath: env.MCP_DB_PATH || ":memory:" };
+  return { mcpHost: env.MCP_HOST || "127.0.0.1", mcpPort, authTokens, adapterTokens, dbPath: env.MCP_DB_PATH || ":memory:" };
 }

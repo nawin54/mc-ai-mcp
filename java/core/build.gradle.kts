@@ -11,6 +11,7 @@ java {
 dependencies {
     implementation(libs.jackson.databind)
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.okhttp.mockwebserver)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

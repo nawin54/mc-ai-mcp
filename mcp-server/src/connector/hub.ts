@@ -1,0 +1,154 @@
+import { randomUUID } from "node:crypto";
+import type { WebSocketServer, WebSocket } from "ws";
+import type { OpQueue } from "../queue/opQueue.js";
+import type { AckMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, RegisterMsg } from "./protocol.js";
+
+export type AdapterMetrics = {
+  adapterId: string;
+  online: boolean;
+  watermarks: Record<string, number>;
+  mspt: number;
+  tps: number;
+  capabilities: { topdown_png: boolean; native_templates: boolean };
+};
+
+type AdapterState = {
+  ws: WebSocket;
+  watermarks: Record<string, number>;
+  mspt: number;
+  tps: number;
+  capabilities: { topdown_png: boolean; native_templates: boolean };
+  online: boolean;
+  sentUpTo: Map<string, number>;
+};
+
+const DISPATCH_WINDOW = 256;
+
+export class AdapterHub {
+  private adapters = new Map<string, AdapterState>();
+  private pendingHeightmaps = new Map<string, { resolve: (lines: string[]) => void; reject: (e: Error) => void }>();
+
+  constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
+
+  attach(wss: WebSocketServer): void {
+    wss.on("connection", (ws) => {
+      let adapterId: string | null = null;
+      ws.on("message", (data) => {
+        let msg: InMsg;
+        try {
+          msg = JSON.parse(data.toString());
+        } catch {
+          return;
+        }
+        if (!adapterId) {
+          if (msg?.kind !== "register") {
+            ws.close(4002, "register required");
+            return;
+          }
+          const reg = msg as RegisterMsg;
+          if (this.opts.adapterTokens[reg.adapterId] !== reg.token) {
+            ws.close(4001, "bad token");
+            return;
+          }
+          adapterId = reg.adapterId;
+          this.adapters.set(adapterId, {
+            ws,
+            watermarks: {},
+            mspt: 0,
+            tps: 0,
+            capabilities: { topdown_png: false, native_templates: false },
+            online: true,
+            sentUpTo: new Map(),
+          });
+          return;
+        }
+        this.handleMessage(adapterId, msg);
+      });
+      ws.on("close", () => {
+        if (!adapterId) return;
+        const st = this.adapters.get(adapterId);
+        if (st && st.ws === ws) st.online = false;
+      });
+    });
+  }
+
+  private handleMessage(adapterId: string, msg: InMsg): void {
+    const st = this.adapters.get(adapterId);
+    if (!st) return;
+    if (msg.kind === "heartbeat") {
+      const hb = msg as HeartbeatMsg;
+      st.watermarks = hb.watermarks;
+      st.mspt = hb.mspt;
+      st.tps = hb.tps;
+      st.capabilities = hb.capabilities;
+      return;
+    }
+    if (msg.kind === "ack") {
+      const ack = msg as AckMsg;
+      if (ack.state === "applied") this.queue.markApplied(ack.seq, ack.sessionId);
+      else this.queue.markRejected(ack.seq, ack.reason ?? "rejected", ack.sessionId);
+      return;
+    }
+    if (msg.kind === "heightmap_result") {
+      const res = msg as HeightmapResultMsg;
+      const pending = this.pendingHeightmaps.get(res.requestId);
+      if (pending) {
+        this.pendingHeightmaps.delete(res.requestId);
+        pending.resolve(res.lines);
+      }
+    }
+  }
+
+  dispatchPending(sessionId: string, adapterId: string): number {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return 0;
+    const watermark = Math.max(st.watermarks[sessionId] ?? 0, st.sentUpTo.get(sessionId) ?? 0);
+    const ops = this.queue.pendingAfter(sessionId, watermark).slice(0, DISPATCH_WINDOW);
+    if (ops.length === 0) return 0;
+    for (const op of ops) this.queue.markDispatched(op.seq, sessionId);
+    st.sentUpTo.set(sessionId, ops[ops.length - 1].seq);
+    this.send(st, { v: 1, kind: "dispatch", sessionId, ops });
+    return ops.length;
+  }
+
+  requestHeightmap(sessionId: string, adapterId: string, timeoutMs = 5000): Promise<string[]> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<string[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingHeightmaps.delete(requestId);
+        reject(new Error("heightmap request timed out"));
+      }, timeoutMs);
+      this.pendingHeightmaps.set(requestId, {
+        resolve: (lines) => { clearTimeout(timer); resolve(lines); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_heightmap", sessionId, requestId });
+    });
+  }
+
+  isOnline(adapterId: string): boolean {
+    return this.adapters.get(adapterId)?.online ?? false;
+  }
+
+  metrics(adapterId?: string): AdapterMetrics | AdapterMetrics[] | undefined {
+    const one = (id: string, st: AdapterState): AdapterMetrics => ({
+      adapterId: id,
+      online: st.online,
+      watermarks: { ...st.watermarks },
+      mspt: st.mspt,
+      tps: st.tps,
+      capabilities: { ...st.capabilities },
+    });
+    if (adapterId) {
+      const st = this.adapters.get(adapterId);
+      return st ? one(adapterId, st) : undefined;
+    }
+    return [...this.adapters.entries()].map(([id, st]) => one(id, st));
+  }
+
+  private send(st: AdapterState, msg: OutMsg): void {
+    if (st.ws.readyState === st.ws.OPEN) st.ws.send(JSON.stringify(msg));
+  }
+}

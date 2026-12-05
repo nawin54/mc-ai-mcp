@@ -39,3 +39,6 @@ out/
 .vscode/
 Thumbs.db
 .DS_Store
+
+# Local toolchain (downloaded Gradle etc.)
+.tools/

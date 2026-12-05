@@ -4,32 +4,26 @@
 
 | Field | Value |
 |---|---|
-| Last actor | qoder (role: solo) · parent session eb5c18b3 — checkpoint seq 27 |
-| Time | 2026-12-05T16:02:00+07:00 |
-| Milestone | **Phase 0 DONE · Phase 1 code-complete** — T-001..T-012 ✅; T-013 feature pushed (`288050d`) รอ ledger close; **เหลือ T-014 เท่านั้น** |
-| HEAD | `078b0e3` == origin/main (main) |
-| Verified work | T-001 repo gate (private/protection/KI-008); T-002 scaffold+14 tools; T-003 SessionManager 8/8; T-004 OpQueue; T-005 guardrails 24 tests; **T-006 connector+mock+StreamableHTTP+e2e 30 tests (Phase 0 exit)**; T-007 compose+env+dependabot (docker compose config OK); T-008 14-tool contract suite (42/42); T-009 Gradle+java core 8 tests (CI java job จริง); T-010 ConnectorClient 12 java tests; T-011 Paper adapter module (writer/budget/snapshot/plugin) 4 tests; T-012 OpExecutor/TemplateStore/undo 10 tests; T-013 PluginConfig env>file + Commands (13 paper tests, CI green @`288050d`) |
-| Not yet verified | **T-014** Phase 1 exit gate: Paper 1.21 runtime จริง (download/run/adapter connect), build ผ่าน MCP tools, TPS soak ≥19.5, kill -9 resume, gitleaks full-history, push-protection retry, **public flip**, **v0.1.0 release** |
-| Next step | `/goal resume` → verify T-013 ledger (completed) → `taskflow_start T-014` → follow plan Task 14 runbook |
-| Blockers | goal budget (turns 77/80); T-014 ต้องใช้ runtime จริง ~15-20 นาที |
+| Last actor | qoder (role: solo) · parent session eb5c18b3 — handoff seq 30 |
+| Time | 2026-12-05T17:46:00+07:00 |
+| Milestone | **PHASE 1 GATE PASS — repo PUBLIC — v0.1.0 released** · verifier child ปิด ledger T-014 |
+| HEAD | `dea9b7e` == origin/main (PUBLIC) · tag `v0.1.0` |
+| Verified work | T-001..T-013 ✅; T-014: Paper 1.21.1 build133 จริง + shadow plugin + adapter connected; house ผ่าน MCP = shed template 374 real blocks (200 brick/105 oak/4 torch); TPS soak 60 samples ~20.0 tps / 0.13 mspt (3 builds); kill -9 → reconnect 24s → queue→0 → kill9-far 98 real stone blocks; guards out_of_extent + fine_edit_quota; gitleaks full-history 65 commits no leaks; **PUBLIC + secret_scanning + push_protection enabled (KI-008 closed)**; release https://github.com/nawin54/mc-ai-mcp/releases/tag/v0.1.0; CI green @1f185ec |
+| Not yet verified | verifier child `9e1fccd5` กำลัง audit (read-only) → taskflow_complete |
+| Next step | verifier pass → UpdateGoal complete; (optional) triage dependabot PRs on public repo |
+| Blockers | ไม่มี |
 
 ## Links
 
-- Repo: https://github.com/nawin54/mc-ai-mcp (private)
-- Spec: `docs/specs/2026-12-05-mc-ai-mcp-design.md` (approved)
-- Plan: `docs/superpowers/plans/2026-12-05-mc-ai-mcp.md`
-- Taskflow plan: `ab664fb7-8cc7-4d23-8737-52352e82693c` (T-001..T-013 done/pending-close; T-014 remains)
-- ADRs: `.agent/DECISIONS.md` · Journals: parent + 11 children
-- Local toolchain: `.tools/gradle-8.10.2` (gitignored) — ใช้ `bash ./gradlew` บน CI
+- Repo (PUBLIC): https://github.com/nawin54/mc-ai-mcp
+- Release: https://github.com/nawin54/mc-ai-mcp/releases/tag/v0.1.0
+- Spec/Plan/Runbook: `docs/specs/2026-12-05-mc-ai-mcp-design.md` · `docs/superpowers/plans/2026-12-05-mc-ai-mcp.md` · `docs/runbooks/phase1-gate.md`
+- Taskflow plan: `ab664fb7-8cc7-4d23-8737-52352e82693c`
 
 ## Resume prompt
 
 ```
-อ่าน .agent/INDEX.md + .agent/HANDOFF.md + .agent/RULES.md + docs/superpowers/plans/2026-12-05-mc-ai-mcp.md
-โปรเจกต์: mc-ai-mcp — MCP-first. สถานะ: T-001..T-012 ✅, T-013 pushed รอ ledger close (HEAD 078b0e3)
-งานถัดไป: taskflow_status → T-013 completed → T-014 runbook:
-  Paper 1.21: download jar→run→plugin jar (gradle platform-paper) + broker (compose) → house build ผ่าน MCP tools →
-  TPS soak 10min ≥19.5 → kill -9 resume → gitleaks full-history → PATCH push protection →
-  gh repo edit --visibility public → tag v0.1.0 + gh release
-กติกา: ห้าม secret; commit -s; child เขียน journal อย่างเดียว — parent rebuild views; Plan B = parent implements/child verifies
+อ่าน .agent/INDEX.md + .agent/HANDOFF.md + .agent/RULES.md
+สถานะ: Phase 0a→1 เสร็จ — repo PUBLIC, v0.1.0 released, gate ผ่านครบ (evidence ใน .gate/ + journal)
+งานถัดไป: T-014 verifier ปิด ledger (child 9e1fccd5) → UpdateGoal complete → (optional) dependabot triage
 ```

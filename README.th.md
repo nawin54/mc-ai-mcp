@@ -1,5 +1,7 @@
 # mc-ai-mcp (ไทย)
 
+**ภาษาไทย** · [Read this in English](README.md)
+
 > สะพานสร้างโลก Minecraft แบบ **MCP-first** — ให้ AI agent (Claude, Codex, Qoder หรือ MCP host ใดก็ได้) สร้างสิ่งก่อสร้างขนาดใหญ่ผ่าน MCP tools ที่มี guardrail ครบ รองรับ **Paper/Purpur**, **Fabric**, **NeoForge** และ **Bedrock (BDS)**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)

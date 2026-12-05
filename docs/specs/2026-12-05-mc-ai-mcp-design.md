@@ -360,6 +360,52 @@ Adapter รายงาน capability ตอน `session_start`; mode ที่�
 | 12 | Secret scan | gitleaks pre-commit + CI + Push Protection + AHP doctor |
 | 13 | Broker host (dev) | Docker local (สำหรับ MCP Server + mock adapter) |
 | 14 | ชื่อโปรเจกต์ | เปลี่ยนจาก `mc-ai-builder` → **`mc-ai-mcp`** |
+| 15 | (v0.2) โหมดติดตั้ง | **Embedded mode เป็นค่าเริ่มต้นของ easy-install**: plugin host MCP endpoint ในตัว (JDK HttpServer) + in-game `/aibuild setup` พิมพ์ MCP JSON ให้ agent/IDE |
+| 16 | (v0.2) Direct-AI | **opt-in exception**: plugin เรียก LLM เองได้ด้วย `base_url/api_key/model/effort` ที่ตั้ง **ในเกม** (เดิมเป็น non-goal — เปลี่ยนเป็น allowed-with-warnings) |
+| 17 | (v0.2) key storage | เก็บใน `plugins/mc-ai-mcp/config.properties` (plaintext) + warning/masked/no-log; env ยัง override ได้; broker mode ยังแนะนำสำหรับ production |
+| 18 | (v0.2) MCP JSON | แจก snippet สำเร็จรูป (Claude/Cursor/Codex/VS Code) ทั้งใน command output + `mcp.json.example` + README |
+| 19 | (v0.2) ลำดับ roadmap | **v0.2 (embedded+direct+docs) ก่อน Phase 3 Fabric/NeoForge** |
+| 20 | (v0.2) Bedrock | ยังต้อง bridge ภายนอก (ข้อจำกัด script) — จะมี **one-click bridge script** ตอน Phase 4 |
+
+---
+
+## 12. Amendment v3 — v0.2 Easy-Install Modes (2026-12-05, user-approved)
+
+### 12.1 โหมดการใช้งาน (3 โหมด, coexist)
+
+| โหมด | ใครถือ api_key | ใช้เมื่อ |
+|---|---|---|
+| **Broker mode** (เดิม, default แนะนำ production) | AI Host | มี agent/IDE ภายนอก; หลาย server/หลายโลก |
+| **Embedded mode** (ใหม่, default ของ easy-install) | AI Host (เหมือนเดิม) | host ที่ติดตั้งง่ายสุด: ลง plugin → เปิด MCP endpoint ในเกม → วาง JSON ให้ agent |
+| **Direct-AI mode** (ใหม่, opt-in) | plugin config ในเกม | host ที่ agent ภายนอกเข้าไม่ได้/ถูกบล็อค egress เข้า MCP พอร์ต — ใช้ `/aibuild build "..."` ในเกม |
+
+### 12.2 Embedded mode
+
+- `java/core` เพิ่ม control plane เวอร์ชัน Java: SessionManager, OpQueue (in-memory + watermark file), tool router ครบ 14 tools, guardrail ชั้น 1 — parity กับ TS server (fixtures เดียวกัน)
+- Plugin เปิด MCP endpoint `http://<host>:8877/mcp` (JDK `com.sun.net.httpserver`, zero-dep) แบบ Streamable HTTP + Bearer token ที่ generate/rotate จาก command
+- `/aibuild setup` → สร้าง token + แสดง **MCP JSON** พร้อมแปะ:
+  ```json
+  {"mcpServers":{"mc-ai-mcp":{"type":"http","url":"http://<host>:8877/mcp","headers":{"Authorization":"Bearer <token>"}}}}
+  ```
+- `/aibuild config json` → พิมพ์ snippet หลายรูปแบบ (Claude/Cursor/Codex/VS Code)
+- `/aibuild test` → ping endpoint + tools/list (self-check)
+
+### 12.3 Direct-AI mode (opt-in)
+
+- Config ในเกม: `/aibuild setup <base_url> <api_key> <model> [effort] [vision]` (admin-only; echo แบบ masked)
+- Plugin เรียก OpenAI-compatible endpoint (async, java.net.http): structured JSON plan → validate ด้วย core validator → enqueue ผ่าน queue เดิม (dual budget/watermark ทำงานเหมือนกัน)
+- `effort` map per-provider ใน Java capability table (parity กับ broker); `vision` v1 = `ir`/`heightmap` เท่านั้น
+- Safety: warning ตอนตั้งค่า (plaintext ในไฟล์ plugin), ห้าม log key, token cap, rate limit, `ai.mode` ต้องเปิด explicitly; broker mode ยังเป็นค่าแนะนำ
+- ข้อจำกัดจริง: host ที่ block **egress** ออก internet → direct mode ใช้ไม่ได้ (ต้อง whitelist โดเมน LLM)
+
+### 12.4 Platform limits (ย้ำ)
+
+- Fabric/NeoForge: ได้ embedded+direct เหมือน Paper (core เดียวกัน)
+- Bedrock BDS: script เปิด TCP server/เรียก HTTP เองไม่ได้ → embedded/direct ทำไม่ได้; ยังใช้ bridge ภายนอก + **one-click bridge script** (Phase 4 deliverable)
+
+### 12.5 Roadmap ปรับใหม่
+
+`v0.1.0 (เสร็จ)` → **`v0.2.0: T-015 embedded host + T-016 in-game setup/JSON + T-017 direct-AI + T-018 docs/release`** → `Phase 2 งานใหญ่/templates` → `Phase 3 Fabric+NeoForge (reuse embedded host)` → `Phase 4 Bedrock BDS + one-click bridge + topdown_png`
 
 ---
 

@@ -67,11 +67,14 @@ describe("mcp-bridge (stdio <-> HTTP)", () => {
 
   it("reads token from --token-file", async () => {
     const { server, port } = await startFakeMcp();
-    const { writeFileSync } = await import("node:fs");
-    const tmp = ".gate/bridge-token.test";
+    const { writeFileSync, unlinkSync } = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const tmp = path.join(os.tmpdir(), `mcai-bridge-token-${process.pid}.test`);
     writeFileSync(tmp, "good-token\n");
     const r = await runBridge(port, ["--token-file", tmp], ['{"jsonrpc":"2.0","id":3,"method":"ping"}']);
     server.close();
+    unlinkSync(tmp);
     const resp = JSON.parse(r.out.trim().split("\n")[0]);
     expect(resp.id).toBe(3);
   }, 15000);

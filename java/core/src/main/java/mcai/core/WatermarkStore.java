@@ -25,6 +25,10 @@ public final class WatermarkStore {
         return watermarks.getOrDefault(sessionId, 0L);
     }
 
+    public synchronized Map<String, Long> snapshot() {
+        return new HashMap<>(watermarks);
+    }
+
     public synchronized void mark(String sessionId, long seq) {
         if (seq <= lastApplied(sessionId)) return;
         watermarks.put(sessionId, seq);

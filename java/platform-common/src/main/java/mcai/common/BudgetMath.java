@@ -1,4 +1,4 @@
-package mcai.paper;
+package mcai.common;
 
 /** Dual budget math: halve both caps when the server is struggling (MSPT above 40). */
 public final class BudgetMath {

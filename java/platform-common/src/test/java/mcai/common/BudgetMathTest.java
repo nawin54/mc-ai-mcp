@@ -1,4 +1,4 @@
-package mcai.paper;
+package mcai.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 

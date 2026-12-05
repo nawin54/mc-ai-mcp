@@ -1,4 +1,4 @@
-package mcai.paper;
+package mcai.common;
 
 import java.util.Map;
 import java.util.Properties;

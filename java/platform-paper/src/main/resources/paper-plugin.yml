@@ -1,0 +1,8 @@
+name: mc-ai-mcp
+version: "0.1.0"
+main: mcai.paper.PaperPlugin
+api-version: "1.21"
+permissions:
+  mc-ai-mcp.admin:
+    description: Manage mc-ai-mcp sessions, queue and emergency controls
+    default: op

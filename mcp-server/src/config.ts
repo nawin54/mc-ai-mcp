@@ -4,6 +4,7 @@ export type ServerConfig = {
   authTokens: string[];
   adapterTokens: Record<string, string>;
   dbPath: string;
+  limits?: { fineEditMaxCalls?: number; bulkOpsPerCall?: number };
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {

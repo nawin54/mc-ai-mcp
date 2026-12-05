@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import mcai.common.BudgetedDrain;
+import mcai.common.FramePump;
 import mcai.common.OpExecutor;
 import mcai.common.PluginConfig;
 import mcai.common.SnapshotRing;
@@ -35,6 +37,7 @@ public final class PaperPlugin extends JavaPlugin {
     private SessionRegistry registry;
     private OpJournal journal;
     private ToolRouter router;
+    private final FramePump pump = new FramePump();
 
     @Override
     public void onEnable() {
@@ -81,15 +84,8 @@ public final class PaperPlugin extends JavaPlugin {
     private void startEmbedded() throws Exception {
         registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
         journal = new OpJournal();
-        ToolRouter.Applier applier = (sid, op, session) -> {
-            ObjectNode frame = MAPPER.createObjectNode();
-            frame.put("seq", op.seq());
-            frame.put("type", op.type());
-            frame.set("payload", op.payload());
-            OpExecutor.Outcome outcome = executor.apply(frame);
-            journal.ack(sid, op.seq(), outcome.ok() ? "applied" : "rejected", outcome.reason());
-        };
-        ToolRouter.Drainer drainer = sid -> getServer().getScheduler().runTask(this, () -> router.drain(sid));
+        ToolRouter.Applier applier = (sid, op, session) -> applyOp(sid, op);
+        ToolRouter.Drainer drainer = sid -> getServer().getScheduler().runTask(this, () -> drainWithBudget(sid));
         ToolRouter.HeightmapProvider heightmap = session -> {
             var ext = session.extent();
             Future<List<String>> f = getServer().getScheduler().callSyncMethod(this,
@@ -173,8 +169,10 @@ public final class PaperPlugin extends JavaPlugin {
         WatermarkStore watermarks = new WatermarkStore(getDataFolder().toPath().resolve("watermarks.json"));
         client = new ConnectorClient(
             java.net.URI.create(config.connectorUrl()), config.adapterId(), config.adapterToken(),
-            (sessionId, ops) -> getServer().getScheduler().runTask(this,
-                () -> ops.forEach(op -> executeOp(sessionId, op))),
+            (sessionId, ops) -> {
+                pump.push(sessionId, ops);
+                getServer().getScheduler().runTask(this, this::pumpFrames);
+            },
             watermarks::snapshot,
             org.bukkit.Bukkit::getAverageTickTime,
             () -> Math.min(20.0, org.bukkit.Bukkit.getTPS()[0]),
@@ -304,5 +302,33 @@ public final class PaperPlugin extends JavaPlugin {
         long seq = op.path("seq").asLong();
         OpExecutor.Outcome outcome = executor.apply(op);
         client.sendAck(sessionId, seq, outcome.ok() ? "applied" : "rejected", outcome.reason());
+    }
+
+    private void applyOp(String sid, OpJournal.JOp op) {
+        ObjectNode frame = MAPPER.createObjectNode();
+        frame.put("seq", op.seq());
+        frame.put("type", op.type());
+        frame.set("payload", op.payload());
+        OpExecutor.Outcome outcome = executor.apply(frame);
+        journal.ack(sid, op.seq(), outcome.ok() ? "applied" : "rejected", outcome.reason());
+    }
+
+    /** Paper drain now uses the shared tick budget instead of applying the whole queue at once. */
+    private void drainWithBudget(String sid) {
+        try {
+            registry.get(sid);
+        } catch (RuntimeException e) {
+            journal.cancelAll(sid);
+            return;
+        }
+        BudgetedDrain.drain(journal, sid, org.bukkit.Bukkit.getAverageTickTime(),
+            config.opsPerTick(), config.msPerTick(), this::applyOp,
+            s -> getServer().getScheduler().runTask(this, () -> drainWithBudget(s)));
+    }
+
+    private void pumpFrames() {
+        int remaining = pump.pump(org.bukkit.Bukkit.getAverageTickTime(),
+            config.opsPerTick(), config.msPerTick(), this::executeOp);
+        if (remaining > 0) getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
     }
 }

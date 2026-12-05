@@ -12,7 +12,8 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import mcai.common.BudgetMath;
+import mcai.common.BudgetedDrain;
+import mcai.common.FramePump;
 import mcai.common.OpExecutor;
 import mcai.common.PluginConfig;
 import mcai.common.SnapshotRing;
@@ -57,6 +58,7 @@ public final class NeoForgeMod {
     private SessionRegistry registry;
     private OpJournal journal;
     private ToolRouter router;
+    private final FramePump pump = new FramePump();
     private double tickMsAvg = 50.0;
     private long lastTickEnd;
 
@@ -122,7 +124,7 @@ public final class NeoForgeMod {
         journal.ack(sid, op.seq(), outcome.ok() ? "applied" : "rejected", outcome.reason());
     }
 
-    /** Budgeted drain: applies up to BudgetMath caps, re-queues the rest to the next tick. */
+    /** Shared budgeted drain: applies within BudgetMath caps, re-queues the rest. */
     private void drainWithBudget(String sid) {
         if (journal == null) return;
         try {
@@ -131,16 +133,16 @@ public final class NeoForgeMod {
             journal.cancelAll(sid);
             return;
         }
-        int budget = BudgetMath.opsForTick(config.opsPerTick(), tickMsAvg);
-        long deadline = System.nanoTime() + BudgetMath.msForTick(config.msPerTick(), tickMsAvg) * 1_000_000L;
-        List<OpJournal.JOp> queued = journal.queued(sid);
-        int done = 0;
-        for (OpJournal.JOp op : queued) {
-            if (done >= budget || System.nanoTime() > deadline) break;
-            applyOp(sid, op);
-            done++;
-        }
-        if (done < queued.size()) server.execute(() -> drainWithBudget(sid));
+        BudgetedDrain.drain(journal, sid, tickMsAvg, config.opsPerTick(), config.msPerTick(),
+            this::applyOp, s -> server.execute(() -> drainWithBudget(s)));
+    }
+
+    private void pumpFrames() {
+        int remaining = pump.pump(tickMsAvg, config.opsPerTick(), config.msPerTick(), (sid, op) -> {
+            OpExecutor.Outcome outcome = executor.apply(op);
+            client.sendAck(sid, op.path("seq").asLong(), outcome.ok() ? "applied" : "rejected", outcome.reason());
+        });
+        if (remaining > 0) server.execute(this::pumpFrames);
     }
 
     private List<String> heightmapNow(SessionRegistry.Session session) {
@@ -185,11 +187,10 @@ public final class NeoForgeMod {
         WatermarkStore watermarks = new WatermarkStore(baseDir().resolve("watermarks.json"));
         client = new ConnectorClient(
             java.net.URI.create(config.connectorUrl()), config.adapterId(), config.adapterToken(),
-            (sessionId, ops) -> server.execute(() -> ops.forEach(op -> {
-                OpExecutor.Outcome outcome = executor.apply(op);
-                client.sendAck(sessionId, op.path("seq").asLong(),
-                    outcome.ok() ? "applied" : "rejected", outcome.reason());
-            })),
+            (sessionId, ops) -> {
+                pump.push(sessionId, ops);
+                server.execute(this::pumpFrames);
+            },
             watermarks::snapshot,
             () -> tickMsAvg,
             () -> Math.min(20.0, tickMsAvg <= 0 ? 20.0 : 1000.0 / tickMsAvg),

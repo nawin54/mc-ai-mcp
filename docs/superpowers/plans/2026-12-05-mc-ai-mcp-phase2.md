@@ -61,3 +61,24 @@ applies the whole queue in a single tick; templates are saved per-adapter only.
 - MCP server never calls an LLM; keys stay on the host (or opt-in direct mode).
 - Every task closes only on verifier-captured fresh evidence; `.agent/` local-only.
 - T-019 (Bedrock one-click bridge) stays pending until Phase 4.
+
+## Version matrix decision (2026-12-06)
+
+Owner decision: reduce to a **5-jar matrix** — Paper merges both tracks, mods stay
+per-target:
+
+| Loader | Files | Targets |
+|---|---|---|
+| Paper/Purpur | **1 jar** (pending compat test) | one build compiled against 1.21.x API that also runs on latest 26.x |
+| Fabric | 2 jars | 1.21.1 LTS + latest JE release (26.x if confirmed) |
+| NeoForge | 2 jars | 21.1.x (MC 1.21.1) + latest NeoForge for the latest JE release |
+
+Single-jar multi-version is only possible for Paper (Bukkit API); Fabric/NeoForge
+must be separate remapped artifacts per target. Bedrock stays "current major
+only" when Phase 4 lands.
+
+Prerequisite: T-028 spike must (a) confirm the actual latest JE version and that
+Yarn/Fabric API/NeoForge/Paper builds exist for it, (b) test the two Paper builds
+first (1.21.x and 26.x) for API compatibility, then try a single Paper jar running
+on both servers; the 5-file plan only ships if that compat test passes — otherwise
+fall back to 6 files (Paper x2).

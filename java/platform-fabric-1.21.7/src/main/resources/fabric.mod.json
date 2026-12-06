@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "mc-ai-mcp",
+  "version": "0.6.1",
+  "name": "MC AI MCP",
+  "description": "AI-driven world building over MCP for Fabric dedicated servers (MC 1.21.7).",
+  "authors": ["nawin54"],
+  "license": "Apache-2.0",
+  "environment": "server",
+  "entrypoints": { "main": ["mcai.fabric.FabricMod"] },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.7",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

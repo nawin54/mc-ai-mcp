@@ -4,7 +4,7 @@ license = "Apache-2.0"
 
 [[mods]]
 modId = "mc_ai_mcp"
-version = "0.6.0"
+version = "0.6.1"
 displayName = "MC AI MCP"
 description = "AI-driven world building over MCP for NeoForge 26.3 dedicated servers."
 authors = "nawin54"

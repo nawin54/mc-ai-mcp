@@ -1,0 +1,24 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "Apache-2.0"
+
+[[mods]]
+modId = "mc_ai_mcp"
+version = "0.6.1"
+displayName = "MC AI MCP"
+description = "AI-driven world building over MCP for NeoForge dedicated servers (MC 1.21.8)."
+authors = "nawin54"
+
+[[dependencies.mc_ai_mcp]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.8.0,)"
+ordering = "NONE"
+side = "SERVER"
+
+[[dependencies.mc_ai_mcp]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.8,1.21.9)"
+ordering = "NONE"
+side = "SERVER"

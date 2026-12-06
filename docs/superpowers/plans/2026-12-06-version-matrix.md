@@ -63,3 +63,16 @@ only" and will pin the exact BDS version when the bridge lands.
 - T-031 Paper dual-version verification: DONE (Paper 26.3 + 1.21.1 + Spigot + Folia with one jar; command registration migrated in T-030).
 - T-032 Toolchain upgrade spike: Gradle 9.x + Loom 1.19.7 + MDG 2.0.149 still building 1.21.1 targets; then add 26.3 build targets (Fabric/NeoForge, Mojang mappings for Fabric 26.x) and release v0.5.0 with the 5-file matrix.
 - Note: the published v0.4.0 jars predate the Spigot/Folia/Brigadier fixes; v0.5.0 will ship them together with the 26.x targets.
+
+## 1.21.11 evidence (T-032, supplementary)
+
+- Paper **1.21.11** build **132** (STABLE) and Folia **1.21.11** build **14**
+  (STABLE) downloaded from Fill v3; Spigot **1.21.11** built with BuildTools
+  (CraftBukkit 4598-Spigot, API 1.21.11-R0.2).
+- Same plugin jar (0.4.0 source) enabled on all three under loopback binds; each
+  smoke ran initialize -> 15 tools -> fill_box + compose_zone(2) + save_template
+  => 208-op hut template (bricks 64 / oak 80 / dark oak 64), queue depth 0,
+  `/aibuild status` via RCON, zero NoSuchMethod/NoClassDef/UnsupportedOperation/
+  IllegalStateException hits. Artifacts under `.gate/t031b/`.
+- Conclusion: Paper-family range widened to **1.21.1 .. 1.21.11** verified
+  (Paper, Spigot) and **1.21.4 + 1.21.11** for Folia.

@@ -140,7 +140,20 @@ See `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`,
 
 ## Platform support
 
-Supported today: **Paper / Purpur / Spigot / CraftBukkit 1.21.x** (one plugin jar), **Folia 1.21.x** (embedded mode; sessions stay within one region), **Fabric (MC 1.21.1)**, and **NeoForge 21.1.x (MC 1.21.1)** — embedded, direct-AI, and broker modes (broker runs on Paper/Spigot/Fabric/NeoForge). Bedrock (BDS) is planned and needs a bridge; no Bedrock binary is published yet.
+The same plugin jar runs across the Paper family; each mod loader keeps its own jar.
+Versions below are the ones verified in real-server smokes.
+
+| Family | Verified versions | Notes |
+|---|---|---|
+| Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | one plugin jar (`paper-plugin.yml` + `plugin.yml`); `/aibuild` via lifecycle/Brigadier on Paper, executor on Spigot |
+| Paper (latest) | 26.3 (build 273, JDK 25) | the same 1.x plugin jar enables and runs embedded mode |
+| Folia | 1.21.4, 1.21.11 | embedded mode; sessions stay within one region (<= 8 chunks); broker is disabled on Folia for now |
+| Fabric | 1.21.1 (loader 0.16.5) | 26.x builds land with the v0.5.0 matrix |
+| NeoForge | 21.1.x (MC 1.21.1) | 26.x builds land with the v0.5.0 matrix |
+| Bedrock (BDS) | — | planned (Phase 4); needs the bridge, no Bedrock binary published yet |
+
+Note: the published **v0.4.0** release assets predate the Spigot / Folia /
+lifecycle-command fixes. The versions above describe `main` and ship in **v0.5.0**.
 
 ## Security
 

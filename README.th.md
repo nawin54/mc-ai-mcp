@@ -140,7 +140,20 @@ bash ./gradlew :java:platform-neoforge:build              # jar มอด NeoFor
 
 ## แพลตฟอร์มที่รองรับ
 
-วันนี้: **Paper / Purpur / Spigot / CraftBukkit 1.21.x** (jar เดียวกัน), **Folia 1.21.x** (embedded; session ควรอยู่ใน region เดียว), **Fabric (MC 1.21.1)** และ **NeoForge 21.1.x (MC 1.21.1)** — ใช้ได้ทั้ง embedded, direct-AI และ broker (broker บน Paper/Spigot/Fabric/NeoForge). Bedrock (BDS) อยู่ในแผนและต้องใช้ bridge; ยังไม่มีไฟล์ Bedrock ให้ดาวน์โหลด
+plugin jar เดียวใช้ได้ทั่วตระกูล Paper; มอดแต่ละ loader ใช้ jar ของตัวเอง
+รุ่นด้านล่างคือรุ่นที่ทดสอบจริงบนเซิร์ฟเวอร์
+
+| ครอบครัว | รุ่นที่ทดสอบ | หมายเหตุ |
+|---|---|---|
+| Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | plugin jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper และ executor บน Spigot |
+| Paper (ล่าสุด) | 26.3 (build 273, JDK 25) | plugin jar 1.x ตัวเดียวกัน enable และรัน embedded mode ได้ |
+| Folia | 1.21.4, 1.21.11 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
+| Fabric | 1.21.1 (loader 0.16.5) | รุ่น 26.x จะมาใน matrix v0.5.0 |
+| NeoForge | 21.1.x (MC 1.21.1) | รุ่น 26.x จะมาใน matrix v0.5.0 |
+| Bedrock (BDS) | — | แผน Phase 4; ต้องใช้ bridge, ยังไม่มีไฟล์ Bedrock |
+
+หมายเหตุ: ไฟล์ release **v0.4.0** ที่เผยแพร่แล้วเก่ากว่าฟิกซ์ Spigot / Folia /
+lifecycle-command — ตารางนี้สะท้อน `main` และจะรวมใน **v0.5.0**
 
 ## ความปลอดภัย
 

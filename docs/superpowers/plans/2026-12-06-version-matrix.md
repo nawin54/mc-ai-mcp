@@ -54,11 +54,12 @@ only" and will pin the exact BDS version when the bridge lands.
 | Paper 1.21.x (LTS) | GO — current build, no change |
 | Fabric 1.21.1 (LTS) | GO — current build, no change |
 | NeoForge 21.1.x (LTS) | GO — current build, no change |
-| Paper 26.3 (single Paper jar with 1.21.x) | CONDITIONAL GO — after T-031 command migration + full smoke on both servers |
+| Paper 26.3 (single Paper jar with 1.21.x) | **GO — T-031 verified**: same jar enabled on Paper 26.3 build 273 (JDK 25), embedded :8882, initialize 2025-06-18, 15 tools, fill+compose+save => 208-op hut, queue 0, `/aibuild status` via RCON, zero breaking-API errors; same jar also verified on Paper 1.21.1, Spigot 1.21.1, Folia 1.21.4 (T-029/T-030) |
 | Fabric 26.3 | CONDITIONAL GO — Mojang-mapping variant, Loom 1.19.7, JDK 25, Gradle upgrade |
 | NeoForge 26.3 | CONDITIONAL GO — MDG 2.0.149, NeoForge 26.3.0.119, JDK 25, Gradle upgrade |
 
 ## Follow-up tasks (to add after owner confirms)
 
-- T-031 Paper command/lifecycle migration (enables the single Paper jar across 1.21.x + 26.3).
-- T-032 Toolchain upgrade spike: Gradle 9.x + Loom 1.19.7 + MDG 2.0.149 still building 1.21.1 targets; then add 26.3 build targets (Fabric/NeoForge) and release v0.5.0 with the 5-file matrix.
+- T-031 Paper dual-version verification: DONE (Paper 26.3 + 1.21.1 + Spigot + Folia with one jar; command registration migrated in T-030).
+- T-032 Toolchain upgrade spike: Gradle 9.x + Loom 1.19.7 + MDG 2.0.149 still building 1.21.1 targets; then add 26.3 build targets (Fabric/NeoForge, Mojang mappings for Fabric 26.x) and release v0.5.0 with the 5-file matrix.
+- Note: the published v0.4.0 jars predate the Spigot/Folia/Brigadier fixes; v0.5.0 will ship them together with the 26.x targets.

@@ -2,97 +2,108 @@
 
 **ภาษาไทย** · [Read this in English](README.md)
 
-> สะพานสร้างโลก Minecraft แบบ MCP-first — ให้ AI agent (Claude, Codex, Cursor, Qoder หรือ MCP host ใด ๆ) สร้างสิ่งก่อสร้างใหญ่ผ่าน 15 MCP tools ที่มี guardrail ครบ เวอร์ชัน **0.4.0** เพิ่มงานใหญ่แบบแบ่งชิ้น (chunk 2,048 บล็อก, สูงสุด 64^3 ต่อ call), คลัง prefab พร้อมใช้ และ tool `compose_zone`
+สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
+หรือ MCP host ใด ๆ) เรียก **15 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
+
+รุ่นที่เผยแพร่ล่าสุด: **v0.4.0** (งานใหญ่แบบแบ่งชิ้น, prefab พร้อมใช้, `compose_zone`)
+ส่วนรายการ loader ด้านล่างสะท้อน `main` — Spigot/CraftBukkit, Folia และ Paper 26.3
+จะออกใน **v0.5.0**
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
----
+## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-## เลือกโหมดของคุณ (30 วินาที)
-
-| คุณมี... | ใช้โหมด | วิธี |
-|---|---|---|
-| เซิร์ฟเวอร์ Paper/Purpur 1.21.x + แอป AI ที่รองรับ MCP | **Embedded (ง่ายสุด)** | วางปลั๊กอิน → ในเกมพิมพ์ `/aibuild setup` → แปะ JSON ที่ได้ลงแอป AI |
-| เซิร์ฟเวอร์ที่ AI ภายนอกเข้าไม่ถึง (ไม่มี inbound) แต่เซิร์ฟเวอร์ออกเน็ตได้ | **Direct-AI (opt-in)** | `/aibuild ai mode direct` แล้วตั้ง `base_url`, `api_key`, `model` → `/aibuild build "..."` |
-| หลายเซิร์ฟเวอร์ หรืออยากให้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย | **Broker (ขั้นสูง)** | รัน MCP server แยก; ปลั๊กอิน dial-out ไปหา |
-
-ใช้ร่วมกันได้ทั้ง 3 โหมด — Bedrock (BDS) ยังต้องใช้ broker/bridge เสมอ เพราะ script เปิดพอร์ตเองไม่ได้
-
-## ติดตั้งง่าย (ปลั๊กอินตัวเดียว)
-
-1. ดาวน์โหลด `mc-ai-mcp-paper-0.4.0.jar` จาก [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
-2. เริ่ม Paper ครั้งแรกด้วยโหมด embedded:
+1. เอา `mc-ai-mcp-paper-0.4.0.jar` จาก
+   [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
+2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
-   (เปิดพอร์ต TCP **8877** หากแอป AI อยู่คนละเครื่อง)
-3. เข้าเกมด้วยสิทธิ์แอดมิน พิมพ์ `/aibuild setup` จะได้:
-   - URL ของ MCP endpoint + ตัวเลือก LAN
-   - JSON พร้อม token สำหรับแปะในแอป AI
-   - `/aibuild setup rotate` เพื่อเปลี่ยนกุญแจ (ของเก่าใช้ไม่ได้ทันที)
-4. แปะ JSON ใน MCP client (ดูตัวอย่างด้านล่าง) แล้วเริ่มสั่งสร้างด้วย 15 tools
+   (เปิด TCP **8877** หากแอป AI อยู่อีกเครื่อง)
+3. เข้าเกมด้วยสิทธิ์แอดมิน พิมพ์ `/aibuild setup` — จะพิมพ์ URL ของ endpoint,
+   ตัวเลือก LAN และ JSON ที่มี bearer token พร้อมแปะ
+   `/aibuild setup rotate` ยกเลิก token เดิมทันที
+4. แปะ JSON ใน MCP client แล้วเริ่มสร้าง
 
-### มอด Fabric / NeoForge
+## เลือกโหมด
 
-MCP server ชุดเดียวกันใช้ได้กับมอด Fabric และ NeoForge — เปลี่ยนแค่นามสกุล jar ของ adapter
+| คุณมี | โหมด | วิธี |
+|---|---|---|
+| เซิร์ฟเวอร์ Paper family + แอป AI ที่พูด MCP ได้ | **Embedded** (ชิ้นส่วนน้อยสุด) | ปลั๊กอินตัวเดียว; `/aibuild setup` พิมพ์ JSON ให้ |
+| ไม่มี inbound แต่เซิร์ฟเวอร์ออก HTTPS ได้ | **Direct-AI** (opt-in) | `/aibuild ai mode direct` ตั้ง `base_url`, `api_key`, `model` แล้ว `/aibuild build "..."` |
+| หลายเซิร์ฟเวอร์ หรือกุญแจ AI ห้ามแตะเซิร์ฟเวอร์เกม | **Broker** | รัน MCP server แยก; ปลั๊กอิน dial-out ไปหา |
 
-1. ดาวน์โหลด `mc-ai-mcp-fabric-0.4.0.jar` (ต้องมี Fabric Loader 0.16+ และ Fabric API สำหรับ MC 1.21.1) หรือ
-   `mc-ai-mcp-neoforge-0.4.0.jar` (NeoForge 21.1.77+, MC 1.21.1) ใส่ `mods/`
-2. เริ่มเซิร์ฟเวอร์หนึ่งครั้งเพื่อสร้าง `config/mc-ai-mcp/config.properties` แล้วตั้ง
-   `embedded-mcp=true` (และ `embedded-host=0.0.0.0` หากแอป AI อยู่คนละเครื่อง) จากนั้นรีสตาร์ต
-3. พิมพ์ `/aibuild setup` ในเกม แล้วแปะ JSON ที่พิมพ์ออกมาใน MCP client
+ใช้ร่วมกันได้ทั้งสามโหมด — Bedrock (BDS) ต้องใช้ broker/bridge เสมอ เพราะ
+script ของ Bedrock เปิดพอร์ตเองไม่ได้
 
-### URL ใน JSON ใช้อะไร?
+## ติดตั้งมอด (Fabric / NeoForge)
 
-ใช้ **ที่อยู่เดียวกับที่ผู้เล่นใช้เข้าเกม** แต่พอร์ตเป็น 8877:
-`http://ที่อยู่เซิร์ฟเวอร์:8877/mcp`
+MCP server และชุด tool เหมือนกัน เปลี่ยนแค่นามสกุล jar ของ adapter
 
-- AI อยู่เครื่องเดียวกับเซิร์ฟเวอร์: `http://127.0.0.1:8877/mcp`
-- โดเมนแบบมี SRV: ใช้โดเมนเดิมได้ แต่พอร์ต HTTP ยังเป็น 8877
-- หลัง BungeeCord/Velocity: ใช้โฮสต์จริงของเครื่องที่ลงปลั๊กอิน ไม่ใช่ proxy
-- จากเครื่อง AI ลอง `curl http://ที่อยู่เซิร์ฟเวอร์:8877/health` ต้องได้ `{"ok":true}`
+1. ใส่ `mc-ai-mcp-fabric-0.4.0.jar` (Fabric Loader 0.16+, Fabric API, MC 1.21.1)
+   หรือ `mc-ai-mcp-neoforge-0.4.0.jar` (NeoForge 21.1.77+, MC 1.21.1) ใน `mods/`
+2. เริ่มเซิร์ฟเวอร์หนึ่งครั้งเพื่อสร้าง `config/mc-ai-mcp/config.properties`
+   ตั้ง `embedded-mcp=true` (เพิ่ม `embedded-host=0.0.0.0` หากแอป AI อยู่อีกเครื่อง)
+   แล้วรีสตาร์ต
+3. พิมพ์ `/aibuild setup` แล้วแปะ JSON ใน MCP client
 
-## Direct-AI mode (opt-in ตั้งค่าในเกม)
+## URL ที่ต้องใส่ใน JSON
 
-สำหรับ host ที่ไม่มีใครต่อเข้ามาได้ (เช่น free host ที่ไม่ให้เปิดพอร์ต) แต่เซิร์ฟเวอร์ออก HTTPS ได้:
+ใช้ host ของเซิร์ฟเวอร์ที่ลงปลั๊กอิน พร้อมพอร์ต **8877**:
+`http://YOUR-SERVER-ADDRESS:8877/mcp` — ปกติคือที่อยู่เดียวกับที่ผู้เล่นใช้ join;
+ถ้าอยู่หลัง BungeeCord/Velocity ให้ใช้ host ของ backend ไม่ใช่ proxy
+
+- เครื่องเดียวกัน: `http://127.0.0.1:8877/mcp`
+- โดเมนที่มี SRV record: ใช้โดเมนได้ พอร์ตคงเป็น 8877
+- `curl http://YOUR-SERVER-ADDRESS:8877/health` ควรได้ `{"ok":true}`
+
+## โหมด Direct-AI (opt-in, ตั้งค่าในเกม)
+
+สำหรับ host ที่ภายนอกเข้าไม่ถึง แต่เซิร์ฟเวอร์ออก HTTPS ได้:
 
 ```
 /aibuild ai mode direct
-/aibuild ai base_url https://api.provider.example/v1
-/aibuild ai api_key sk-...        (echo แบบ masked; เก็บใน plugins/mc-ai-mcp/config.properties)
-/aibuild ai model ชื่อโมเดล
+/aibuild ai base_url https://api.your-provider.example/v1
+/aibuild ai api_key sk-...        (echo ถูก mask; เก็บใน plugins/mc-ai-mcp/config.properties)
+/aibuild ai model your-model
 /aibuild ai effort med            (off|low|med|high|max)
-/aibuild build "สร้างบ้านหิน 10x10 มีประตู"
+/aibuild build "build a 10x10 stone hut with a door"
 ```
 
-คำเตือนโดยดีไซน์: กุญแจถูกเก็บ **plaintext** ในไฟล์ config ของปลั๊กอิน (ไฟล์เฉพาะแอดมิน) — แนะนำ Embedded/Broker เมื่อทำได้; ถ้า host บล็อค outbound ด้วย จะใช้ direct mode ไม่ได้เลย
+`api_key` ถูกเก็บ **plaintext** ใน `plugins/mc-ai-mcp/config.properties`
+(ไฟล์สำหรับแอดมินเท่านั้น) — เลือก Embedded หรือ Broker ก่อนถ้าทำได้
+ถ้า host บล็อก outbound ทั้งหมด โหมดนี้ใช้ไม่ได้
 
 ## ตัวอย่าง MCP JSON
 
-Native HTTP (Cursor / VS Code / Claude Code และ host ที่รองรับ HTTP):
+แบบ HTTP (Cursor / VS Code / Claude Code และ host ที่รองรับ HTTP):
 
 ```json
-{"mcpServers":{"mc-ai-mcp":{"type":"http","url":"http://ที่อยู่เซิร์ฟเวอร์:8877/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
+{"mcpServers":{"mc-ai-mcp":{"type":"http","url":"http://YOUR-SERVER-ADDRESS:8877/mcp","headers":{"Authorization":"Bearer TOKEN"}}}}
 ```
 
-Universal command+args (client ที่รองรับ stdio) token inline:
+แบบ `command+args` (client ที่รองรับ stdio), ใส่ token inline:
 
 ```json
-{"mcpServers":{"mc-ai-mcp":{"command":"node","args":["%LOCALAPPDATA%\\mc-ai-mcp\\mcp-bridge.mjs","--url","http://ที่อยู่เซิร์ฟเวอร์:8877/mcp","--token","TOKEN"]}}}
+{"mcpServers":{"mc-ai-mcp":{"command":"node","args":["%LOCALAPPDATA%\\mc-ai-mcp\\mcp-bridge.mjs","--url","http://YOUR-SERVER-ADDRESS:8877/mcp","--token","TOKEN"]}}}
 ```
 
-แบบ token-file (token ไม่โผล่ใน process list): `--token-file path\to\token.txt`; bridge รับ env `MCP_TOKEN` ด้วย — ดูไฟล์ `mcp.json.example`, `mcp.stdio.example`, `mcp.stdio.tokenfile.example`
+แบบ token file: `--token-file path\to\token.txt` เก็บ token ออกจาก process listings;
+bridge อ่าน `MCP_TOKEN` ได้ด้วย — ดู `mcp.json.example`, `mcp.stdio.example`,
+`mcp.stdio.tokenfile.example`
 
-## โหมดขั้นสูง: Broker (หลายเซิร์ฟเวอร์)
+## โหมด Broker (หลายเซิร์ฟเวอร์)
 
 ```bash
 npm ci
 (cd mcp-server && npx tsc -p tsconfig.json)
 MCP_PORT=8876 MCP_AUTH_TOKENS=<agent-token> ADAPTER_TOKENS='{"paper-1":"<adapter-token>"}' node mcp-server/dist/server.js
-# ฝั่งเกม:
+# per game server:
 MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-token> MC_AI_ADAPTER_ID=paper-1 ...
 ```
 
-หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`; กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
+หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
+โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
 ## MCP tools (15 ตัว)
 
@@ -102,13 +113,17 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 | Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512) |
 | Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir`, `heightmap`; `topdown_png` = Phase 4) |
 
-กฎ bulk: ใช้ `fill_box`/`clone_region`/`paste_template`/`compose_zone` เป็นหลัก; `set_block` เป็น fine-edit มีโควต้าแข็ง — guardrail สองชั้น (router + adapter) บังคับ extent/quota/budget
+กฎ bulk: `fill_box` / `clone_region` / `paste_template` / `compose_zone`;
+`set_block` เป็น fine-edit มีโควตาแข็ง — guardrail สองชั้น (tool router และ
+world adapter) บังคับ extent, quota และ budget ต่อ tick
 
-## งานใหญ่ (large builds)
+## งานใหญ่
 
-- 1 call ครอบได้สูงสุด **262,144 บล็อก (64^3)**; router จะแบ่งเป็น **chunk ละ 2,048 บล็อก** และ adapter ทยอยทำตาม budget ต่อ tick — fill ใหญ่ไม่ทำให้ tick ค้าง
-- prefab พร้อมใช้ 3 ตัว: `hut-8x8`, `tower-r6`, `walkway-4x16`; `list_templates` จะแสดงในช่อง `builtin`
-- `compose_zone` วางหลายโมดูลใน 1 call (1-64 placements):
+- 1 call ครอบได้ถึง **262,144 บล็อก (64^3)**; router แบ่งเป็น **chunk ละ 2,048 บล็อก**
+  และ adapter ทำตาม budget ต่อ tick — fill ใหญ่ไม่ทำให้ tick ค้าง
+- prefab พร้อมใช้: `hut-8x8`, `tower-r6`, `walkway-4x16`; `list_templates`
+  แสดงในช่อง `builtin`
+- `compose_zone` วาง 1-64 โมดูลใน 1 call:
 
 ```json
 {"session_id":"<uuid>","placements":[
@@ -117,49 +132,72 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 ]}
 ```
 
-แต่ละ placement จะกลายเป็น op `paste_template` หนึ่งรายการ และ anchor ถูกตรวจกับ extent ของ session; `save_template` จำกัด region ≤ 8,192 บล็อก (ระดับโมดูล) และการเปลี่ยนพื้นที่ใหญ่เป็น air จะกระตุ้น light update — ควรแบ่งพื้นที่ล้างเป็นส่วนเล็ก
+แต่ละ placement จะกลายเป็น op `paste_template` หนึ่งรายการ ตรวจกับ extent ของ session;
+`save_template` จำกัด region ≤ 8,192 บล็อก (ระดับโมดูล) และการเปลี่ยนพื้นที่ใหญ่
+เป็น air จะกระตุ้น light update — แบ่งล้างเป็นส่วนเล็ก
 
-## Build & test
+## แพลตฟอร์มที่รองรับ
+
+plugin jar เดียวครอบ Paper family; มอดแต่ละ loader มี jar ของตัวเอง
+รุ่นด้านล่างผ่าน smoke บนเซิร์ฟเวอร์จริงแล้ว
+
+| ครอบครัว | รุ่นที่ทดสอบ | หมายเหตุ |
+|---|---|---|
+| Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper, executor บน Spigot |
+| Paper (ล่าสุด) | 26.3 (build 273, JDK 25) | plugin jar 1.x ตัวเดิม enable และรัน embedded mode |
+| Folia | 1.21.4, 1.21.11 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
+| Fabric | 1.21.1 (loader 0.16.5) | รุ่น 26.x อยู่ใน matrix v0.5.0 |
+| NeoForge | 21.1.x (MC 1.21.1) | รุ่น 26.x อยู่ใน matrix v0.5.0 |
+| Bedrock (BDS) | — | แผน Phase 4; ต้องใช้ bridge, ยังไม่มีไฟล์ Bedrock |
+
+ไฟล์ **v0.4.0** ที่เผยแพร่เก่ากว่าฟิกซ์ Spigot / Folia / lifecycle-command —
+แถวด้านบนสะท้อน `main` และจะรวมใน **v0.5.0**
+
+## Build และ test
+
+Gradle 9.9.3 (wrapper) รันบน daemon **Java 25**; โมดูลคอมไพล์ด้วย toolchain
+Java 21 — CI ติดตั้ง JDK 21 และ 25
 
 ```bash
-npm test                                        # 47 เทสต์ JS (รวม stdio bridge)
-bash ./gradlew build --no-daemon                          # Java ทุกโมดูล (core, Paper, Fabric, NeoForge)
-bash ./gradlew :java:platform-paper:shadowJar             # jar สำหรับ plugins/
-bash ./gradlew :java:platform-fabric:build                # jar มอด Fabric
-bash ./gradlew :java:platform-neoforge:build              # jar มอด NeoForge
+npm test                                        # 48 เทสต์ JS (รวม stdio bridge)
+bash ./gradlew build --no-daemon                # Java ทุกโมดูล
+bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
+bash ./gradlew :java:platform-fabric:build      # Fabric mod jar
+bash ./gradlew :java:platform-neoforge:build    # NeoForge mod jar
 ```
 
 ## หลักฐาน (รันจริง)
 
-- v0.1.0 gate บน Paper 1.21.1: บ้าน 374 บล็อกจริง; TPS ~20.0 (60 samples, 10 นาที); `kill -9` แล้ว replay 98 บล็อก; guardrail บังคับจริง; gitleaks ไม่พบ secret
-- v0.2.0 embedded: JSON-RPC `initialize/tools/list/tools/call` บน `:8877` โดยไม่มี broker; fill จริง 64 บล็อก stone ในโลก; rotate token ได้สด; เส้นทาง direct-AI มี fake-provider tests ที่จบด้วย ops เข้า queue/applied จริง
-- v0.3.0 Fabric + NeoForge: smoke บน dedicated server จริงทั้ง Fabric (loader 0.16.5) และ NeoForge 21.1.77 — มอด 0.3.0 โหลดขึ้น, embedded endpoint ตอบ `initialize 2025-06-18` + 14 tools, `fill_box`/`set_block`/`save_template` ได้ template 257 บล็อก (256 stone + 1 gold) จากโลกจริง; เทสต์ Java 19 common + 41 core เขียบบน CI
-- v0.4.0 งานใหญ่: soak บน Purpur 1.21.1 วาง **442,368 บล็อก** (96x48x96) แบ่ง 384 chunks + เขียนซ้ำอีกราว 3.5 ล้านบล็อก โดย TPS 20.0 ทุก sample และไม่มี tick warning ใหม่; `compose_zone` วาง hut+tower+walkway และ template `soak-hut` (320 บล็อก) ตรงกับโลกจริง; Paper 1.21.1 smoke: 15 tools, compose + save (hut 208 ops) ไม่มี warning; เทสต์ 24 common + 45 core + 48 JS เขียว
+รุ่นที่เผยแพร่:
 
-ดู `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`, `docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`
+- v0.1.0, Paper 1.21.1: บ้าน 374 บล็อก; TPS 20.0 (60 samples ใน 10 นาที);
+  `kill -9` แล้ว replay 98 บล็อก
+- v0.2.0, embedded: JSON-RPC `initialize/tools/list/tools/call` บน `:8877`;
+  fill จริง 64 บล็อก; rotate token ได้สด
+- v0.3.0, Fabric 0.16.5 และ NeoForge 21.1.77: มอดโหลด, `initialize 2025-06-18`,
+  14 tools, template 257 บล็อก (256 stone + 1 gold) จากโลกจริง
+- v0.4.0: soak บน Purpur 1.21.1 วาง **442,368 บล็อก** (96x48x96) ใน 384 chunks
+  บวกเขียนซ้ำอีกราว 3.5 ล้านบล็อก; TPS 20.0 ทุก sample ไม่มี tick warning ใหม่
+  ในช่วงวัด; `compose_zone` วาง hut+tower+walkway และ template 320 บล็อกตรงกับโลกจริง
 
-## แพลตฟอร์มที่รองรับ
+บน `main` (ยืนยันแล้ว จะออกใน v0.5.0): plugin jar เดียวกันบน Paper 1.21.1,
+Paper 1.21.11 (build 132), Paper 26.3 (build 273, JDK 25), Spigot 1.21.1 และ
+1.21.11 (CraftBukkit 4598), Folia 1.21.4 และ 1.21.11 — ทุก smoke รัน 15 tools,
+fill + `compose_zone` + `save_template` (hut 208 ops), queue 0, `/aibuild` ผ่าน RCON
+เทสต์บน `main`: common 24 + core 46 + JS 48
 
-plugin jar เดียวใช้ได้ทั่วตระกูล Paper; มอดแต่ละ loader ใช้ jar ของตัวเอง
-รุ่นด้านล่างคือรุ่นที่ทดสอบจริงบนเซิร์ฟเวอร์
-
-| ครอบครัว | รุ่นที่ทดสอบ | หมายเหตุ |
-|---|---|---|
-| Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | plugin jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper และ executor บน Spigot |
-| Paper (ล่าสุด) | 26.3 (build 273, JDK 25) | plugin jar 1.x ตัวเดียวกัน enable และรัน embedded mode ได้ |
-| Folia | 1.21.4, 1.21.11 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
-| Fabric | 1.21.1 (loader 0.16.5) | รุ่น 26.x จะมาใน matrix v0.5.0 |
-| NeoForge | 21.1.x (MC 1.21.1) | รุ่น 26.x จะมาใน matrix v0.5.0 |
-| Bedrock (BDS) | — | แผน Phase 4; ต้องใช้ bridge, ยังไม่มีไฟล์ Bedrock |
-
-หมายเหตุ: ไฟล์ release **v0.4.0** ที่เผยแพร่แล้วเก่ากว่าฟิกซ์ Spigot / Folia /
-lifecycle-command — ตารางนี้สะท้อน `main` และจะรวมใน **v0.5.0**
+Runbook/design: `docs/runbooks/phase1-gate.md`,
+`docs/specs/2026-12-05-mc-ai-mcp-design.md`,
+`docs/superpowers/plans/2026-12-05-mc-ai-mcp-v0.2.md`
 
 ## ความปลอดภัย
 
-- Embedded/Broker: กุญแจ AI อยู่ฝั่งแอป AI; เกมถือเฉพาะ broker token (env) หรือ embedded token ที่สร้างอัตโนมัติ (rotate ได้)
-- Direct-AI (opt-in): กุญแจในไฟล์ config ปลั๊กอิน (plaintext) — masked ในแชท, ไม่ log, คำสั่งแอดมินเท่านั้น; เป็น tradeoff ที่บันทึกไว้ (ADR-011)
-- Repo hygiene: gitleaks pre-commit + CI, GitHub secret scanning + push protection, ไฟล์ SPDX Apache-2.0
+- Embedded/Broker: กุญแจ AI อยู่ฝั่งแอป AI; เกมถือเฉพาะ broker token (env)
+  หรือ embedded token ที่สร้างอัตโนมัติและ rotate ได้
+- Direct-AI (opt-in): เก็บ key แบบ plaintext ใน config ของปลั๊กอิน, mask ในแชท,
+  ไม่ log — เป็น tradeoff ที่บันทึกไว้ (ADR-011)
+- Repo hygiene: gitleaks ใน pre-commit และ CI, GitHub secret scanning + push
+  protection, ไฟล์ SPDX Apache-2.0
 
 ## ร่วมพัฒนา
 
@@ -167,4 +205,6 @@ lifecycle-command — ตารางนี้สะท้อน `main` แล�
 
 ## License & disclaimer
 
-Apache-2.0 — ไม่ใช่ผลิตภัณฑ์ทางการของ Mojang Studios หรือ Microsoft; "Minecraft" เป็นเครื่องหมายการค้าของ Mojang Studios และ repo นี้ไม่แจกจ่าย asset ของเกม
+Apache-2.0 — ไม่ใช่ผลิตภัณฑ์ทางการของ Mojang Studios หรือ Microsoft;
+"Minecraft" เป็นเครื่องหมายการค้าของ Mojang Studios และ repo นี้ไม่แจกจ่าย asset
+ของเกม

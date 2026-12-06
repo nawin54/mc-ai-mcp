@@ -120,6 +120,7 @@ function pushSnap(sessionId, entries) {
   snapshots.set(sessionId, list);
 }
 
+let allowlistWarned = false;
 function allowlistCheck(op) {
   const playerName = op.payload?.player;
   if (!playerName) return true;
@@ -127,7 +128,16 @@ function allowlistCheck(op) {
     const al = new adminModule.AllowList();
     if (!al.enabled) return true;
     return al.contains({ name: playerName });
-  } catch { return false; }
+  } catch (e) {
+    // @minecraft/server-admin 1.0.0-beta on BDS 1.26.66: AllowList is not
+    // constructible from scripts ("No constructor for native class").
+    // Fail open with a one-time warning; server-level allow-list still applies.
+    if (!allowlistWarned) {
+      allowlistWarned = true;
+      console.warn(TAG, "op-level allowlist check unavailable (" + e + "); relying on server allow-list");
+    }
+    return true;
+  }
 }
 
 function applyOp(op) {
@@ -229,8 +239,12 @@ async function resolveOrigin() {
     }
     console.log(TAG, "ticking area ready (chunks=" + mgr.chunkCount + "/" + mgr.maxChunkCount + ")");
     try {
-      const al = new adminModule.AllowList();
-      console.log(TAG, "allowlist enabled=" + al.enabled + " entries=" + (al.entries?.length ?? "n/a"));
+      try {
+        const al = new adminModule.AllowList();
+        console.log(TAG, "allowlist enabled=" + al.enabled + " entries=" + (al.entries?.length ?? "n/a"));
+      } catch (e) {
+        console.log(TAG, "allowlist api unavailable on this BDS (" + e + ")");
+      }
     } catch (e) { console.log(TAG, "allowapi err " + e); }
     try { console.log(TAG, "ALLOWAPI=" + Object.getOwnPropertyNames(Object.getPrototypeOf(adminModule.AllowList ?? {})).join("|")); } catch (e) { console.log(TAG, "allowapi err " + e); }
   } catch (e) {

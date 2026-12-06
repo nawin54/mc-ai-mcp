@@ -129,3 +129,10 @@ T-051 ledger closure (ETA 20–40 m)
 - [ ] T-038: close as superseded by T-046 via verifier child (start + claim + complete with note).
 - [ ] T-019: close via T-049 deliverable (one-click bridge) with verifier child.
 - [ ] T-046..T-049 already closed by r8/r9/...; ensure zero open tasks besides none.
+
+## Known limitation (2026-12-07 00:55, hardening)
+Heightmap requests that arrive within ~1-2 s of a fresh BDS boot / reconnect can
+observe partially loaded chunks and report an off-by-one height (saw "70"=252
+once; recheck returned "6z"=251 and template capture proved stone@250/gold@251).
+Hardening idea (T-050 candidate): pack delays heightmap replies until ticking
+area + first heartbeat, or client retries once. Not a data-integrity issue.

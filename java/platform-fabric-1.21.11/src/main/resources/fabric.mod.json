@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mc-ai-mcp",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "name": "MC AI MCP",
   "description": "AI-driven world building over MCP for Fabric dedicated servers (MC 1.21.x).",
   "authors": [

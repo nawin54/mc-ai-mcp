@@ -6,17 +6,19 @@ MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor
 Qoder, any MCP host) call **15 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.7.0** — one Paper-family plugin jar, exact-version Fabric
-and NeoForge jars for every supported MC 1.21.x patch, shared 26.X jars, and the
-Bedrock (BDS) behavior pack with a one-click bridge. Every release file carries
-`v` before the version now (`mc-ai-mcp-<loader>-<mc>-v0.7.0.jar`).
+Current release: **v0.8.0** — one Paper-family plugin jar plus legacy Paper
+1.16.5/1.18.2/1.20.1, exact-version Fabric and NeoForge jars (legacy islands +
+every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
+one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
+(offline structure delivery). Every release file carries `v` before the
+version (`mc-ai-mcp-<loader>-<mc>-v0.8.0.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-v0.7.0.jar` from
+1. Drop `mc-ai-mcp-paper-v0.8.0.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -153,12 +155,12 @@ below were verified in real-server smokes.
 
 | Family | Verified versions | Notes |
 |---|---|---|
-| Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11 | one jar (`paper-plugin.yml` + `plugin.yml`); `/aibuild` via lifecycle/Brigadier on Paper, executor on Spigot |
+| Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11; **legacy 1.16.5, 1.18.2, 1.20.1** | one main jar (`paper-plugin.yml` + `plugin.yml`); legacy exact jars from `platform-paper-<v>` (Java 17 bytecode; 1.16.5 needs `-DPaper.IgnoreJavaVersion=true`) |
 | Paper (latest) | 26.1.2, 26.2, 26.3 (JDK 25) | the same 1.x plugin jar enables and runs embedded mode |
 | Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; sessions stay within one region (<= 8 chunks); broker is disabled on Folia for now |
-| Fabric | every MC 1.21.x patch (1.21.1–1.21.11), 26.1.2–26.3 | one exact-version jar per 1.21.x patch (each needs Fabric API; built with the reflective permission probe); the 26.X jar is one loader-only file (range `>=26.1 <26.4`) |
+| Fabric | **legacy 1.16.5, 1.18.2, 1.20.1** + every 1.21.x patch, 26.1.2–26.3 | legacy jars: era forks (command API v1/v2, LiteralText, Registry.BLOCK, bundled slf4j on 1.16.5; fabric-api floor per version); 26.X is one loader-only file |
 | NeoForge | 21.1.77, 21.3.100, 21.4.161, 21.5.101, 21.8.57, 21.10.64, 21.11.48, 26.1.2.130–26.3 | exact-version jars for every NF-supported patch (no NF release for 1.21.2/6/7/9); the 26.X jar is the only series file (ranges `[26.1,26.4)` / `[26.1.0,)`) |
-| Bedrock (BDS) | 1.26.66.1 (beta APIs experiment auto-patched by setup.py) | BDS-only (`@minecraft/server-net` is dedicated-server-only); behavior pack + one-click `bridge/setup.py`; broker mode; 2048 ops/tick, restart-safe watermarks, allowlist checks |
+| Bedrock (BDS) | 1.26.66.1 (beta APIs experiment auto-patched by setup.py) | live mode: BDS-only (`@minecraft/server-net` is dedicated-server-only); behavior pack + one-click `bridge/setup.py`; broker mode; 2048 ops/tick, watermarks. Client worlds/Realms: offline via `mcstructure-cli` (export portable template -> `.mcstructure` -> Structure Block import) |
 
 ## Build and test
 

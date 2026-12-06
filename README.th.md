@@ -6,17 +6,18 @@
 หรือ MCP host ใด ๆ) เรียก **15 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.7.0** — plugin jar เดียวสำหรับตระกูล Paper, jar แยก
-ตามเวอร์ชันจริงของ Fabric/NeoForge ทุก patch 1.21.x, jar series 26.X และ
-Bedrock (BDS) behavior pack พร้อมสคริปต์ one-click bridge — ไฟล์ทุกตัวใน release
-ใส่ `v` หน้า version แล้ว (`mc-ai-mcp-<loader>-<mc>-v0.7.0.jar`)
+รุ่นที่เผยแพร่ล่าสุด: **v0.8.0** — plugin jar หลักของตระกูล Paper + legacy
+1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
+ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
+และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
+offline) — ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.8.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.7.0.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.8.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -146,12 +147,12 @@ plugin jar เดียวครอบ Paper family; มอดแต่ละ lo
 
 | ครอบครัว | รุ่นที่ทดสอบ | หมายเหตุ |
 |---|---|---|
-| Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11 | jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper, executor บน Spigot |
+| Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11; **legacy 1.16.5, 1.18.2, 1.20.1** | main jar เดียว; legacy ใช้ jar แยก (`platform-paper-<v>`, Java 17 bytecode; 1.16.5 ต้อง `-DPaper.IgnoreJavaVersion=true`) |
 | Paper (ล่าสุด) | 26.1.2, 26.2, 26.3 (JDK 25) | plugin jar 1.x ตัวเดิม enable และรัน embedded mode |
 | Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
-| Fabric | ทุก patch ของ MC 1.21.x (1.21.1–1.21.11), 26.1.2–26.3 | jar แยกตามเวอร์ชันต่อ patch (ต้องมี Fabric API และใช้ reflective permission probe); jar 26.X เป็นไฟล์เดียว loader-only (range `>=26.1 <26.4`) |
+| Fabric | **legacy 1.16.5, 1.18.2, 1.20.1** + ทุก patch 1.21.x, 26.1.2–26.3 | jar legacy มี era forks (command API v1/v2, LiteralText, Registry.BLOCK, bundle slf4j ใน 1.16.5); 26.X เป็นไฟล์เดียว loader-only |
 | NeoForge | 21.1.77, 21.3.100, 21.4.161, 21.5.101, 21.8.57, 21.10.64, 21.11.48, 26.1.2.130–26.3 | jar แยกตามเวอร์ชันครบทุก patch ที่ NF ออกจริง (ไม่มี NF สำหรับ 1.21.2/6/7/9); เหลือ series ไฟล์เดียวคือ 26.X (range `[26.1,26.4)` / `[26.1.0,)`) |
-| Bedrock (BDS) | 1.26.66.1 (setup.py เปิด beta APIs ให้อัตโนมัติ) | BDS เท่านั้น (`@minecraft/server-net` เป็น module ของ dedicated server); ใช้ behavior pack + `bridge/setup.py` และ broker mode; 2048 ops/tick, watermark กันเขียนซ้ำหลังรีสตาร์ท, ตรวจ allowlist |
+| Bedrock (BDS) | 1.26.66.1 (setup.py เปิด beta APIs ให้อัตโนมัติ) | live mode: BDS เท่านั้น (`@minecraft/server-net` เป็น module ของ dedicated server); client world/Realms: offline ผ่าน `mcstructure-cli` (export template → `.mcstructure` → import ด้วย Structure Block) |
 
 ## Build และ test
 

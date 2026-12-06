@@ -1,0 +1,24 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "mc-ai-mcp Bedrock adapter",
+    "description": "MCP world-building data plane for BDS (broker mode only)",
+    "uuid": "7a41d0c2-3f9e-4b21-8c6d-5e2f1b3a9001",
+    "version": [0, 1, 0],
+    "min_engine_version": [1, 26, 0]
+  },
+  "modules": [
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "7a41d0c2-3f9e-4b21-8c6d-5e2f1b3a9002",
+      "version": [0, 1, 0],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    { "module_name": "@minecraft/server", "version": "2.11.0" },
+    { "module_name": "@minecraft/server-net", "version": "1.0.0-beta" },
+    { "module_name": "@minecraft/server-admin", "version": "1.0.0-beta" }
+  ]
+}

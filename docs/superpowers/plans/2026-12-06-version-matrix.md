@@ -163,3 +163,11 @@ commands class swapped per target.
 
 Fabric 1.21.X jar smoke on real Fabric 1.21.11 server: SMOKE_OK
 (.gate/v06-evidence-fabric1.21.11.json).
+
+## Packaging rules update (2026-12-06, owner)
+
+- All release filenames get `v` before the version (no more no-`v` LTS style):
+  `mc-ai-mcp-<loader>-<mc>-vX.Y.Z.jar`.
+- Release notes tables: group paper -> bedrock -> fabric -> neoforge; within a
+  group, oldest supported MC version first, newest last.
+- Bedrock v1 is BDS-only (server-net is dedicated-server-only).

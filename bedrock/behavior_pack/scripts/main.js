@@ -1,0 +1,270 @@
+// mc-ai-mcp Bedrock adapter (BDS-only). Connector protocol v1 over @minecraft/server-net.
+import { world, system, BlockPermutation } from "@minecraft/server";
+import * as net from "@minecraft/server-net";
+import userConfig from "./config.js";
+
+const TAG = "[mcai]";
+const OPS_PER_TICK = 2048;
+const MAX_FILL = 4096; // guardrail layer 2, spec: shed <=16^3 per op on Bedrock
+
+function readVar(name, fallback) {
+  try {
+    if (typeof ServerVariables !== "undefined") {
+      const v = ServerVariables.get(name);
+      if (v !== undefined) return v;
+    }
+  } catch { /* module not present */ }
+  try {
+    const v = world.getDynamicProperty(name);
+    if (typeof v === "string" && v.length) return v;
+  } catch { /* ignore */ }
+  return fallback;
+}
+
+let ServerVariables = undefined;
+try { ({ ServerVariables } = adminModule); } catch { /* ignore */ }
+import * as adminModule from "@minecraft/server-admin";
+
+const cfg = {
+  url: readVar("mcai:broker_url", userConfig.brokerUrl),
+  token: readVar("mcai:token", userConfig.token),
+  adapterId: readVar("mcai:adapter_id", userConfig.adapterId),
+};
+
+let ws = null;
+let paused = false;
+let queue = [];
+let inflight = 0;
+let watermarks = loadWm(); // { sessionId: seq }
+const snapshots = new Map(); // sessionId -> [{x,y,z,block}]
+let lastTick = Date.now();
+let tickMs = 50;
+
+function loadWm() {
+  try {
+    const v = world.getDynamicProperty("mcai:wm");
+    if (typeof v === "string" && v.length) return JSON.parse(v);
+  } catch { /* ignore */ }
+  return {};
+}
+function saveWm(sessionId, seq) {
+  watermarks[sessionId] = seq;
+  try { world.setDynamicProperty("mcai:wm", JSON.stringify(watermarks)); } catch { /* ignore */ }
+}
+function send(obj) {
+  if (!ws || !ws.isOpen) return false;
+  try { ws.send(JSON.stringify(obj)); return true; } catch (e) { console.warn(TAG, "send failed", e); return false; }
+}
+
+function subscribeAll(client, onPayload, onClose) {
+  const ev = client.afterEvents;
+  if (!ev) return;
+  const names = Object.getOwnPropertyNames(Object.getPrototypeOf(ev)).concat(Object.getOwnPropertyNames(ev));
+  console.log(TAG, "afterEvents names=" + names.join("|"));
+  for (const name of names) {
+    const sig = ev[name];
+    if (sig && typeof sig.subscribe === "function") {
+      sig.subscribe((data) => {
+        if (name.toLowerCase().includes("close")) { onClose(); return; }
+        const msg = data?.message ?? data?.payload ?? data?.data ?? "";
+        onPayload(String(msg));
+      });
+    }
+  }
+}
+
+async function connectLoop() {
+  if (ws && ws.isOpen) return;
+  try {
+    ws = await net.websocket.connect(cfg.url);
+    console.log(TAG, "connected to", cfg.url);
+    subscribeAll(ws, onMessage, () => { console.log(TAG, "socket closed"); ws = null; system.runTimeout(connectLoop, 100); });
+    send({ v: 1, kind: "register", token: cfg.token, adapterId: cfg.adapterId });
+    console.log(TAG, "registered as", cfg.adapterId);
+  } catch (e) {
+    console.warn(TAG, "connect failed:", e?.message ?? e);
+    system.runTimeout(connectLoop, 100);
+  }
+}
+
+function onMessage(text) {
+  let msg;
+  try { msg = JSON.parse(text); } catch { return; }
+  if (msg.v !== 1) return;
+  if (msg.kind === "dispatch") {
+    for (const op of msg.ops ?? []) {
+      if (op.seq <= (watermarks[op.sessionId] ?? 0)) { ack(op, "applied", "watermark"); continue; } // restart resume
+      queue.push(op);
+    }
+  } else if (msg.kind === "control") {
+    if (msg.action === "pause") paused = true;
+    if (msg.action === "resume") paused = false;
+    if (msg.action === "cancel") queue = queue.filter((o) => o.sessionId !== msg.sessionId);
+  } else if (msg.kind === "request_heightmap") {
+    sendHeightmap(msg.sessionId, msg.requestId);
+  }
+}
+
+function ack(op, state, reason) {
+  const out = { v: 1, kind: "ack", sessionId: op.sessionId, seq: op.seq, state };
+  if (reason) out.reason = reason;
+  send(out);
+}
+
+function dim() { return world.getDimension("overworld"); }
+
+function pushSnap(sessionId, entries) {
+  const list = snapshots.get(sessionId) ?? [];
+  list.push(entries);
+  while (list.length > 32) list.shift();
+  snapshots.set(sessionId, list);
+}
+
+function allowlistCheck(op) {
+  const playerName = op.payload?.player;
+  if (!playerName) return true;
+  try {
+    const al = new adminModule.AllowList();
+    if (!al.enabled) return true;
+    return al.contains({ name: playerName });
+  } catch { return false; }
+}
+
+function applyOp(op) {
+  if (!allowlistCheck(op)) throw new Error("allowlist_blocked");
+  const d = dim();
+  const p = op.payload ?? {};
+  if (op.type === "set_block") {
+    const prev = d.getBlock({ x: p.x, y: p.y, z: p.z });
+    if (prev) pushSnap(op.sessionId, [{ x: p.x, y: p.y, z: p.z, block: prev.typeId }]);
+    const perm = BlockPermutation.resolve(p.block);
+    const blk = d.getBlock({ x: p.x, y: p.y, z: p.z });
+    if (!blk) throw new Error("chunk_not_loaded");
+    blk.setPermutation(perm);
+    if (blk.typeId !== perm.type.id) throw new Error("write_failed");
+    return true;
+  }
+  if (op.type === "fill_box" || op.type === "clear_foundation") {
+    const [x0, y0, z0] = p.box?.min ?? [];
+    const [x1, y1, z1] = p.box?.max ?? [];
+    if ([x0, y0, z0, x1, y1, z1].some((v) => typeof v !== "number")) throw new Error("bad box");
+    const vol = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    if (vol > MAX_FILL) throw new Error("op_too_large");
+    const perm = BlockPermutation.resolve(op.type === "clear_foundation" ? "minecraft:air" : p.block);
+    const snap = [];
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const prev = d.getBlock({ x, y, z });
+      if (prev) snap.push({ x, y, z, block: prev.typeId });
+    }
+    pushSnap(op.sessionId, snap);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const blk = d.getBlock({ x, y, z });
+      if (!blk) throw new Error("chunk_not_loaded");
+      blk.setPermutation(perm);
+    }
+    return true;
+  }
+  if (op.type === "save_template") {
+    const [x0, y0, z0] = p.region?.min ?? [];
+    const [x1, y1, z1] = p.region?.max ?? [];
+    if ([x0, y0, z0, x1, y1, z1].some((v) => typeof v !== "number")) throw new Error("bad_region");
+    const vol = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    if (vol > 32768) throw new Error("template_too_large");
+    const opsOut = [];
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const b = d.getBlock({ x, y, z });
+      if (!b) throw new Error("chunk_not_loaded");
+      if (b.typeId === "minecraft:air") continue;
+      opsOut.push({ op: "set_block", x: x - x0, y: y - y0, z: z - z0, block: b.typeId });
+    }
+    send({ v: 1, kind: "template_result", sessionId: op.sessionId, name: p.name, bounds: { min: [0,0,0], max: [x1-x0, y1-y0, z1-z0] }, ops: opsOut });
+    console.log(TAG, "template_result name=" + p.name + " ops=" + opsOut.length);
+    return true;
+  }
+  if (op.type === "undo_last") {
+    const snap = snapshots.get(op.sessionId);
+    if (!snap || !snap.length) throw new Error("nothing_to_undo");
+    const last = snap.pop();
+    const d2 = dim();
+    for (const b of last) d2.getBlock({ x: b.x, y: b.y, z: b.z })?.setPermutation(BlockPermutation.resolve(b.block));
+    return true;
+  }
+  throw new Error("unsupported_op:" + op.type);
+}
+
+function drain() {
+  lastTick = Date.now();
+  if (paused || !queue.length) return;
+  let budget = OPS_PER_TICK;
+  while (queue.length && budget-- > 0) {
+    const op = queue.shift();
+    try { applyOp(op); ack(op, "applied"); saveWm(op.sessionId, op.seq); }
+    catch (e) { ack(op, "rejected", String(e?.message ?? e)); saveWm(op.sessionId, op.seq); }
+  }
+  tickMs = Date.now() - lastTick;
+}
+
+function heartbeat() {
+  send({
+    v: 1, kind: "heartbeat",
+    watermarks,
+    mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
+    capabilities: { topdown_png: false, native_templates: true },
+  });
+}
+
+let origin = null;
+async function resolveOrigin() {
+  try {
+    const s2 = world.getDefaultSpawnLocation();
+    origin = { x: Math.floor(s2.x / 16) * 16, z: Math.floor(s2.z / 16) * 16 };
+    console.log(TAG, "origin=" + JSON.stringify(origin));
+    const mgr = world.tickingAreaManager;
+    if (!mgr.hasTickingArea("mcai-ops")) {
+      await mgr.createTickingArea("mcai-ops", {
+        dimension: dim(),
+        from: { x: origin.x - 16, y: -64, z: origin.z - 16 },
+        to: { x: origin.x + 47, y: 320, z: origin.z + 47 },
+      });
+    }
+    console.log(TAG, "ticking area ready (chunks=" + mgr.chunkCount + "/" + mgr.maxChunkCount + ")");
+    try {
+      const al = new adminModule.AllowList();
+      console.log(TAG, "allowlist enabled=" + al.enabled + " entries=" + (al.entries?.length ?? "n/a"));
+    } catch (e) { console.log(TAG, "allowapi err " + e); }
+    try { console.log(TAG, "ALLOWAPI=" + Object.getOwnPropertyNames(Object.getPrototypeOf(adminModule.AllowList ?? {})).join("|")); } catch (e) { console.log(TAG, "allowapi err " + e); }
+  } catch (e) {
+    console.log(TAG, "origin retry: " + e);
+    system.runTimeout(resolveOrigin, 60);
+  }
+}
+
+function sendHeightmap(sessionId, requestId) {
+  const lines = [];
+  const o = origin ?? { x: 0, z: 0 };
+  try {
+    const d = dim();
+    for (let z = 0; z < 16; z++) {
+      let line = "";
+      for (let x = 0; x < 16; x++) {
+        let h = 0;
+        for (let y = 320; y >= -64; y--) {
+          const b = d.getBlock({ x: o.x + x, y, z: o.z + z });
+          if (b && b.typeId !== "minecraft:air") { h = y; break; }
+        }
+        line += Math.max(0, h).toString(36).padStart(2, "0");
+      }
+      lines.push(line);
+    }
+  } catch (e) {
+    console.warn(TAG, "heightmap failed", e);
+  }
+  send({ v: 1, kind: "heightmap_result", requestId, origin: o, lines });
+}
+
+
+connectLoop();
+system.runTimeout(resolveOrigin, 40);
+system.runInterval(drain, 1);
+system.runInterval(heartbeat, 100);
+console.log(TAG, "adapter booted; url=" + cfg.url);

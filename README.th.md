@@ -6,16 +6,17 @@
 หรือ MCP host ใด ๆ) เรียก **15 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.6.1** — plugin jar เดียวสำหรับตระกูล Paper
-พร้อม jar แยกตามเวอร์ชันจริงของ Fabric และ NeoForge ครอบทุก patch 1.21.x
-ที่รองรับ และ jar แบบ series 26.X ครอบ MC 26.1–26.3
+รุ่นที่เผยแพร่ล่าสุด: **v0.7.0** — plugin jar เดียวสำหรับตระกูล Paper, jar แยก
+ตามเวอร์ชันจริงของ Fabric/NeoForge ทุก patch 1.21.x, jar series 26.X และ
+Bedrock (BDS) behavior pack พร้อมสคริปต์ one-click bridge — ไฟล์ทุกตัวใน release
+ใส่ `v` หน้า version แล้ว (`mc-ai-mcp-<loader>-<mc>-v0.7.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.6.1.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.7.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`

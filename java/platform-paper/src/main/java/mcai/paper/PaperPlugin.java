@@ -38,6 +38,10 @@ public final class PaperPlugin extends JavaPlugin {
     private OpJournal journal;
     private ToolRouter router;
     private final FramePump pump = new FramePump();
+    /** Paper-only API probed once; Spigot falls back to our own EWMA tick timer. */
+    private static final java.lang.reflect.Method AVG_TICK_METHOD = probeAvgTick();
+    private double msptEwma = 50.0;
+    private long lastTickNano;
 
     @Override
     public void onEnable() {
@@ -67,6 +71,7 @@ public final class PaperPlugin extends JavaPlugin {
                 return;
             }
         }
+        getServer().getScheduler().runTaskTimer(this, this::sampleTick, 1L, 1L);
         if (PluginConfig.brokerConfigured(config)) {
             startBroker();
         }
@@ -101,7 +106,7 @@ public final class PaperPlugin extends JavaPlugin {
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
-            getPluginMeta().getVersion());
+            version());
         embedded.start();
         getLogger().info("embedded MCP endpoint on http://" + config.embeddedHost() + ":" + embedded.port()
             + "/mcp (token in plugins/mc-ai-mcp/mcp-token.txt)");
@@ -175,8 +180,8 @@ public final class PaperPlugin extends JavaPlugin {
                 getServer().getScheduler().runTask(this, this::pumpFrames);
             },
             watermarks::snapshot,
-            org.bukkit.Bukkit::getAverageTickTime,
-            () -> Math.min(20.0, org.bukkit.Bukkit.getTPS()[0]),
+            this::currentMspt,
+            this::tpsFromMspt,
             5000, 500, 30000);
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.start();
@@ -299,6 +304,46 @@ public final class PaperPlugin extends JavaPlugin {
         return null;
     }
 
+    /** Bukkit-common version string (works on Paper and Spigot). */
+    public String version() {
+        return getDescription().getVersion();
+    }
+
+    /** TPS derived from current MSPT so the plugin runs on Spigot too. */
+    private double tpsFromMspt() {
+        double mspt = currentMspt();
+        return mspt <= 0 ? 20.0 : Math.min(20.0, 1000.0 / mspt);
+    }
+
+    private static java.lang.reflect.Method probeAvgTick() {
+        try {
+            return org.bukkit.Bukkit.class.getMethod("getAverageTickTime");
+        } catch (NoSuchMethodException e) {
+            return null;
+        }
+    }
+
+    /** Paper reports MSPT; Spigot uses our own scheduler EWMA (Spigot has no such method). */
+    private double currentMspt() {
+        if (AVG_TICK_METHOD != null) {
+            try {
+                return ((Number) AVG_TICK_METHOD.invoke(null)).doubleValue();
+            } catch (ReflectiveOperationException ignored) {
+                // fall through to EWMA
+            }
+        }
+        return msptEwma;
+    }
+
+    private void sampleTick() {
+        long now = System.nanoTime();
+        if (lastTickNano > 0) {
+            double ms = (now - lastTickNano) / 1_000_000.0;
+            msptEwma = msptEwma * 0.9 + ms * 0.1;
+        }
+        lastTickNano = now;
+    }
+
     private void executeOp(String sessionId, JsonNode op) {
         long seq = op.path("seq").asLong();
         OpExecutor.Outcome outcome = executor.apply(op);
@@ -322,13 +367,13 @@ public final class PaperPlugin extends JavaPlugin {
             journal.cancelAll(sid);
             return;
         }
-        BudgetedDrain.drain(journal, sid, org.bukkit.Bukkit.getAverageTickTime(),
+        BudgetedDrain.drain(journal, sid, currentMspt(),
             config.opsPerTick(), config.msPerTick(), this::applyOp,
             s -> getServer().getScheduler().runTask(this, () -> drainWithBudget(s)));
     }
 
     private void pumpFrames() {
-        int remaining = pump.pump(org.bukkit.Bukkit.getAverageTickTime(),
+        int remaining = pump.pump(currentMspt(),
             config.opsPerTick(), config.msPerTick(), this::executeOp);
         if (remaining > 0) getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
     }

@@ -1,0 +1,16 @@
+name: mc-ai-mcp
+version: "0.4.0"
+main: mcai.paper.PaperPlugin
+api-version: "1.21"
+description: MCP-first AI world building bridge (Paper/Spigot/Purpur)
+author: nawin54
+website: https://github.com/nawin54/mc-ai-mcp
+permissions:
+  mc-ai-mcp.admin:
+    description: Manage mc-ai-mcp sessions, queue and emergency controls
+    default: op
+commands:
+  aibuild:
+    description: mc-ai-mcp emergency control panel (admin only)
+    permission: mc-ai-mcp.admin
+    usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <key> <value>|build "<prompt>"|status|version>

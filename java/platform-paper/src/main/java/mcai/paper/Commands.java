@@ -23,7 +23,7 @@ public final class Commands implements CommandExecutor {
         }
         String sub = args.length == 0 ? "status" : args[0].toLowerCase();
         switch (sub) {
-            case "version" -> sender.sendMessage("mc-ai-mcp adapter " + plugin.getPluginMeta().getVersion());
+            case "version" -> sender.sendMessage("mc-ai-mcp adapter " + plugin.version());
             case "status" -> sender.sendMessage(plugin.statusLine());
             case "setup" -> setup(sender, args);
             case "config" -> {

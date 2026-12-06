@@ -3,7 +3,7 @@ plugins {
     id("net.neoforged.moddev") version "2.0.149"
 }
 
-version = "0.5.0"
+version = "0.6.0"
 
 repositories {
     mavenCentral()
@@ -27,6 +27,12 @@ dependencies {
     implementation(project(":java:platform-common"))
     implementation(project(":java:core"))
     implementation(libs.jackson.databind)
+}
+
+sourceSets {
+    main {
+        java.srcDir("src/shared/java")
+    }
 }
 
 java {

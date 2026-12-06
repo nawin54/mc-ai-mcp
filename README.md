@@ -6,15 +6,16 @@ MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor
 Qoder, any MCP host) call **15 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.5.0** — one plugin jar for Paper/Purpur/Spigot/CraftBukkit
-1.21.x through 26.3, plus Fabric and NeoForge jars for 1.21.1 and 26.3.
+Current release: **v0.6.0** — one plugin jar for Paper/Purpur/Spigot/CraftBukkit
+1.21.x through 26.3, plus version-series Fabric and NeoForge jars (1.21.1,
+1.21.2–1.21.11, 26.1–26.3).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-0.5.0.jar` from
+1. Drop `mc-ai-mcp-paper-v0.6.0.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -39,10 +40,14 @@ because Bedrock scripts cannot listen on a port.
 
 The MCP server and tool set are the same; only the adapter jar changes.
 
-1. Pick the jar for your game version: `mc-ai-mcp-fabric-1.21.1-0.5.0.jar` (Loader
-   0.16+, Fabric API) or `mc-ai-mcp-fabric-26.3-0.5.0.jar` (Loader 0.20+, no Fabric
-   API needed); `mc-ai-mcp-neoforge-1.21.1-0.5.0.jar` or
-   `mc-ai-mcp-neoforge-26.3-0.5.0.jar`. Put it into `mods/`.
+1. Pick the jar for your game version into `mods/`.
+   Fabric: `mc-ai-mcp-fabric-1.21.1-0.6.0.jar` (Loader 0.16+, Fabric API),
+   `mc-ai-mcp-fabric-1.21.X-v0.6.0.jar` (MC 1.21.2–1.21.11, Fabric API), or
+   `mc-ai-mcp-fabric-26.X-v0.6.0.jar` (MC 26.1–26.3, Loader 0.20+, no Fabric API).
+   NeoForge: `mc-ai-mcp-neoforge-1.21.1-0.6.0.jar`,
+   `mc-ai-mcp-neoforge-1.21.X-v0.6.0.jar` (MC 1.21.11), or
+   `mc-ai-mcp-neoforge-26.X-v0.6.0.jar` (MC 26.1–26.3). A `v` marks a series jar:
+   one file for the whole series, built against its latest patch.
 2. Start once to generate `config/mc-ai-mcp/config.properties`, set
    `embedded-mcp=true` (add `embedded-host=0.0.0.0` if the AI app is remote), restart.
 3. Run `/aibuild setup` and paste the JSON into your MCP client.
@@ -149,8 +154,8 @@ below were verified in real-server smokes.
 | Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | one jar (`paper-plugin.yml` + `plugin.yml`); `/aibuild` via lifecycle/Brigadier on Paper, executor on Spigot |
 | Paper (latest) | 26.3 (build 273, JDK 25) | the same 1.x plugin jar enables and runs embedded mode |
 | Folia | 1.21.4, 1.21.11 | embedded mode; sessions stay within one region (<= 8 chunks); broker is disabled on Folia for now |
-| Fabric | 1.21.1 (loader 0.16.5), 26.3 (loader 0.20.1) | 26.3 is loader-only (no Fabric API; the 0.153.1+26.3 API build is currently broken upstream) |
-| NeoForge | 21.1.x (MC 1.21.1), 26.3 | the 26.3 jar uses the Mojmap adapter |
+| Fabric | 1.21.1 (loader 0.16.5), 1.21.2–1.21.11 (loader 0.20.1), 26.1–26.3 | 1.21.x jars need Fabric API; the 26.X jar is loader-only (one 26.3-built file for 26.1–26.3, range `>=26.1 <26.4`) |
+| NeoForge | 21.1.77 (MC 1.21.1), 21.11.48 (MC 1.21.11), 26.1.2.130–26.3 | one series jar per series; the 26.X jar is built on 26.3 (ranges `[26.1,26.4)` / `[26.1.0,)`) |
 | Bedrock (BDS) | — | planned (Phase 4); needs the bridge, no Bedrock binary published yet |
 
 ## Build and test
@@ -162,10 +167,12 @@ Java 21 toolchain. CI installs JDK 21 and 25.
 npm test                                        # 48 JS tests (incl. stdio bridge)
 bash ./gradlew build --no-daemon                # all Java modules
 bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
-bash ./gradlew :java:platform-fabric:build      # Fabric 1.21.1 mod jar
-bash ./gradlew :java:platform-fabric26:build    # Fabric 26.3 mod jar
-bash ./gradlew :java:platform-neoforge:build    # NeoForge 1.21.1 mod jar
-bash ./gradlew :java:platform-neoforge26:build  # NeoForge 26.3 mod jar
+bash ./gradlew :java:platform-fabric:build           # Fabric 1.21.1 mod jar
+bash ./gradlew :java:platform-fabric-1.21.X:build    # Fabric 1.21.X series jar
+bash ./gradlew :java:platform-fabric26:build         # Fabric 26.X series jar (26.3)
+bash ./gradlew :java:platform-neoforge:build         # NeoForge 1.21.1 mod jar
+bash ./gradlew :java:platform-neoforge-1.21.X:build  # NeoForge 1.21.X series jar
+bash ./gradlew :java:platform-neoforge26:build       # NeoForge 26.X series jar (26.3)
 ```
 
 ## Evidence (real runtime)
@@ -189,6 +196,13 @@ Paper 1.21.11 (build 132), Paper 26.3 (build 273, JDK 25), Spigot 1.21.1 and
 fill + `compose_zone` + `save_template` (208-op hut), queue depth 0, `/aibuild`
 via RCON; Fabric 26.3 (loader-only mixin, no Fabric API) and NeoForge 26.3 both
 ran the same smoke. Test counts: 24 common + 46 core + 48 JS tests.
+
+v0.6.0 series matrix (verified): final jars from the release set, each run on a
+real server with the embedded smoke (15 tools, fill drained to depth 0, template
+export): Paper 1.21.1; Fabric 1.21.1 (JDK 21) and 1.21.11; Fabric 26.2 (the same
+26.3-built jar also passed on 26.1.2); NeoForge 21.1.77, 21.11.48, and 26.2.0.95
+(one 26.3-built jar also passed on 26.1.2.130). Release notes:
+`docs/releases/v0.6.0.md`.
 
 Runbooks and design: `docs/runbooks/phase1-gate.md`,
 `docs/specs/2026-12-05-mc-ai-mcp-design.md`,

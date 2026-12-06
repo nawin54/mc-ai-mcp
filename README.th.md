@@ -6,15 +6,16 @@
 หรือ MCP host ใด ๆ) เรียก **15 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.5.0** — plugin jar เดียวสำหรับ Paper/Purpur/Spigot/
-CraftBukkit 1.21.x ถึง 26.3 พร้อม jar ของ Fabric และ NeoForge สำหรับ 1.21.1 และ 26.3
+รุ่นที่เผยแพร่ล่าสุด: **v0.6.0** — plugin jar เดียวสำหรับ Paper/Purpur/Spigot/
+CraftBukkit 1.21.x ถึง 26.3 พร้อม jar แบบ series ของ Fabric และ NeoForge
+(1.21.1, 1.21.2–1.21.11, 26.1–26.3)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-0.5.0.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.6.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -147,8 +148,8 @@ plugin jar เดียวครอบ Paper family; มอดแต่ละ lo
 | Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper, executor บน Spigot |
 | Paper (ล่าสุด) | 26.3 (build 273, JDK 25) | plugin jar 1.x ตัวเดิม enable และรัน embedded mode |
 | Folia | 1.21.4, 1.21.11 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
-| Fabric | 1.21.1 (loader 0.16.5), 26.3 (loader 0.20.1) | 26.3 เป็น loader-only (ไม่ต้องใช้ Fabric API; build 0.153.1+26.3 ฝั่ง Fabric API เองพังอยู่) |
-| NeoForge | 21.1.x (MC 1.21.1), 26.3 | jar 26.3 ใช้ adapter แบบ Mojmap |
+| Fabric | 1.21.1 (loader 0.16.5), 1.21.2–1.21.11 (loader 0.20.1), 26.1–26.3 | jar 1.21.x ต้องมี Fabric API; jar 26.X เป็น loader-only (ไฟล์เดียว build บน 26.3 ใช้ได้ถึง 26.1 range `>=26.1 <26.4`) |
+| NeoForge | 21.1.77 (MC 1.21.1), 21.11.48 (MC 1.21.11), 26.1.2.130–26.3 | series jar ไฟล์เดียวต่อชุด; 26.X build บน 26.3 (range `[26.1,26.4)` / `[26.1.0,)`) |
 | Bedrock (BDS) | — | แผน Phase 4; ต้องใช้ bridge, ยังไม่มีไฟล์ Bedrock |
 
 ## Build และ test
@@ -160,10 +161,12 @@ Java 21 — CI ติดตั้ง JDK 21 และ 25
 npm test                                        # 48 เทสต์ JS (รวม stdio bridge)
 bash ./gradlew build --no-daemon                # Java ทุกโมดูล
 bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
-bash ./gradlew :java:platform-fabric:build      # Fabric 1.21.1
-bash ./gradlew :java:platform-fabric26:build    # Fabric 26.3
-bash ./gradlew :java:platform-neoforge:build    # NeoForge 1.21.1
-bash ./gradlew :java:platform-neoforge26:build  # NeoForge 26.3
+bash ./gradlew :java:platform-fabric:build           # Fabric 1.21.1
+bash ./gradlew :java:platform-fabric-1.21.X:build    # Fabric series 1.21.X
+bash ./gradlew :java:platform-fabric26:build         # Fabric series 26.X (26.3)
+bash ./gradlew :java:platform-neoforge:build         # NeoForge 1.21.1
+bash ./gradlew :java:platform-neoforge-1.21.X:build  # NeoForge series 1.21.X
+bash ./gradlew :java:platform-neoforge26:build       # NeoForge series 26.X (26.3)
 ```
 
 ## หลักฐาน (รันจริง)
@@ -186,6 +189,12 @@ Paper 1.21.11 (build 132), Paper 26.3 (build 273, JDK 25), Spigot 1.21.1 แล�
 fill + `compose_zone` + `save_template` (hut 208 ops), queue 0, `/aibuild` ผ่าน RCON
 Fabric 26.3 (loader-only mixin ไม่มี Fabric API) และ NeoForge 26.3 รัน smoke ชุดเดียวกัน;
 เทสต์: common 24 + core 46 + JS 48
+
+matrix v0.6.0 (ยืนยันแล้ว): final jar ของชุด release รันบนเซิร์ฟเวอร์จริงด้วย
+embedded smoke (15 tools, fill drain ถึง depth 0, export template): Paper 1.21.1;
+Fabric 1.21.1 (JDK 21) และ 1.21.11; Fabric 26.2 (jar ที่ build บน 26.3 ผ่านด้วยบน
+26.1.2); NeoForge 21.1.77, 21.11.48 และ 26.2.0.95 (jar 26.3 เดียวกันผ่านบน
+26.1.2.130 ด้วย) release notes: `docs/releases/v0.6.0.md`
 
 Runbook/design: `docs/runbooks/phase1-gate.md`,
 `docs/specs/2026-12-05-mc-ai-mcp-design.md`,

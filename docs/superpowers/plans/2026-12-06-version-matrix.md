@@ -119,3 +119,47 @@ only" and will pin the exact BDS version when the bridge lands.
   2025-06-18, 15 tools, fill+compose(2)+save => nf26-hut 208 ops, queue 0. The only
   log noise is Netty kqueue/epoll native classes missing on Windows (pre-existing,
   unrelated to the mod). Artifacts .gate/t036.
+
+## v0.6.0 final matrix — 7 files (decided 2026-12-06)
+
+Owner decisions folded in: merge 26.2 into 26.X, additionally include 26.1,
+ship the full 7-file set with the new naming scheme.
+
+| Loader | File | Runs on |
+|---|---|---|
+| Paper (1 jar) | `mc-ai-mcp-paper-v0.6.0.jar` | 1.21.1 / 1.21.11 / 26.3 (+ Spigot, Folia) |
+| Fabric | `mc-ai-mcp-fabric-1.21.1-0.6.0.jar` | 1.21.1 (LTS, old-style name) |
+| Fabric | `mc-ai-mcp-fabric-1.21.X-v0.6.0.jar` | 1.21.x series (built on 1.21.11) |
+| Fabric | `mc-ai-mcp-fabric-26.X-v0.6.0.jar` | MC 26.1–26.3 (built on 26.3, range `>=26.1 <26.4`) |
+| NeoForge | `mc-ai-mcp-neoforge-1.21.1-0.6.0.jar` | 1.21.1 (LTS, old-style name) |
+| NeoForge | `mc-ai-mcp-neoforge-1.21.X-v0.6.0.jar` | 1.21.11 (NF 21.11.48) |
+| NeoForge | `mc-ai-mcp-neoforge-26.X-v0.6.0.jar` | MC 26.1–26.3 (built on NF 26.3, ranges `[26.1.0,)` / `[26.1,26.4)`) |
+
+Naming rule: `v` before the version marks a series jar (built on the latest patch
+of the series); files without `v` are exact-target builds (LTS 1.21.1).
+
+### 26.X merge evidence (2026-12-06, .gate/v06-evidence-*.json)
+
+One jar per loader, built against 26.3, smoked with the embedded JSON-RPC flow
+(initialize → session_start → fill_box/set_block → drain to depth 0 → heightmap →
+save_template, 15 tools):
+
+| Server | Loader | Result |
+|---|---|---|
+| 26.1.2 | Fabric (loader 0.20.1) | SMOKE_OK |
+| 26.2 | Fabric | SMOKE_OK |
+| 26.1.2 | NeoForge 26.1.2.130 | SMOKE_OK |
+| 26.2 | NeoForge 26.2.0.95 | SMOKE_OK |
+| 26.3 | Fabric / NeoForge | verified earlier (T-035/T-036) |
+
+### Mod series split evidence
+
+1.21.11 Yarn removed `ServerCommandSource.hasPermissionLevel(int)`; the 1.21.2+
+API is `src.getPermissions().hasPermission(new Permission.Level(PermissionLevel.GAMEMASTERS))`
+(Mojmap/NeoForge 1.21.11: `src.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)`).
+Fabric/NeoForge jars build+remap per MC version, so each series has its own
+module; the shared adapter sources live in `src/shared/java` with only the
+commands class swapped per target.
+
+Fabric 1.21.X jar smoke on real Fabric 1.21.11 server: SMOKE_OK
+(.gate/v06-evidence-fabric1.21.11.json).

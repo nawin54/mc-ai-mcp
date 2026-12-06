@@ -48,3 +48,7 @@ Thumbs.db
 
 # AHP local-only (never commit agent working data again)
 .agent/
+
+# python
+__pycache__/
+*.pyc

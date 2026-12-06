@@ -151,10 +151,10 @@ below were verified in real-server smokes.
 
 | Family | Verified versions | Notes |
 |---|---|---|
-| Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | one jar (`paper-plugin.yml` + `plugin.yml`); `/aibuild` via lifecycle/Brigadier on Paper, executor on Spigot |
-| Paper (latest) | 26.3 (build 273, JDK 25) | the same 1.x plugin jar enables and runs embedded mode |
-| Folia | 1.21.4, 1.21.11 | embedded mode; sessions stay within one region (<= 8 chunks); broker is disabled on Folia for now |
-| Fabric | 1.21.1 (loader 0.16.5), 1.21.2–1.21.11 (loader 0.20.1), 26.1–26.3 | 1.21.x jars need Fabric API; the 26.X jar is loader-only (one 26.3-built file for 26.1–26.3, range `>=26.1 <26.4`) |
+| Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11 | one jar (`paper-plugin.yml` + `plugin.yml`); `/aibuild` via lifecycle/Brigadier on Paper, executor on Spigot |
+| Paper (latest) | 26.1.2, 26.2, 26.3 (JDK 25) | the same 1.x plugin jar enables and runs embedded mode |
+| Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; sessions stay within one region (<= 8 chunks); broker is disabled on Folia for now |
+| Fabric | 1.21.1 (loader 0.16.5), 1.21.2 / 1.21.7 / 1.21.11 sample (loader 0.20.1), 26.1.2–26.3 | 1.21.x jars need Fabric API; the 1.21.X command class probes the permission API (it changed at 1.21.9), so one jar spans 1.21.2–1.21.11; the 26.X jar is loader-only (range `>=26.1 <26.4`) |
 | NeoForge | 21.1.77 (MC 1.21.1), 21.11.48 (MC 1.21.11), 26.1.2.130–26.3 | one series jar per series; the 26.X jar is built on 26.3 (ranges `[26.1,26.4)` / `[26.1.0,)`) |
 | Bedrock (BDS) | — | planned (Phase 4); needs the bridge, no Bedrock binary published yet |
 
@@ -199,10 +199,12 @@ ran the same smoke. Test counts: 24 common + 46 core + 48 JS tests.
 
 v0.6.0 series matrix (verified): final jars from the release set, each run on a
 real server with the embedded smoke (15 tools, fill drained to depth 0, template
-export): Paper 1.21.1; Fabric 1.21.1 (JDK 21) and 1.21.11; Fabric 26.2 (the same
+export): Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11, 26.1.2, 26.2, 26.3;
+Folia 26.2; Fabric 1.21.1 (JDK 21), 1.21.2, 1.21.7, 1.21.11, 26.2 (the same
 26.3-built jar also passed on 26.1.2); NeoForge 21.1.77, 21.11.48, and 26.2.0.95
-(one 26.3-built jar also passed on 26.1.2.130). Release notes:
-`docs/releases/v0.6.0.md`.
+(one 26.3-built jar also passed on 26.1.2.130). NeoForge 1.21.2-1.21.10 is
+intentionally not shipped: NeoForge needs a separate build per loader version.
+Release notes: `docs/releases/v0.6.0.md`.
 
 Runbooks and design: `docs/runbooks/phase1-gate.md`,
 `docs/specs/2026-12-05-mc-ai-mcp-design.md`,

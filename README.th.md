@@ -145,10 +145,10 @@ plugin jar เดียวครอบ Paper family; มอดแต่ละ lo
 
 | ครอบครัว | รุ่นที่ทดสอบ | หมายเหตุ |
 |---|---|---|
-| Paper / Purpur / Spigot / CraftBukkit | 1.21.1, 1.21.11 | jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper, executor บน Spigot |
-| Paper (ล่าสุด) | 26.3 (build 273, JDK 25) | plugin jar 1.x ตัวเดิม enable และรัน embedded mode |
-| Folia | 1.21.4, 1.21.11 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
-| Fabric | 1.21.1 (loader 0.16.5), 1.21.2–1.21.11 (loader 0.20.1), 26.1–26.3 | jar 1.21.x ต้องมี Fabric API; jar 26.X เป็น loader-only (ไฟล์เดียว build บน 26.3 ใช้ได้ถึง 26.1 range `>=26.1 <26.4`) |
+| Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11 | jar เดียว (`paper-plugin.yml` + `plugin.yml`); `/aibuild` ผ่าน lifecycle/Brigadier บน Paper, executor บน Spigot |
+| Paper (ล่าสุด) | 26.1.2, 26.2, 26.3 (JDK 25) | plugin jar 1.x ตัวเดิม enable และรัน embedded mode |
+| Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
+| Fabric | 1.21.1 (loader 0.16.5), ตัวอย่าง 1.21.2 / 1.21.7 / 1.21.11 (loader 0.20.1), 26.1.2–26.3 | jar 1.21.x ต้องมี Fabric API; command class ของ 1.21.X probe Permission API สองแบบ (เปลี่ยนที่ 1.21.9) ทำให้ไฟล์เดียวครอบ 1.21.2–1.21.11; jar 26.X เป็น loader-only (range `>=26.1 <26.4`) |
 | NeoForge | 21.1.77 (MC 1.21.1), 21.11.48 (MC 1.21.11), 26.1.2.130–26.3 | series jar ไฟล์เดียวต่อชุด; 26.X build บน 26.3 (range `[26.1,26.4)` / `[26.1.0,)`) |
 | Bedrock (BDS) | — | แผน Phase 4; ต้องใช้ bridge, ยังไม่มีไฟล์ Bedrock |
 
@@ -191,10 +191,12 @@ Fabric 26.3 (loader-only mixin ไม่มี Fabric API) และ NeoForge 26
 เทสต์: common 24 + core 46 + JS 48
 
 matrix v0.6.0 (ยืนยันแล้ว): final jar ของชุด release รันบนเซิร์ฟเวอร์จริงด้วย
-embedded smoke (15 tools, fill drain ถึง depth 0, export template): Paper 1.21.1;
-Fabric 1.21.1 (JDK 21) และ 1.21.11; Fabric 26.2 (jar ที่ build บน 26.3 ผ่านด้วยบน
-26.1.2); NeoForge 21.1.77, 21.11.48 และ 26.2.0.95 (jar 26.3 เดียวกันผ่านบน
-26.1.2.130 ด้วย) release notes: `docs/releases/v0.6.0.md`
+embedded smoke (15 tools, fill drain ถึง depth 0, export template): Paper 1.21.1,
+1.21.4, 1.21.7, 1.21.9, 1.21.11, 26.1.2, 26.2, 26.3; Folia 26.2; Fabric 1.21.1
+(JDK 21), 1.21.2, 1.21.7, 1.21.11, 26.2 (jar ที่ build บน 26.3 ผ่านด้วยบน 26.1.2);
+NeoForge 21.1.77, 21.11.48 และ 26.2.0.95 (jar 26.3 เดียวกันผ่านบน 26.1.2.130 ด้วย)
+NeoForge 1.21.2–1.21.10 ไม่อยู่ในชุดนี้โดยเจตนา เพราะ NF ต้อง build แยกทุก loader
+version — release notes: `docs/releases/v0.6.0.md`
 
 Runbook/design: `docs/runbooks/phase1-gate.md`,
 `docs/specs/2026-12-05-mc-ai-mcp-design.md`,

@@ -23,11 +23,28 @@ public final class FabricCommands {
         this.mod = mod;
     }
 
+    private static boolean canManage(ServerCommandSource src) {
+        try {
+            Object perms = src.getClass().getMethod("getPermissions").invoke(src);
+            Class<?> levelClass = Class.forName("net.minecraft.command.permission.PermissionLevel");
+            Object gamemasters = levelClass.getField("GAMEMASTERS").get(null);
+            Class<?> permissionClass = Class.forName("net.minecraft.command.permission.Permission");
+            Class<?> levelPermission = Class.forName("net.minecraft.command.permission.Permission$Level");
+            Object check = levelPermission.getConstructor(levelClass).newInstance(gamemasters);
+            return (boolean) Class.forName("net.minecraft.command.permission.PermissionPredicate")
+                .getMethod("hasPermission", permissionClass).invoke(perms, check);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            try {
+                return (boolean) src.getClass().getMethod("hasPermissionLevel", int.class).invoke(src, 2);
+            } catch (ReflectiveOperationException | LinkageError e2) {
+                return false;
+            }
+        }
+    }
+
     public void register(CommandDispatcher<ServerCommandSource> dispatcher) {
         dispatcher.register(literal("aibuild")
-            .requires(src -> src.getPermissions().hasPermission(
-                new net.minecraft.command.permission.Permission.Level(
-                    net.minecraft.command.permission.PermissionLevel.GAMEMASTERS)))
+.requires(FabricCommands::canManage)
             .then(literal("status").executes(ctx -> reply(ctx, mod.statusLine())))
             .then(literal("version").executes(ctx -> reply(ctx, "mc-ai-mcp adapter " + FabricMod.VERSION)))
             .then(literal("setup")

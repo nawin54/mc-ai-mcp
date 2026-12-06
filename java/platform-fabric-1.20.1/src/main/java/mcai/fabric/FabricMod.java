@@ -1,0 +1,382 @@
+package mcai.fabric;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import mcai.common.BudgetedDrain;
+import mcai.common.FramePump;
+import mcai.common.OpExecutor;
+import mcai.common.PluginConfig;
+import mcai.common.SnapshotRing;
+import mcai.common.TemplateStore;
+import mcai.connector.ConnectorClient;
+import mcai.core.Rotation;
+import mcai.core.WatermarkStore;
+import mcai.core.ai.EffortMap;
+import mcai.core.ai.HttpLlm;
+import mcai.core.ai.PlanService;
+import mcai.core.control.OpJournal;
+import mcai.core.control.SessionRegistry;
+import mcai.core.control.ToolRouter;
+import mcai.core.mcp.McpHttpEndpoint;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.text.Text;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Data-plane mod. Runs embedded MCP mode and/or broker mode; direct-AI is opt-in. */
+public final class FabricMod implements ModInitializer {
+    public static final String VERSION = "0.7.0";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Logger LOG = LoggerFactory.getLogger("mc-ai-mcp");
+
+    private volatile PluginConfig.Values config;
+    private MinecraftServer server;
+    private FabricWorldOps writer;
+    private OpExecutor executor;
+    private ConnectorClient client;
+    private McpHttpEndpoint embedded;
+    private SessionRegistry registry;
+    private OpJournal journal;
+    private ToolRouter router;
+    private final FramePump pump = new FramePump();
+    private double tickMsAvg = 50.0;
+    private long lastTickEnd;
+
+    @Override
+    public void onInitialize() {
+        config = loadConfig();
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+            new FabricCommands(this).register(dispatcher));
+        ServerLifecycleEvents.SERVER_STARTED.register(this::onServerStarted);
+        ServerLifecycleEvents.SERVER_STOPPING.register(this::onServerStopping);
+        ServerTickEvents.END_SERVER_TICK.register(this::onTickEnd);
+        LOG.info("mc-ai-mcp {} (fabric) bootstrap - mode: {}", VERSION, modeLabel());
+    }
+
+    private void onServerStarted(MinecraftServer mc) {
+        this.server = mc;
+        if (!PluginConfig.usable(config)) {
+            LOG.warn("mc-ai-mcp idle: set embedded-mcp=true or connector-url + adapter token "
+                + "in config/mc-ai-mcp/config.properties");
+            return;
+        }
+        Path base = baseDir();
+        try {
+            Files.createDirectories(base);
+        } catch (IOException e) {
+            LOG.error("cannot create config dir: {}", e.getClass().getSimpleName());
+        }
+        writer = new FabricWorldOps(mc.getOverworld());
+        executor = new OpExecutor(writer, new SnapshotRing(8), new TemplateStore(base.resolve("templates")));
+        registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
+        journal = new OpJournal();
+        router = new ToolRouter(registry, journal,
+            (sid, op, session) -> applyOp(sid, op),
+            sid -> mc.execute(() -> drainWithBudget(sid)),
+            this::heightmapNow,
+            System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
+        if (config.embeddedEnabled()) {
+            try {
+                startEmbedded();
+            } catch (Exception e) {
+                LOG.error("embedded MCP failed to start: {}", e.getClass().getSimpleName());
+            }
+        }
+        if (PluginConfig.brokerConfigured(config)) startBroker();
+        if ("direct".equalsIgnoreCase(config.aiMode())) {
+            if (!config.embeddedEnabled()) {
+                LOG.warn("ai-mode=direct requires embedded mode; direct-AI is idle");
+            }
+            if (PluginConfig.directAiEnabled(config)) {
+                LOG.warn("DIRECT-AI MODE: api_key is stored in config/mc-ai-mcp/config.properties (plaintext)");
+            }
+        }
+    }
+
+    private void applyOp(String sid, OpJournal.JOp op) {
+        ObjectNode frame = MAPPER.createObjectNode();
+        frame.put("seq", op.seq());
+        frame.put("type", op.type());
+        frame.set("payload", op.payload());
+        OpExecutor.Outcome outcome = executor.apply(frame);
+        journal.ack(sid, op.seq(), outcome.ok() ? "applied" : "rejected", outcome.reason());
+    }
+
+    /** Shared budgeted drain: applies within BudgetMath caps, re-queues the rest. */
+    private void drainWithBudget(String sid) {
+        if (journal == null) return;
+        try {
+            registry.get(sid);
+        } catch (RuntimeException e) {
+            journal.cancelAll(sid);
+            return;
+        }
+        BudgetedDrain.drain(journal, sid, tickMsAvg, config.opsPerTick(), config.msPerTick(),
+            this::applyOp, s -> server.execute(() -> drainWithBudget(s)));
+    }
+
+    private void pumpFrames() {
+        int remaining = pump.pump(tickMsAvg, config.opsPerTick(), config.msPerTick(), (sid, op) -> {
+            OpExecutor.Outcome outcome = executor.apply(op);
+            client.sendAck(sid, op.path("seq").asLong(), outcome.ok() ? "applied" : "rejected", outcome.reason());
+        });
+        if (remaining > 0) server.execute(this::pumpFrames);
+    }
+
+    private List<String> heightmapNow(SessionRegistry.Session session) {
+        var ext = session.extent();
+        CompletableFuture<List<String>> f = new CompletableFuture<>();
+        server.execute(() -> {
+            try {
+                f.complete(writer.heightmap(ext.x(), ext.z(), ext.dx(), ext.dz(), ext.y() + ext.dy() - 1));
+            } catch (Throwable t) {
+                f.completeExceptionally(t);
+            }
+        });
+        try {
+            return f.get(3, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("heightmap unavailable");
+        }
+    }
+
+    private void onTickEnd(MinecraftServer mc) {
+        long now = System.nanoTime();
+        if (lastTickEnd > 0) {
+            tickMsAvg = tickMsAvg * 0.9 + ((now - lastTickEnd) / 1_000_000.0) * 0.1;
+        }
+        lastTickEnd = now;
+    }
+
+    private void onServerStopping(MinecraftServer mc) {
+        if (embedded != null) embedded.close();
+        if (client != null) client.stop();
+    }
+
+    private void startEmbedded() throws IOException {
+        String token = loadOrCreateToken();
+        embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router, VERSION);
+        embedded.start();
+        LOG.info("embedded MCP endpoint on http://{}:{}/mcp (token in config/mc-ai-mcp/mcp-token.txt)",
+            config.embeddedHost(), embedded.port());
+    }
+
+    private void startBroker() {
+        WatermarkStore watermarks = new WatermarkStore(baseDir().resolve("watermarks.json"));
+        client = new ConnectorClient(
+            java.net.URI.create(config.connectorUrl()), config.adapterId(), config.adapterToken(),
+            (sessionId, ops) -> {
+                pump.push(sessionId, ops);
+                server.execute(this::pumpFrames);
+            },
+            watermarks::snapshot,
+            () -> tickMsAvg,
+            () -> Math.min(20.0, tickMsAvg <= 0 ? 20.0 : 1000.0 / tickMsAvg),
+            5000, 500, 30000);
+        client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
+        client.start();
+        LOG.info("mc-ai-mcp broker adapter connected as {}", config.adapterId());
+    }
+
+    private String loadOrCreateToken() {
+        try {
+            Path file = baseDir().resolve("mcp-token.txt");
+            if (Files.exists(file)) {
+                String existing = Files.readString(file).trim();
+                if (!existing.isEmpty()) return existing;
+            }
+            String token = newToken();
+            Files.writeString(file, token + System.lineSeparator());
+            LOG.info("generated new embedded MCP token file: {}", file);
+            return token;
+        } catch (IOException e) {
+            throw new IllegalStateException("cannot read/create mcp-token.txt: " + e.getMessage());
+        }
+    }
+
+    private static String newToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    public boolean isEmbedded() {
+        return embedded != null;
+    }
+
+    public String embeddedBaseUrl() {
+        return "http://" + config.embeddedHost() + ":" + embeddedPort() + "/mcp";
+    }
+
+    public int embeddedPort() {
+        return embedded != null ? embedded.port() : config.embeddedPort();
+    }
+
+    public String embeddedToken() {
+        try {
+            return Files.readString(baseDir().resolve("mcp-token.txt")).trim();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /** Live rotation: the old token dies immediately; the new one is persisted. */
+    public String rotateEmbeddedToken() {
+        String token = newToken();
+        try {
+            Files.writeString(baseDir().resolve("mcp-token.txt"), token + System.lineSeparator());
+        } catch (IOException e) {
+            throw new IllegalStateException("cannot write mcp-token.txt: " + e.getMessage());
+        }
+        embedded.rotateToken(token);
+        return token;
+    }
+
+    private Path baseDir() {
+        return FabricLoader.getInstance().getConfigDir().resolve("mc-ai-mcp");
+    }
+
+    private PluginConfig.Values loadConfig() {
+        Path file = baseDir().resolve("config.properties");
+        Properties props = new Properties();
+        if (Files.isRegularFile(file)) {
+            try (InputStream in = Files.newInputStream(file)) {
+                props.load(in);
+            } catch (IOException e) {
+                LOG.warn("could not read config.properties: {}", e.getClass().getSimpleName());
+            }
+        }
+        return PluginConfig.load(System.getenv(), props);
+    }
+
+    public void reloadAdapterConfig() {
+        config = loadConfig();
+        LOG.info("adapter config reloaded (restart server to reconnect with new values)");
+    }
+
+    public String modeLabel() {
+        if (config == null) return "unconfigured";
+        if (config.connectorUrl() != null && !config.connectorUrl().isBlank()) {
+            return "broker " + config.connectorUrl();
+        }
+        if (config.embeddedEnabled()) return "embedded :" + config.embeddedPort();
+        if (!"off".equalsIgnoreCase(config.aiMode())) return "direct-ai " + config.aiMode();
+        return "idle (configure config/mc-ai-mcp/config.properties)";
+    }
+
+    public String statusLine() {
+        if (config == null) return "mc-ai-mcp: not configured";
+        StringBuilder sb = new StringBuilder("mc-ai-mcp: adapter=").append(config.adapterId());
+        if (embedded != null) sb.append(" embedded=http://").append(config.embeddedHost()).append(':')
+            .append(embedded.port()).append("/mcp");
+        if (client != null) sb.append(" broker=").append(config.connectorUrl());
+        if ("idle (configure config/mc-ai-mcp/config.properties)".equals(modeLabel())) sb.append(" (idle)");
+        return sb.toString();
+    }
+
+    /** Writes one ai-* key into config.properties; returns the display line for chat. */
+    public String saveAiSetting(String key, String value) {
+        String fileKey = "ai-" + key.replace('_', '-');
+        try {
+            Path dir = baseDir();
+            Files.createDirectories(dir);
+            Path file = dir.resolve("config.properties");
+            Properties props = new Properties();
+            if (Files.exists(file)) {
+                try (InputStream in = Files.newInputStream(file)) {
+                    props.load(in);
+                }
+            }
+            props.setProperty(fileKey, value);
+            try (var out = Files.newOutputStream(file)) {
+                props.store(out, "mc-ai-mcp config (PRIVATE - may contain direct-AI api_key)");
+            }
+            reloadAdapterConfig();
+            String display = key.equals("api_key")
+                ? "****" + (value.length() >= 4 ? value.substring(value.length() - 4) : "")
+                : value;
+            return "mc-ai-mcp: " + fileKey + " = " + display;
+        } catch (IOException e) {
+            return "mc-ai-mcp: failed to write config: " + e.getMessage();
+        }
+    }
+
+    public boolean directAiReady() {
+        return router != null && PluginConfig.directAiEnabled(config);
+    }
+
+    /** Async plan->tool-calls for /aibuild build; guardrails apply via the router. */
+    public void runDirectBuild(ServerCommandSource src, String prompt) {
+        if (router == null) {
+            src.sendFeedback(() -> Text.literal("mc-ai-mcp: direct-AI needs embedded mode (embedded-mcp=true)"), false);
+            return;
+        }
+        if (!PluginConfig.directAiEnabled(config)) {
+            src.sendFeedback(() -> Text.literal("mc-ai-mcp: direct-AI not configured. Use /aibuild ai mode direct, "
+                + "then ai base_url / ai_api_key / ai_model (api_key is stored in plaintext config)."), false);
+            return;
+        }
+        SessionRegistry.Session session = pickOrCreateAiSession();
+        if (session == null) {
+            src.sendFeedback(() -> Text.literal("mc-ai-mcp: could not reserve an AI build session (extent overlap)."), false);
+            return;
+        }
+        src.sendFeedback(() -> Text.literal("mc-ai-mcp: planning with " + config.aiModel()
+            + " (effort " + config.aiEffort() + ") ..."), false);
+        CompletableFuture.runAsync(() -> {
+            String summary;
+            try {
+                HttpLlm llm = new HttpLlm(config.aiBaseUrl(), config.aiApiKey(), config.aiModel(),
+                    EffortMap.parse(config.aiEffort()));
+                PlanService.PlanResult r = new PlanService(router, llm, 40).plan(prompt, session);
+                summary = "planned " + r.ops() + " ops, queued " + r.tickets().size()
+                    + ", rejected " + r.rejected().size();
+                if (!r.rejected().isEmpty()) summary += " (first: " + r.rejected().get(0).code() + ")";
+            } catch (IllegalStateException e) {
+                summary = "plan failed: " + e.getMessage();
+            } catch (Exception e) {
+                summary = "plan failed: " + e.getClass().getSimpleName();
+            }
+            final String msg = "mc-ai-mcp: " + summary;
+            server.execute(() -> src.sendFeedback(() -> Text.literal(msg), false));
+        });
+    }
+
+    private SessionRegistry.Session pickOrCreateAiSession() {
+        for (SessionRegistry.Session s : registry.list()) {
+            if (s.name().startsWith("ai-")) return s;
+        }
+        for (int attempt = 0; attempt < 10; attempt++) {
+            try {
+                return registry.start(new SessionRegistry.StartInput("ai-build", config.adapterId(),
+                    attempt * 64, 64, 0, Rotation.ZERO, 32, 16, 32, false, System.currentTimeMillis()));
+            } catch (IllegalStateException ignored) {
+                // try the next slot
+            }
+        }
+        return null;
+    }
+
+    public MinecraftServer server() {
+        return server;
+    }
+}

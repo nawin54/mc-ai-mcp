@@ -42,6 +42,8 @@ public final class PaperPlugin extends JavaPlugin {
     private static final java.lang.reflect.Method AVG_TICK_METHOD = probeAvgTick();
     private double msptEwma = 50.0;
     private long lastTickNano;
+    /** Folia runs regionised schedulers; BukkitScheduler#runTask is unsupported there. */
+    private static final boolean FOLIA = probeFolia();
 
     @Override
     public void onEnable() {
@@ -56,8 +58,7 @@ public final class PaperPlugin extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
-        var command = getCommand("aibuild");
-        if (command != null) command.setExecutor(new Commands(this));
+        registerAdminCommand();
         writer = new PaperWorldWriter(getServer().getWorlds().get(0));
         executor = new OpExecutor(writer, new SnapshotRing(8),
             new TemplateStore(getDataFolder().toPath().resolve("templates")));
@@ -71,9 +72,17 @@ public final class PaperPlugin extends JavaPlugin {
                 return;
             }
         }
-        getServer().getScheduler().runTaskTimer(this, this::sampleTick, 1L, 1L);
+        if (FOLIA) {
+            org.bukkit.Bukkit.getGlobalRegionScheduler().runAtFixedRate(this, task -> sampleTick(), 1L, 1L);
+        } else {
+            getServer().getScheduler().runTaskTimer(this, this::sampleTick, 1L, 1L);
+        }
         if (PluginConfig.brokerConfigured(config)) {
-            startBroker();
+            if (FOLIA) {
+                getLogger().warning("broker mode is not enabled on Folia yet; use embedded mode");
+            } else {
+                startBroker();
+            }
         }
         if ("direct".equalsIgnoreCase(config.aiMode())) {
             if (!config.embeddedEnabled()) {
@@ -90,9 +99,25 @@ public final class PaperPlugin extends JavaPlugin {
         registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
         journal = new OpJournal();
         ToolRouter.Applier applier = (sid, op, session) -> applyOp(sid, op);
-        ToolRouter.Drainer drainer = sid -> getServer().getScheduler().runTask(this, () -> drainWithBudget(sid));
+        ToolRouter.Drainer drainer = sid -> scheduleOnSessionRegion(sid, () -> drainWithBudget(sid), 0L);
         ToolRouter.HeightmapProvider heightmap = session -> {
             var ext = session.extent();
+            if (FOLIA) {
+                java.util.concurrent.CompletableFuture<List<String>> f = new java.util.concurrent.CompletableFuture<>();
+                org.bukkit.Bukkit.getRegionScheduler().execute(this, writer.world(),
+                    Math.floorDiv(ext.x(), 16), Math.floorDiv(ext.z(), 16), () -> {
+                        try {
+                            f.complete(writer.heightmap(ext.x(), ext.z(), ext.dx(), ext.dz(), ext.y() + ext.dy() - 1));
+                        } catch (Throwable t) {
+                            f.completeExceptionally(t);
+                        }
+                    });
+                try {
+                    return f.get(3, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException("heightmap unavailable");
+                }
+            }
             Future<List<String>> f = getServer().getScheduler().callSyncMethod(this,
                 () -> writer.heightmap(ext.x(), ext.z(), ext.dx(), ext.dz(), ext.y() + ext.dy() - 1));
             try {
@@ -335,6 +360,62 @@ public final class PaperPlugin extends JavaPlugin {
         return msptEwma;
     }
 
+    /**
+     * Paper/Folia forbid getCommand() for Paper plugins; they use the Brigadier
+     * lifecycle API. Spigot keeps the classic plugin.yml executor path.
+     */
+    private void registerAdminCommand() {
+        if (!probeLifecycle()) {
+            var command = getCommand("aibuild");
+            if (command != null) command.setExecutor(new Commands(this));
+            return;
+        }
+        // Isolated so Spigot never links Paper-only lifecycle classes.
+        try {
+            Class.forName("mcai.paper.PaperCommandsRegistrar")
+                .getMethod("register", PaperPlugin.class)
+                .invoke(null, this);
+        } catch (ReflectiveOperationException e) {
+            getLogger().warning("failed to register Brigadier command: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean probeLifecycle() {
+        try {
+            org.bukkit.plugin.java.JavaPlugin.class.getMethod("getLifecycleManager");
+            return true;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
+    private static boolean probeFolia() {
+        try {
+            Class.forName("io.papermc.paper.threadedregions.RegionizedServer");
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** Routes world-touching work to the owning region on Folia; Bukkit scheduler elsewhere. */
+    private void scheduleOnSessionRegion(String sid, Runnable task, long delayTicks) {
+        if (!FOLIA) {
+            if (delayTicks <= 0) getServer().getScheduler().runTask(this, task);
+            else getServer().getScheduler().runTaskLater(this, task, delayTicks);
+            return;
+        }
+        SessionRegistry.Session s = registry.get(sid);
+        var ext = s.extent();
+        int cx = Math.floorDiv(ext.x(), 16);
+        int cz = Math.floorDiv(ext.z(), 16);
+        if (delayTicks <= 0) {
+            org.bukkit.Bukkit.getRegionScheduler().execute(this, writer.world(), cx, cz, task);
+        } else {
+            org.bukkit.Bukkit.getRegionScheduler().runDelayed(this, writer.world(), cx, cz, t -> task.run(), delayTicks);
+        }
+    }
+
     private void sampleTick() {
         long now = System.nanoTime();
         if (lastTickNano > 0) {
@@ -369,12 +450,18 @@ public final class PaperPlugin extends JavaPlugin {
         }
         BudgetedDrain.drain(journal, sid, currentMspt(),
             config.opsPerTick(), config.msPerTick(), this::applyOp,
-            s -> getServer().getScheduler().runTask(this, () -> drainWithBudget(s)));
+            s -> scheduleOnSessionRegion(s, () -> drainWithBudget(s), 1L));
     }
 
     private void pumpFrames() {
         int remaining = pump.pump(currentMspt(),
             config.opsPerTick(), config.msPerTick(), this::executeOp);
-        if (remaining > 0) getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
+        if (remaining > 0) {
+            if (FOLIA) {
+                org.bukkit.Bukkit.getGlobalRegionScheduler().runDelayed(this, t -> pumpFrames(), 1L);
+            } else {
+                getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
+            }
+        }
     }
 }

@@ -15,6 +15,10 @@ public final class PaperWorldWriter implements WorldOps {
         this.world = world;
     }
 
+    public World world() {
+        return world;
+    }
+
     public boolean setBlock(int x, int y, int z, String blockId) {
         Material material = Material.matchMaterial(blockId);
         if (material == null || !material.isBlock()) return false;

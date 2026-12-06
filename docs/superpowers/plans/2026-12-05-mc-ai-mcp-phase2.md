@@ -107,6 +107,13 @@ Owner decision: extend the plugin family beyond Paper forks.
   separate `-folia` plugin jar instead (owner prefers fewest files).
 - Evidence: real Folia 1.21.x server loads the plugin, embedded fill completes,
   region tick budget respected; Paper/Spigot smoke untouched.
+- Implementation note (done): Paper/Folia reject YAML command declarations for
+  Paper plugins, so `/aibuild` now registers through the lifecycle/Brigadier API
+  in an isolated class (`PaperCommandsRegistrar`, loaded reflectively so Spigot
+  never links Paper classes); Spigot keeps the `plugin.yml` executor path.
+  Folia drains are scheduled on the region owning the session origin; sessions
+  must stay within one region (<= 8 chunks) for now, and broker mode is disabled
+  on Folia (embedded only) until per-region broker routing lands.
 
 ### Velocity / BungeeCord — no build task
 

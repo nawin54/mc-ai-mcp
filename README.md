@@ -140,7 +140,7 @@ See `docs/runbooks/phase1-gate.md`, `docs/specs/2026-12-05-mc-ai-mcp-design.md`,
 
 ## Platform support
 
-Supported today: **Paper / Purpur 1.21.x**, **Fabric (MC 1.21.1)**, and **NeoForge 21.1.x (MC 1.21.1)** — all with embedded, direct-AI, and broker modes. Bedrock (BDS) is planned and needs a bridge; no Bedrock binary is published yet.
+Supported today: **Paper / Purpur / Spigot / CraftBukkit 1.21.x** (one plugin jar), **Folia 1.21.x** (embedded mode; sessions stay within one region), **Fabric (MC 1.21.1)**, and **NeoForge 21.1.x (MC 1.21.1)** — embedded, direct-AI, and broker modes (broker runs on Paper/Spigot/Fabric/NeoForge). Bedrock (BDS) is planned and needs a bridge; no Bedrock binary is published yet.
 
 ## Security
 

@@ -140,7 +140,7 @@ bash ./gradlew :java:platform-neoforge:build              # jar มอด NeoFor
 
 ## แพลตฟอร์มที่รองรับ
 
-วันนี้: **Paper / Purpur 1.21.x**, **Fabric (MC 1.21.1)** และ **NeoForge 21.1.x (MC 1.21.1)** — ใช้ได้ทั้ง embedded, direct-AI และ broker. Bedrock (BDS) อยู่ในแผนและต้องใช้ bridge; ยังไม่มีไฟล์ Bedrock ให้ดาวน์โหลด
+วันนี้: **Paper / Purpur / Spigot / CraftBukkit 1.21.x** (jar เดียวกัน), **Folia 1.21.x** (embedded; session ควรอยู่ใน region เดียว), **Fabric (MC 1.21.1)** และ **NeoForge 21.1.x (MC 1.21.1)** — ใช้ได้ทั้ง embedded, direct-AI และ broker (broker บน Paper/Spigot/Fabric/NeoForge). Bedrock (BDS) อยู่ในแผนและต้องใช้ bridge; ยังไม่มีไฟล์ Bedrock ให้ดาวน์โหลด
 
 ## ความปลอดภัย
 

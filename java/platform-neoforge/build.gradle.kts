@@ -1,6 +1,6 @@
 plugins {
     java
-    id("net.neoforged.moddev") version "1.0.23"
+    id("net.neoforged.moddev") version "2.0.149"
 }
 
 version = "0.4.0"

@@ -1,6 +1,6 @@
 plugins {
     java
-    id("fabric-loom") version "1.7.4"
+    id("fabric-loom") version "1.19.7"
 }
 
 version = "0.4.0"

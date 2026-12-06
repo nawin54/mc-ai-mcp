@@ -76,3 +76,19 @@ only" and will pin the exact BDS version when the bridge lands.
   IllegalStateException hits. Artifacts under `.gate/t031b/`.
 - Conclusion: Paper-family range widened to **1.21.1 .. 1.21.11** verified
   (Paper, Spigot) and **1.21.4 + 1.21.11** for Folia.
+
+## Toolchain spike result (T-033)
+
+- Gradle wrapper upgraded **8.10.2 -> 9.9.3**, shadow **8.3.3 -> 9.6.1**,
+  fabric-loom **1.7.4 -> 1.19.7**, ModDevGradle **1.0.23 -> 2.0.149**.
+- Hard requirement discovered: **Loom 1.19.7 runs only on a Java 25 Gradle JVM**
+  (artifact metadata: "requires at least JVM runtime version 25"). The daemon now
+  runs on Temurin 25 while each module keeps `toolchain 21`; the full
+  `gradlew build` (common 24 tests, core 46 tests, paper shadowJar, fabric
+  remapJar, neoforge jar) is green on the new toolchain.
+- CI installs JDK 21 + 25 (25 last so the launcher JVM is 25) and
+  `gradle.properties` exports `JAVA_HOME_21_X64,JAVA_HOME_25_X64` for toolchain
+  discovery. Local machines set `org.gradle.java.home` in
+  `GRADLE_USER_HOME/gradle.properties` (not committed).
+- Next (T-034/T-035): port Fabric to Mojang mappings + NeoForge 26.3 target, then
+  26.x runtime smokes and v0.5.0 five-file release.

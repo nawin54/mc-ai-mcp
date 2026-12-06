@@ -3,7 +3,7 @@ plugins {
     id("net.neoforged.moddev") version "2.0.149"
 }
 
-version = "0.4.0"
+version = "0.5.0"
 
 repositories {
     mavenCentral()
@@ -11,7 +11,7 @@ repositories {
 }
 
 base {
-    archivesName = "mc-ai-mcp-neoforge"
+    archivesName = "mc-ai-mcp-neoforge-1.21.1"
 }
 
 neoForge {

@@ -3,7 +3,7 @@ plugins {
     id("fabric-loom") version "1.19.7"
 }
 
-version = "0.4.0"
+version = "0.5.0"
 
 repositories {
     mavenCentral()
@@ -16,7 +16,7 @@ val fabricApiVersion = "0.107.0+1.21.1"
 val yarnVersion = "1.21.1+build.3"
 
 base {
-    archivesName = "mc-ai-mcp-fabric"
+    archivesName = "mc-ai-mcp-fabric-1.21.1"
 }
 
 dependencies {

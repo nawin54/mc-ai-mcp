@@ -151,7 +151,7 @@ plugin jar เดียวครอบ Paper family; มอดแต่ละ lo
 | Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
 | Fabric | ทุก patch ของ MC 1.21.x (1.21.1–1.21.11), 26.1.2–26.3 | jar แยกตามเวอร์ชันต่อ patch (ต้องมี Fabric API และใช้ reflective permission probe); jar 26.X เป็นไฟล์เดียว loader-only (range `>=26.1 <26.4`) |
 | NeoForge | 21.1.77, 21.3.100, 21.4.161, 21.5.101, 21.8.57, 21.10.64, 21.11.48, 26.1.2.130–26.3 | jar แยกตามเวอร์ชันครบทุก patch ที่ NF ออกจริง (ไม่มี NF สำหรับ 1.21.2/6/7/9); เหลือ series ไฟล์เดียวคือ 26.X (range `[26.1,26.4)` / `[26.1.0,)`) |
-| Bedrock (BDS) | — | แผน Phase 4; ต้องใช้ bridge, ยังไม่มีไฟล์ Bedrock |
+| Bedrock (BDS) | 1.26.66.1 (setup.py เปิด beta APIs ให้อัตโนมัติ) | BDS เท่านั้น (`@minecraft/server-net` เป็น module ของ dedicated server); ใช้ behavior pack + `bridge/setup.py` และ broker mode; 2048 ops/tick, watermark กันเขียนซ้ำหลังรีสตาร์ท, ตรวจ allowlist |
 
 ## Build และ test
 

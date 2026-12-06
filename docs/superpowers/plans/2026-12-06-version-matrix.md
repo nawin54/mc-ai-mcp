@@ -92,3 +92,18 @@ only" and will pin the exact BDS version when the bridge lands.
   `GRADLE_USER_HOME/gradle.properties` (not committed).
 - Next (T-034/T-035): port Fabric to Mojang mappings + NeoForge 26.3 target, then
   26.x runtime smokes and v0.5.0 five-file release.
+
+## Fabric 26.3 result (T-035)
+
+- MC 26.x is unobfuscated: **no mappings** in the Loom build (template-verified;
+  version JSONs ship no client/server mappings, server jar contains official
+  class names). Module `platform-fabric26` uses the new Loom plugin id
+  `net.fabricmc.fabric-loom` 1.19.7 and toolchain 25.
+- Fabric API for 26.3 (0.153.1+26.3) is currently broken (its own mixins fail on
+  26.3: changed bed rules/signature drift), and 0.169.0+26.4 hard-depends MC 26.4.
+  The adapter therefore runs **loader-only**: a small MinecraftServer mixin
+  (tickServer TAIL first-tick init, stopServer HEAD teardown) drives lifecycle and
+  registers `/aibuild` via `MinecraftServer#getCommands().getDispatcher()`.
+- Verified on Fabric 26.3 server (loader 0.20.1, JDK 25, no Fabric API): mod
+  loaded, embedded :8888, initialize 2025-06-18, 15 tools, fill+compose(2)+save =>
+  f26-hut 208 ops, queue 0, zero breaking errors. Artifacts .gate/t035.

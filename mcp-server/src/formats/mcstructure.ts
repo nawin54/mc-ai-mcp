@@ -129,8 +129,9 @@ export function opsToMcstructure(tpl: PortableTemplate): Buffer {
     intTag(w, "version", BLOCK_VERSION);
     w.u8(0); // end of palette entry compound
   }
-  emptyCompound(w, "block_position_data");
   w.u8(0); // end palette.default
+  // block_position_data is a structure-level map of per-block NBT (optional)
+  emptyCompound(w, "block_position_data");
   w.u8(0); // end palette
   w.u8(0); // end structure
 

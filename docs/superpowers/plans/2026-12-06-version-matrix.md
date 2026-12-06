@@ -107,3 +107,15 @@ only" and will pin the exact BDS version when the bridge lands.
 - Verified on Fabric 26.3 server (loader 0.20.1, JDK 25, no Fabric API): mod
   loaded, embedded :8888, initialize 2025-06-18, 15 tools, fill+compose(2)+save =>
   f26-hut 208 ops, queue 0, zero breaking errors. Artifacts .gate/t035.
+
+## NeoForge 26.3 result (T-036)
+
+- Module `platform-neoforge26`: ModDevGradle 2.0.149 + NeoForge 26.3.0.119,
+  toolchain 25. The existing NeoForge adapter is already Mojmap; 26.3 only needed
+  the same renames as Fabric 26.3 (`Identifier`, `PermissionSet`/`COMMANDS_GAMEMASTER`,
+  registry `Optional<Holder>`). NeoForge event packages were unchanged.
+- Verified on the real NeoForge 26.3.0.119 server (JDK 25, loopback :25610,
+  embedded :8889, config/mc-ai-mcp): mod loaded via ModLauncher, initialize
+  2025-06-18, 15 tools, fill+compose(2)+save => nf26-hut 208 ops, queue 0. The only
+  log noise is Netty kqueue/epoll native classes missing on Windows (pre-existing,
+  unrelated to the mod). Artifacts .gate/t036.

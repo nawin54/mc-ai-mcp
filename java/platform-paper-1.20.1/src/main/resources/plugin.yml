@@ -1,0 +1,16 @@
+name: mc-ai-mcp
+version: "0.7.0"
+main: mcai.paper.PaperPlugin
+api-version: "1.20"
+description: AI-driven world building over MCP (legacy Paper 1.20.1 build)
+author: nawin54
+website: https://github.com/nawin54/mc-ai-mcp
+commands:
+  aibuild:
+    description: mc-ai-mcp admin panel
+    usage: /aibuild <status|version|setup|config|ai|build>
+    permission: mc-ai-mcp.admin
+permissions:
+  mc-ai-mcp.admin:
+    description: Use the mc-ai-mcp admin panel
+    default: op

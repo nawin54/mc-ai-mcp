@@ -136,3 +136,22 @@ observe partially loaded chunks and report an off-by-one height (saw "70"=252
 once; recheck returned "6z"=251 and template capture proved stone@250/gold@251).
 Hardening idea (T-050 candidate): pack delays heightmap replies until ticking
 area + first heartbeat, or client retries once. Not a data-integrity issue.
+
+## Bedrock offline mode (client worlds / Realms) — T-052
+
+`@minecraft/server-net` is dedicated-server-only, so client-hosted worlds and
+Realms can never run a live bridge. The supported alternative is offline
+delivery: export a portable template as a Bedrock `.mcstructure` file and import
+it with a Structure Block (or bundle it into a world template and upload to
+Realms).
+
+```
+npm run --prefix mcp-server build
+node mcp-server/dist/mcstructure-cli.js builtin:hut-8x8 out/hut-8x8.mcstructure
+# or: node mcp-server/dist/mcstructure-cli.js my-template.json out/x.mcstructure
+```
+
+Verified: unit roundtrip test; builtin hut-8x8 exports to a 2-layer structure
+(size 8x5x8, 208 filled, palette stone_bricks/oak_planks/dark_oak_planks,
+origin [0,0,0]) that parses cleanly with amulet-nbt. Real-client import remains
+an owner playtest item.

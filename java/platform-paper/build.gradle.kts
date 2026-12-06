@@ -3,6 +3,12 @@ plugins {
     id("com.gradleup.shadow") version "9.6.1"
 }
 
+sourceSets {
+    main {
+        java.srcDir("src/shared/java")
+    }
+}
+
 repositories {
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")

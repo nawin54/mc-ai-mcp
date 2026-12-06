@@ -73,7 +73,7 @@ public final class PaperPlugin extends JavaPlugin {
             }
         }
         if (FOLIA) {
-            org.bukkit.Bukkit.getGlobalRegionScheduler().runAtFixedRate(this, task -> sampleTick(), 1L, 1L);
+            FoliaSched.startSampling(this, this::sampleTick);
         } else {
             getServer().getScheduler().runTaskTimer(this, this::sampleTick, 1L, 1L);
         }
@@ -104,7 +104,7 @@ public final class PaperPlugin extends JavaPlugin {
             var ext = session.extent();
             if (FOLIA) {
                 java.util.concurrent.CompletableFuture<List<String>> f = new java.util.concurrent.CompletableFuture<>();
-                org.bukkit.Bukkit.getRegionScheduler().execute(this, writer.world(),
+                FoliaSched.runOnRegion(this, writer.world(),
                     Math.floorDiv(ext.x(), 16), Math.floorDiv(ext.z(), 16), () -> {
                         try {
                             f.complete(writer.heightmap(ext.x(), ext.z(), ext.dx(), ext.dz(), ext.y() + ext.dy() - 1));
@@ -410,9 +410,9 @@ public final class PaperPlugin extends JavaPlugin {
         int cx = Math.floorDiv(ext.x(), 16);
         int cz = Math.floorDiv(ext.z(), 16);
         if (delayTicks <= 0) {
-            org.bukkit.Bukkit.getRegionScheduler().execute(this, writer.world(), cx, cz, task);
+            FoliaSched.runOnRegion(this, writer.world(), cx, cz, task);
         } else {
-            org.bukkit.Bukkit.getRegionScheduler().runDelayed(this, writer.world(), cx, cz, t -> task.run(), delayTicks);
+            FoliaSched.runOnRegionDelayed(this, writer.world(), cx, cz, task, delayTicks);
         }
     }
 
@@ -458,7 +458,7 @@ public final class PaperPlugin extends JavaPlugin {
             config.opsPerTick(), config.msPerTick(), this::executeOp);
         if (remaining > 0) {
             if (FOLIA) {
-                org.bukkit.Bukkit.getGlobalRegionScheduler().runDelayed(this, t -> pumpFrames(), 1L);
+                FoliaSched.runDelayedGlobal(this, this::pumpFrames, 1L);
             } else {
                 getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
             }

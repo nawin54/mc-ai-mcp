@@ -24,3 +24,7 @@ tasks.processResources {
         into("tool-schemas")
     }
 }
+
+tasks.compileJava {
+    options.release.set(17)
+}

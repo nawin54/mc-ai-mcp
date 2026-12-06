@@ -1,1 +1,16 @@
-{"name":"@mc-ai-mcp/server","private":true,"type":"module","scripts":{"build":"tsc -p tsconfig.json","start":"node dist/server.js"},"dependencies":{"@modelcontextprotocol/sdk":"1.32.2","better-sqlite3":"13.2.0","ws":"8.23.1","zod":"4.6.7"}}
+{
+  "name": "@mc-ai-mcp/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "mcstructure": "node dist/mcstructure-cli.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "better-sqlite3": "13.2.0",
+    "ws": "8.23.1",
+    "zod": "4.6.7"
+  }
+}

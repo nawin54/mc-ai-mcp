@@ -103,7 +103,7 @@ function onMessage(text) {
     if (msg.action === "resume") paused = false;
     if (msg.action === "cancel") queue = queue.filter((o) => o.sessionId !== msg.sessionId);
   } else if (msg.kind === "request_heightmap") {
-    sendHeightmap(msg.sessionId, msg.requestId);
+    sendHeightmap(msg.sessionId, msg.requestId, msg.bounds);
   }
 }
 
@@ -297,18 +297,23 @@ async function resolveOrigin() {
   }
 }
 
-function sendHeightmap(sessionId, requestId) {
+function sendHeightmap(sessionId, requestId, bounds) {
   const lines = [];
-  const o = origin ?? { x: 0, z: 0 };
+  const b = bounds && typeof bounds === "object" ? bounds : null;
+  const o = b ? { x: b.minX | 0, z: b.minZ | 0 } : (origin ?? { x: 0, z: 0 });
+  const dx = b && b.dx > 0 ? b.dx : 16;
+  const dz = b && b.dz > 0 ? b.dz : 16;
+  // session-scoped like the Java adapters: never show blocks above the session top
+  const top = b ? Math.min((b.minY | 0) + Math.max(1, b.dy | 0) - 1, 320) : 320;
   try {
     const d = dim();
-    for (let z = 0; z < 16; z++) {
+    for (let z = 0; z < dz; z++) {
       let line = "";
-      for (let x = 0; x < 16; x++) {
+      for (let x = 0; x < dx; x++) {
         let h = 0;
-        for (let y = 320; y >= -64; y--) {
-          const b = d.getBlock({ x: o.x + x, y, z: o.z + z });
-          if (b && b.typeId !== "minecraft:air") { h = y; break; }
+        for (let y = top; y >= -64; y--) {
+          const blk = d.getBlock({ x: o.x + x, y, z: o.z + z });
+          if (blk && blk.typeId !== "minecraft:air") { h = y; break; }
         }
         line += Math.max(0, h).toString(36).padStart(2, "0");
       }

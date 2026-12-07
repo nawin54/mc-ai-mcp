@@ -46,7 +46,8 @@ one-click bridge script is the Phase 4 deliverable (spec §368).
   into `behavior_packs/`, patches `world_behavior_packs.json`, ensures
   `permissions.json` allow-list entries, starts/stops the WS endpoint, prints a
   paste-ready MCP client JSON.
-- PNG: `topdown_png` stays Java-only; Bedrock returns heightmap/ir + fallback.
+- PNG: `topdown_png` renders server-side for every adapter (Java embedded since B2,
+  JS broker since B2) from the adapter's heightmap lines.
 
 ## Tasks
 

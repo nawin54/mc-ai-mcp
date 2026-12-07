@@ -121,7 +121,7 @@ this mode the AI key never touches a game server.
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512) |
-| Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir`, `heightmap`; `topdown_png` = Phase 4) |
+| Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter) |
 
 Bulk rule: `fill_box` / `clone_region` / `paste_template` / `compose_zone`.
 `set_block` is a fine-edit tool with a hard quota. Two guardrail layers (tool

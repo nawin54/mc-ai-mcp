@@ -14,6 +14,7 @@ import mcai.common.McpJsonSnippets;
 import mcai.core.ai.EffortMap;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.text.LiteralText;
+import net.minecraft.text.ClickEvent;
 import net.minecraft.text.Text;
 
 /** /aibuild admin panel mirroring the Paper UX (level-2 permission). */
@@ -81,11 +82,16 @@ public final class FabricCommands {
             reply(ctx, "  - " + u);
         }
         reply(ctx, "mc-ai-mcp: paste into your MCP client (native HTTP):");
-        reply(ctx, McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real()));
+        String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
+        reply(ctx, httpJson);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
         reply(ctx, "mc-ai-mcp: universal stdio form (command+args clients):");
-        reply(ctx, McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real()));
+        String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
+        reply(ctx, stdioJson);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: token only]", token);
         reply(ctx, "mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
-        reply(ctx, "mc-ai-mcp: keep the token private; token file: config/mc-ai-mcp/mcp-token.txt");
+        reply(ctx, "mc-ai-mcp: the lines above are sent only to you (and the server console); token file: config/mc-ai-mcp/mcp-token.txt");
         return 1;
     }
 
@@ -167,6 +173,13 @@ public final class FabricCommands {
             final String msg = "mc-ai-mcp: endpoint test " + result;
             server.execute(() -> src.sendFeedback(new LiteralText(msg), false));
         });
+        return 1;
+    }
+
+    private static int replyCopy(CommandContext<ServerCommandSource> ctx, String label, String value) {
+        LiteralText text = new LiteralText(label);
+        text.setStyle(text.getStyle().withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, value)));
+        ctx.getSource().sendFeedback(text, false);
         return 1;
     }
 

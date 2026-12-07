@@ -13,6 +13,7 @@ import java.net.http.HttpResponse;
 import mcai.common.McpJsonSnippets;
 import mcai.core.ai.EffortMap;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 
 /** /aibuild admin panel mirroring the Paper UX (level-2 permission). */
@@ -80,11 +81,16 @@ public final class NeoForge26Commands {
             reply(ctx, "  - " + u);
         }
         reply(ctx, "mc-ai-mcp: paste into your MCP client (native HTTP):");
-        reply(ctx, McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real()));
+        String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
+        reply(ctx, httpJson);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
         reply(ctx, "mc-ai-mcp: universal stdio form (command+args clients):");
-        reply(ctx, McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real()));
+        String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
+        reply(ctx, stdioJson);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: token only]", token);
         reply(ctx, "mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
-        reply(ctx, "mc-ai-mcp: keep the token private; token file: config/mc-ai-mcp/mcp-token.txt");
+        reply(ctx, "mc-ai-mcp: the lines above are sent only to you (and the server console); token file: config/mc-ai-mcp/mcp-token.txt");
         return 1;
     }
 
@@ -166,6 +172,12 @@ public final class NeoForge26Commands {
             final String msg = "mc-ai-mcp: endpoint test " + result;
             server.execute(() -> src.sendSuccess(() -> Component.literal(msg), false));
         });
+        return 1;
+    }
+
+    private static int replyCopy(CommandContext<CommandSourceStack> ctx, String label, String value) {
+        Component text = Component.literal(label).withStyle(style -> style.withClickEvent(new ClickEvent.CopyToClipboard(value)));
+        ctx.getSource().sendSuccess(() -> text, false);
         return 1;
     }
 

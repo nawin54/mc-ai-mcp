@@ -3,7 +3,7 @@ plugins {
     id("net.neoforged.moddev") version "2.0.149"
 }
 
-version = "0.9.0"
+version = "0.9.1"
 
 repositories {
     mavenCentral()

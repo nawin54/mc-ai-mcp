@@ -2,6 +2,7 @@
 import { world, system, BlockPermutation } from "@minecraft/server";
 import * as net from "@minecraft/server-net";
 import userConfig from "./config.js";
+import { BUILTIN_TEMPLATES } from "./builtin-templates.js";
 
 const TAG = "[mcai]";
 const OPS_PER_TICK = 2048;
@@ -113,6 +114,26 @@ function ack(op, state, reason) {
 
 function dim() { return world.getDimension("overworld"); }
 
+const TEMPLATE_OP_CAP = 4096;
+function loadTemplates() {
+  try {
+    const v = world.getDynamicProperty("mcai:templates");
+    if (typeof v === "string" && v.length) return JSON.parse(v);
+  } catch { /* ignore */ }
+  return {};
+}
+function storeTemplate(name, ops) {
+  const store = loadTemplates();
+  store[name] = { ops };
+  world.setDynamicProperty("mcai:templates", JSON.stringify(store));
+}
+function resolveTemplate(name) {
+  const store = loadTemplates();
+  if (store[name]) return store[name];
+  const b = BUILTIN_TEMPLATES[name];
+  if (b) return { ops: b.ops };
+  return null;
+}
 function pushSnap(sessionId, entries) {
   const list = snapshots.get(sessionId) ?? [];
   list.push(entries);
@@ -174,6 +195,26 @@ function applyOp(op) {
     }
     return true;
   }
+  if (op.type === "paste_template") {
+    const name = p.template ?? p.name;
+    const anchor = p.anchor;
+    if (typeof name !== "string" || !Array.isArray(anchor) || anchor.length !== 3) throw new Error("bad_paste");
+    const tpl = resolveTemplate(name);
+    if (!tpl) throw new Error("unknown_template:" + name);
+    const [ax, ay, az] = anchor;
+    const snap = [];
+    for (const e of tpl.ops) {
+      const [lx, ly, lz, block] = e;
+      const pos = { x: ax + lx, y: ay + ly, z: az + lz };
+      const prev = d.getBlock(pos);
+      if (!prev) throw new Error("chunk_not_loaded");
+      snap.push({ x: pos.x, y: pos.y, z: pos.z, block: prev.typeId });
+      prev.setPermutation(BlockPermutation.resolve(block));
+    }
+    pushSnap(op.sessionId, snap);
+    console.log(TAG, "pasted template=" + name + " ops=" + tpl.ops.length + " at " + JSON.stringify(anchor));
+    return true;
+  }
   if (op.type === "save_template") {
     const [x0, y0, z0] = p.region?.min ?? [];
     const [x1, y1, z1] = p.region?.max ?? [];
@@ -189,6 +230,8 @@ function applyOp(op) {
     }
     send({ v: 1, kind: "template_result", sessionId: op.sessionId, name: p.name, bounds: { min: [0,0,0], max: [x1-x0, y1-y0, z1-z0] }, ops: opsOut });
     console.log(TAG, "template_result name=" + p.name + " ops=" + opsOut.length);
+    if (opsOut.length > TEMPLATE_OP_CAP) throw new Error("template_too_large");
+    storeTemplate(p.name, opsOut.map((o) => [o.x, o.y, o.z, o.block]));
     return true;
   }
   if (op.type === "undo_last") {

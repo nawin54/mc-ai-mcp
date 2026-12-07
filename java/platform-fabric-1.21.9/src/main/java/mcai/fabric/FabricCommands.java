@@ -63,6 +63,13 @@ public final class FabricCommands {
             .then(literal("ai")
                 .then(argument("key", StringArgumentType.word())
                     .then(argument("value", StringArgumentType.greedyString())
+                        .suggests((c2, b) -> {
+                                String k = c2.getArgument("key", String.class);
+                                if ("mode".equals(k)) { b.suggest("direct"); b.suggest("off"); }
+                                else if ("vision".equals(k)) { b.suggest("ir"); b.suggest("heightmap"); b.suggest("topdown_png"); }
+                                else if ("effort".equals(k)) { b.suggest("off"); b.suggest("low"); b.suggest("medium"); b.suggest("high"); }
+                                return b.buildFuture();
+                            })
                         .executes(this::aiSetting))))
             .then(literal("build")
                 .then(argument("prompt", StringArgumentType.greedyString())
@@ -115,6 +122,7 @@ public final class FabricCommands {
     private int aiSetting(CommandContext<ServerCommandSource> ctx) {
         String key = StringArgumentType.getString(ctx, "key").toLowerCase();
         String value = StringArgumentType.getString(ctx, "value").trim();
+        if (key.equals("mode") || key.equals("vision") || key.equals("effort")) value = value.toLowerCase();
         switch (key) {
             case "mode" -> {
                 if (!value.equals("direct") && !value.equals("off")) {
@@ -130,8 +138,8 @@ public final class FabricCommands {
                 }
             }
             case "vision" -> {
-                if (!value.equals("ir") && !value.equals("heightmap")) {
-                    return reply(ctx, "mc-ai-mcp: vision must be ir or heightmap (topdown_png is Java Phase 4)");
+                if (!value.equals("ir") && !value.equals("heightmap") && !value.equals("topdown_png")) {
+                    return reply(ctx, "mc-ai-mcp: vision must be ir, heightmap or topdown_png");
                 }
             }
             default -> {

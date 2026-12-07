@@ -25,6 +25,15 @@ public final class PaperCommandsRegistrar {
         return b.buildFuture();
     };
 
+
+    private static final SuggestionProvider<CommandSourceStack> AI_VALUES = (ctx, b) -> {
+        String k = ctx.getArgument("key", String.class);
+        if ("mode".equals(k)) { b.suggest("direct"); b.suggest("off"); }
+        else if ("vision".equals(k)) { b.suggest("ir"); b.suggest("heightmap"); b.suggest("topdown_png"); }
+        else if ("effort".equals(k)) { b.suggest("off"); b.suggest("low"); b.suggest("medium"); b.suggest("high"); }
+        return b.buildFuture();
+    };
+
     public static void register(PaperPlugin plugin) {
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
             event.registrar().register(
@@ -55,6 +64,7 @@ public final class PaperCommandsRegistrar {
                         .then(Commands.argument("key", StringArgumentType.word())
                             .suggests(AI_KEYS)
                             .then(Commands.argument("value", StringArgumentType.greedyString())
+                                .suggests(AI_VALUES)
                                 .executes(ctx -> run(plugin, ctx,
                                     new String[] { "ai", StringArgumentType.getString(ctx, "key"),
                                         StringArgumentType.getString(ctx, "value") })))))

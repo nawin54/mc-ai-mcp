@@ -39,7 +39,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
             if ("ai".equalsIgnoreCase(args[0])) {
                 return switch (args[1].toLowerCase()) {
                     case "mode" -> filter(args[2], "direct", "off");
-                    case "vision" -> filter(args[2], "ir", "heightmap");
+                    case "vision" -> filter(args[2], "ir", "heightmap", "topdown_png");
                     case "effort" -> filter(args[2], "off", "low", "medium", "high");
                     default -> List.of();
                 };
@@ -157,6 +157,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
         }
         String key = args[1].toLowerCase();
         String value = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)).trim();
+        if (key.equals("mode") || key.equals("vision") || key.equals("effort")) value = value.toLowerCase();
         switch (key) {
             case "mode" -> {
                 if (!value.equals("direct") && !value.equals("off")) {
@@ -175,8 +176,8 @@ public final class Commands implements CommandExecutor, TabCompleter {
                 }
             }
             case "vision" -> {
-                if (!value.equals("ir") && !value.equals("heightmap")) {
-                    sender.sendMessage("mc-ai-mcp: vision must be ir or heightmap (topdown_png is Java Phase 4)");
+                if (!value.equals("ir") && !value.equals("heightmap") && !value.equals("topdown_png")) {
+                    sender.sendMessage("mc-ai-mcp: vision must be ir, heightmap or topdown_png");
                     return;
                 }
             }

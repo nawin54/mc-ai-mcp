@@ -135,6 +135,8 @@ public final class ToolRouter {
                 case "session_end" -> sessionEnd(args);
                 case "get_status" -> getStatus(args);
                 case "get_heightmap" -> getHeightmap(args, false);
+                case "get_players" -> getPlayers();
+                case "get_world_state" -> getWorldState();
                 case "capture_view" -> getHeightmap(args, true);
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
@@ -200,6 +202,30 @@ public final class ToolRouter {
             queue.addObject().put("session_id", s.id()).put("depth", journal.depth(s.id()));
         }
         out.putArray("adapters").addObject().put("adapterId", "embedded").put("online", true);
+        return Result.ok(out);
+    }
+
+    private volatile Providers.Players playerProvider = () -> java.util.List.of();
+    private volatile Providers.World worldProvider = () -> java.util.Map.of("time", 0L, "weather", "clear");
+
+    public void setPlayerProvider(Providers.Players provider) {
+        this.playerProvider = provider;
+    }
+
+    public void setWorldProvider(Providers.World provider) {
+        this.worldProvider = provider;
+    }
+
+    private Result getPlayers() {
+        ObjectNode out = MAPPER.createObjectNode();
+        ArrayNode arr = out.putArray("players");
+        for (var p : playerProvider.players()) arr.add(MAPPER.valueToTree(p));
+        return Result.ok(out);
+    }
+
+    private Result getWorldState() {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.set("world", MAPPER.valueToTree(worldProvider.world()));
         return Result.ok(out);
     }
 

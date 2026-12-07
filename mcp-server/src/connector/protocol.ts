@@ -18,10 +18,16 @@ export type AckMsg = {
   reason?: string;
 };
 export type HeightmapResultMsg = { v: 1; kind: "heightmap_result"; requestId: string; lines: string[] };
+export type PlayerInfo = { name: string; dimension: string; x: number; y: number; z: number; health?: number };
+export type PlayersResultMsg = { v: 1; kind: "players_result"; requestId: string; players: PlayerInfo[] };
+export type WorldState = { time: number; weather: string; dimension?: string };
+export type WorldResultMsg = { v: 1; kind: "world_result"; requestId: string; world: WorldState };
 
-export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg;
+export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg | PlayersResultMsg | WorldResultMsg;
 
 export type OutMsg =
   | { v: 1; kind: "dispatch"; sessionId: string; ops: Op[] }
   | { v: 1; kind: "control"; sessionId: string; action: "pause" | "resume" | "cancel" }
-  | { v: 1; kind: "request_heightmap"; sessionId: string; requestId: string; bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number } };
+  | { v: 1; kind: "request_heightmap"; sessionId: string; requestId: string; bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number } }
+  | { v: 1; kind: "request_players"; sessionId: string; requestId: string }
+  | { v: 1; kind: "request_world"; sessionId: string; requestId: string };

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, RegisterMsg } from "./protocol.js";
+import type { AckMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlayerInfo, PlayersResultMsg, RegisterMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -28,6 +28,8 @@ export class AdapterHub {
   private adapters = new Map<string, AdapterState>();
   private paused = new Set<string>();
   private pendingHeightmaps = new Map<string, { resolve: (lines: string[]) => void; reject: (e: Error) => void }>();
+  private pendingPlayers = new Map<string, { resolve: (players: PlayerInfo[]) => void; reject: (e: Error) => void }>();
+  private pendingWorlds = new Map<string, { resolve: (world: WorldState) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
 
@@ -97,6 +99,24 @@ export class AdapterHub {
         this.pendingHeightmaps.delete(res.requestId);
         pending.resolve(res.lines);
       }
+      return;
+    }
+    if (msg.kind === "players_result") {
+      const res = msg as PlayersResultMsg;
+      const pending = this.pendingPlayers.get(res.requestId);
+      if (pending) {
+        this.pendingPlayers.delete(res.requestId);
+        pending.resolve(res.players ?? []);
+      }
+      return;
+    }
+    if (msg.kind === "world_result") {
+      const res = msg as WorldResultMsg;
+      const pending = this.pendingWorlds.get(res.requestId);
+      if (pending) {
+        this.pendingWorlds.delete(res.requestId);
+        pending.resolve(res.world ?? { time: 0, weather: "clear" });
+      }
     }
   }
 
@@ -127,6 +147,40 @@ export class AdapterHub {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       this.send(st, { v: 1, kind: "request_heightmap", sessionId, requestId, bounds });
+    });
+  }
+
+  requestPlayers(adapterId: string, sessionId: string, timeoutMs = 5000): Promise<PlayerInfo[]> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<PlayerInfo[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPlayers.delete(requestId);
+        reject(new Error("players request timed out"));
+      }, timeoutMs);
+      this.pendingPlayers.set(requestId, {
+        resolve: (players) => { clearTimeout(timer); resolve(players); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_players", sessionId, requestId });
+    });
+  }
+
+  requestWorld(adapterId: string, sessionId: string, timeoutMs = 5000): Promise<WorldState> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<WorldState>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingWorlds.delete(requestId);
+        reject(new Error("world request timed out"));
+      }, timeoutMs);
+      this.pendingWorlds.set(requestId, {
+        resolve: (world) => { clearTimeout(timer); resolve(world); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_world", sessionId, requestId });
     });
   }
 

@@ -128,6 +128,8 @@ public final class PaperPlugin extends JavaPlugin {
         };
         router = new ToolRouter(registry, journal, applier, drainer, heightmap,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        router.setPlayerProvider(this::playersNow);
+        router.setWorldProvider(this::worldNow);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -209,6 +211,8 @@ public final class PaperPlugin extends JavaPlugin {
             this::tpsFromMspt,
             5000, 500, 30000);
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
+        client.setPlayersResponder(this::playersNow);
+        client.setWorldResponder(this::worldNow);
         client.setControlHandler(this::applyControl);
         client.start();
         getLogger().info("mc-ai-mcp broker adapter connected as " + config.adapterId());
@@ -456,6 +460,32 @@ public final class PaperPlugin extends JavaPlugin {
         BudgetedDrain.drain(journal, sid, currentMspt(),
             config.opsPerTick(), config.msPerTick(), this::applyOp,
             s -> scheduleOnSessionRegion(s, () -> drainWithBudget(s), 1L));
+    }
+
+
+    private java.util.List<java.util.Map<String, Object>> playersNow() {
+        java.util.List<java.util.Map<String, Object>> out = new java.util.ArrayList<>();
+        for (org.bukkit.entity.Player p : getServer().getOnlinePlayers()) {
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("name", p.getName());
+            row.put("dimension", p.getWorld().getName());
+            row.put("x", p.getLocation().getX());
+            row.put("y", p.getLocation().getY());
+            row.put("z", p.getLocation().getZ());
+            row.put("health", (double) p.getHealth());
+            out.add(row);
+        }
+        return out;
+    }
+
+    private java.util.Map<String, Object> worldNow() {
+        var worlds = getServer().getWorlds();
+        var w = worlds.isEmpty() ? null : worlds.get(0);
+        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("time", w == null ? 0L : w.getTime());
+        row.put("weather", w != null && w.hasStorm() ? "rain" : "clear");
+        row.put("dimension", w == null ? "world" : w.getName());
+        return row;
     }
 
     private void pumpFrames() {

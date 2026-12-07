@@ -11,6 +11,8 @@ export type AdapterHubLike = {
     bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number },
   ): Promise<string[]>;
   metrics(adapterId?: string): unknown;
+  requestPlayers(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown[]>;
+  requestWorld(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown>;
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };

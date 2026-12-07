@@ -49,6 +49,16 @@ public final class ConnectorClient implements AutoCloseable {
     }
 
     private volatile ControlHandler controlHandler;
+    private volatile mcai.core.control.Providers.Players playersResponder;
+    private volatile mcai.core.control.Providers.World worldResponder;
+
+    public void setPlayersResponder(mcai.core.control.Providers.Players responder) {
+        this.playersResponder = responder;
+    }
+
+    public void setWorldResponder(mcai.core.control.Providers.World responder) {
+        this.worldResponder = responder;
+    }
 
     public void setControlHandler(ControlHandler handler) {
         this.controlHandler = handler;
@@ -254,6 +264,24 @@ public final class ConnectorClient implements AutoCloseable {
                 reply.put("requestId", requestId);
                 var arr = reply.putArray("lines");
                 for (String line : lines) arr.add(line);
+                send(reply.toString());
+            } else if ("request_players".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "players_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                var arr = reply.putArray("players");
+                mcai.core.control.Providers.Players responder = playersResponder;
+                if (responder != null) for (var row : responder.players()) arr.add(MAPPER.valueToTree(row));
+                send(reply.toString());
+            } else if ("request_world".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "world_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.World responder = worldResponder;
+                reply.set("world", MAPPER.valueToTree(responder != null
+                    ? responder.world() : java.util.Map.of("time", 0L, "weather", "clear")));
                 send(reply.toString());
             }
         } catch (Exception ignored) {

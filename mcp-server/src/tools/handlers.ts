@@ -39,6 +39,16 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     }
     return { lines };
   }
+  if (name === "get_players") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    return { players: await ctx.hub.requestPlayers(s.adapterId, s.id, 5000) };
+  }
+  if (name === "get_world_state") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    return { world: await ctx.hub.requestWorld(s.adapterId, s.id, 5000) };
+  }
   if (name === "queue_control") {
     const s = ctx.sessions.get(r.value.session_id);
     const action = r.value.action;

@@ -102,6 +102,16 @@ function onMessage(text) {
     if (msg.action === "pause") paused = true;
     if (msg.action === "resume") paused = false;
     if (msg.action === "cancel") queue = queue.filter((o) => o.sessionId !== msg.sessionId);
+  } else if (msg.kind === "request_players") {
+    const players = (world.getPlayers() ?? []).map((p) => ({
+      name: p.name, dimension: "overworld",
+      x: p.location.x, y: p.location.y, z: p.location.z,
+    }));
+    send({ v: 1, kind: "players_result", requestId: msg.requestId, players });
+  } else if (msg.kind === "request_world") {
+    let time = 0;
+    try { time = world.getTimeOfDay(); } catch { /* older API surface */ }
+    send({ v: 1, kind: "world_result", requestId: msg.requestId, world: { time, weather: "clear" } });
   } else if (msg.kind === "request_heightmap") {
     sendHeightmap(msg.sessionId, msg.requestId, msg.bounds);
   }

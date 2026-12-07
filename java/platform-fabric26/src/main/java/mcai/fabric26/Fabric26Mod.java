@@ -94,6 +94,8 @@ public final class Fabric26Mod implements ModInitializer {
             sid -> mc.execute(() -> drainWithBudget(sid)),
             this::heightmapNow,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        router.setPlayerProvider(this::playersNow);
+        router.setWorldProvider(this::worldNow);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         new Fabric26Commands(this).register(mc.getCommands().getDispatcher());
         if (config.embeddedEnabled()) {
@@ -134,6 +136,39 @@ public final class Fabric26Mod implements ModInitializer {
         }
         BudgetedDrain.drain(journal, sid, tickMsAvg, config.opsPerTick(), config.msPerTick(),
             this::applyOp, s -> server.execute(() -> drainWithBudget(s)));
+    }
+
+
+    private java.util.List<java.util.Map<String, Object>> playersNow() {
+        java.util.List<java.util.Map<String, Object>> out = new java.util.ArrayList<>();
+        if (server == null) return out;
+        for (net.minecraft.server.level.ServerPlayer p : server.getPlayerList().getPlayers()) {
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("name", p.getName().getString());
+            row.put("dimension", "overworld");
+            row.put("x", p.getX());
+            row.put("y", p.getY());
+            row.put("z", p.getZ());
+            row.put("health", (double) p.getHealth());
+            out.add(row);
+        }
+        return out;
+    }
+
+    private java.util.Map<String, Object> worldNow() {
+        long time = 0L;
+        boolean rain = false;
+        if (server != null) {
+            var level = server.overworld();
+            if (level != null) {
+                time = level.getGameTime();
+                rain = level.isRaining();
+            }
+        }
+        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("time", time);
+        row.put("weather", rain ? "rain" : "clear");
+        return row;
     }
 
     private void pumpFrames() {
@@ -216,6 +251,8 @@ public final class Fabric26Mod implements ModInitializer {
             () -> Math.min(20.0, tickMsAvg <= 0 ? 20.0 : 1000.0 / tickMsAvg),
             5000, 500, 30000);
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
+        client.setPlayersResponder(this::playersNow);
+        client.setWorldResponder(this::worldNow);
         client.setControlHandler(this::applyControl);
         client.start();
         LOG.info("mc-ai-mcp broker adapter connected as {}", config.adapterId());

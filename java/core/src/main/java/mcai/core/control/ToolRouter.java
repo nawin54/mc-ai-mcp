@@ -212,8 +212,18 @@ public final class ToolRouter {
         lines.forEach(arr::add);
         if (captureView) {
             String mode = a.path("mode").asText("heightmap");
-            out.put("mode", mode.equals("ir") ? "ir" : "heightmap");
-            if (mode.equals("topdown_png")) out.put("fallback", "topdown_png unsupported; returned heightmap");
+            if (mode.equals("topdown_png")) {
+                try {
+                    out.put("mode", "topdown_png");
+                    out.put("png_base64", mcai.core.mcp.TopdownPng.renderBase64(lines));
+                    out.put("note", "height-shaded preview rendered from the heightmap; material colours are not yet included");
+                } catch (java.io.IOException e) {
+                    out.put("mode", "topdown_png");
+                    out.put("fallback", "topdown_png render failed: " + e.getMessage());
+                }
+            } else {
+                out.put("mode", mode.equals("ir") ? "ir" : "heightmap");
+            }
         }
         return Result.ok(out);
     }

@@ -1,6 +1,7 @@
 import { validateCall, registerTemplate, TEMPLATES, BUILTIN_TEMPLATES } from "../validation/layer1.js";
 import type { Ctx } from "../validation/layer1.js";
 import { chunkPayload } from "./chunks.js";
+import { renderHeightPng } from "./png.js";
 
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   const r = validateCall(name, raw, ctx);
@@ -30,7 +31,11 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       { minX: s.origin[0], minY: s.origin[1], minZ: s.origin[2], dx: s.extent.dx, dy: s.extent.dy, dz: s.extent.dz },
     );
     if (name === "capture_view") {
-      return { mode: "heightmap", lines, fallback: r.value.mode === "topdown_png" ? "topdown_png unsupported; returned heightmap" : undefined };
+      if (r.value.mode === "topdown_png") {
+        const png = renderHeightPng(lines);
+        return { mode: "topdown_png", png_base64: png.toString("base64"), lines, note: "height-shaded preview; material colours are not yet included" };
+      }
+      return { mode: "heightmap", lines };
     }
     return { lines };
   }

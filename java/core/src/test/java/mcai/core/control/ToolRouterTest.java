@@ -113,7 +113,14 @@ class ToolRouterTest {
         JsonNode hm = h.ok("get_heightmap", "{\"session_id\":\"" + sid + "\"}");
         assertEquals(2, hm.path("lines").size());
         JsonNode png = h.ok("capture_view", "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\"}");
-        assertTrue(png.path("fallback").asText().contains("unsupported"));
+        assertEquals("topdown_png", png.path("mode").asText());
+        String b64 = png.path("png_base64").asText();
+        assertFalse(b64.isEmpty());
+        byte[] bytes = java.util.Base64.getDecoder().decode(b64);
+        assertEquals((byte) 0x89, bytes[0]);
+        assertEquals('P', bytes[1]);
+        assertEquals('N', bytes[2]);
+        assertEquals('G', bytes[3]);
         assertNull(png.get("error"));
     }
 

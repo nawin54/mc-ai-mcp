@@ -234,7 +234,7 @@ describe("15-tool contract suite", () => {
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);
 
-  it("capture_view heightmap text; topdown_png falls back without throwing", async () => {
+  it("capture_view heightmap text; topdown_png returns a PNG", async () => {
     const sid = await newSession("view");
     const x = originOf(sid);
     await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 0, 7] }, block: "minecraft:stone" });
@@ -242,7 +242,9 @@ describe("15-tool contract suite", () => {
     const hm = await call("capture_view", { session_id: sid, mode: "heightmap" });
     expect(Array.isArray(hm.lines)).toBe(true);
     const png = await call("capture_view", { session_id: sid, mode: "topdown_png" });
-    expect(String(png.fallback ?? "")).toContain("unsupported");
+    expect(String(png.mode)).toBe("topdown_png");
+    const bytes = Buffer.from(String(png.png_base64), "base64");
+    expect(bytes.subarray(0, 4).toString("hex")).toBe("89504e47");
     expect(Array.isArray(png.lines)).toBe(true);
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);

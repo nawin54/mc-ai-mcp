@@ -6,19 +6,21 @@ MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor
 Qoder, any MCP host) call **15 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.8.0** — one Paper-family plugin jar plus legacy Paper
+Current release: **v0.9.0** — one Paper-family plugin jar plus legacy Paper
 1.16.5/1.18.2/1.20.1, exact-version Fabric and NeoForge jars (legacy islands +
 every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
-(offline structure delivery). Every release file carries `v` before the
-version (`mc-ai-mcp-<loader>-<mc>-v0.8.0.jar`).
+(offline structure delivery). v0.9.0 adds Bedrock paste templates and
+`compose_zone`, `topdown_png` previews on every adapter, and real queue
+pause/resume. Every release file carries `v` before the
+version (`mc-ai-mcp-<loader>-<mc>-v0.9.0.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-v0.8.0.jar` from
+1. Drop `mc-ai-mcp-paper-v0.9.0.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`

@@ -1,18 +1,74 @@
 package mcai.paper;
 
+import java.util.ArrayList;
+import java.util.List;
 import mcai.common.McpJsonSnippets;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
 
 /** Admin emergency panel + easy-install setup. Building itself is MCP-tool driven. */
-public final class Commands implements CommandExecutor {
+public final class Commands implements CommandExecutor, TabCompleter {
     public static final String PERMISSION = "mc-ai-mcp.admin";
 
     private final PaperPlugin plugin;
 
     public Commands(PaperPlugin plugin) {
         this.plugin = plugin;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (!sender.hasPermission(PERMISSION)) return List.of();
+        if (args.length == 1) {
+            return filter(args[0], "setup", "status", "version", "config", "test", "ai", "build", "queue", "session", "undo");
+        }
+        if (args.length == 2) {
+            return switch (args[0].toLowerCase()) {
+                case "setup" -> filter(args[1], "rotate");
+                case "config" -> filter(args[1], "reload", "json");
+                case "ai" -> filter(args[1], "mode", "base_url", "api_key", "model", "effort", "vision");
+                default -> List.of();
+            };
+        }
+        if (args.length == 3) {
+            if ("config".equalsIgnoreCase(args[0]) && "json".equalsIgnoreCase(args[1])) {
+                return filter(args[2], "http", "cursor", "vscode", "claude", "windows-bat", "codex");
+            }
+            if ("ai".equalsIgnoreCase(args[0])) {
+                return switch (args[1].toLowerCase()) {
+                    case "mode" -> filter(args[2], "direct", "off");
+                    case "vision" -> filter(args[2], "ir", "heightmap");
+                    case "effort" -> filter(args[2], "off", "low", "medium", "high");
+                    default -> List.of();
+                };
+            }
+        }
+        return List.of();
+    }
+
+    private static List<String> filter(String prefix, String... options) {
+        String p = prefix.toLowerCase();
+        List<String> out = new ArrayList<>();
+        for (String o : options) if (o.startsWith(p)) out.add(o);
+        return out;
+    }
+
+    /** Click-to-copy chat line for players; plain label + value on console. */
+    private static void sendCopyLine(CommandSender sender, String label, String copyValue) {
+        if (sender instanceof org.bukkit.entity.Player player) {
+            net.md_5.bungee.api.chat.TextComponent c = new net.md_5.bungee.api.chat.TextComponent(label);
+            c.setColor(net.md_5.bungee.api.ChatColor.AQUA);
+            c.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
+                net.md_5.bungee.api.chat.ClickEvent.Action.COPY_TO_CLIPBOARD, copyValue));
+            c.setHoverEvent(new net.md_5.bungee.api.chat.HoverEvent(
+                net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
+                new net.md_5.bungee.api.chat.ComponentBuilder("click to copy").create()));
+            player.spigot().sendMessage(c);
+        } else {
+            sender.sendMessage(label + " -> " + copyValue);
+        }
     }
 
     @Override
@@ -68,12 +124,18 @@ public final class Commands implements CommandExecutor {
         for (String u : McpJsonSnippets.localUrlCandidates(plugin.embeddedPort())) {
             sender.sendMessage("  - " + u);
         }
+        String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
         sender.sendMessage("mc-ai-mcp: paste this into your MCP client (native HTTP):");
-        sender.sendMessage(McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real()));
+        for (String line : httpJson.split("\n")) sender.sendMessage(line);
+        sendCopyLine(sender, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
+        String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
         sender.sendMessage("mc-ai-mcp: universal stdio form (works with command+args clients):");
-        sender.sendMessage(McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real()));
+        for (String line : stdioJson.split("\n")) sender.sendMessage(line);
+        sendCopyLine(sender, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
+        sendCopyLine(sender, "mc-ai-mcp: [Click to copy: token only]", token);
         sender.sendMessage("mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
-        sender.sendMessage("mc-ai-mcp: keep the token private; rotate anytime with /aibuild setup rotate");
+        sender.sendMessage("mc-ai-mcp: the lines above are sent only to you (and the server console); "
+            + "rotate anytime with /aibuild setup rotate");
     }
 
     private void configJson(CommandSender sender, String flavor) {

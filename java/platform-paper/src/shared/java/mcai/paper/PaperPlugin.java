@@ -368,7 +368,11 @@ public final class PaperPlugin extends JavaPlugin {
     private void registerAdminCommand() {
         if (!probeLifecycle()) {
             var command = getCommand("aibuild");
-            if (command != null) command.setExecutor(new Commands(this));
+            if (command != null) {
+                Commands executor = new Commands(this);
+                command.setExecutor(executor);
+                command.setTabCompleter(executor);
+            }
             return;
         }
         // Isolated so Spigot never links Paper-only lifecycle classes.

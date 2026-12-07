@@ -2,9 +2,11 @@ package mcai.paper;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import java.util.List;
 
 /**
  * Paper/Folia-only command registration. Loaded reflectively so Spigot (which
@@ -13,16 +15,59 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 public final class PaperCommandsRegistrar {
     private PaperCommandsRegistrar() {}
 
+    private static final SuggestionProvider<CommandSourceStack> FLAVORS = (ctx, b) -> {
+        for (String f : List.of("http", "cursor", "vscode", "claude", "windows-bat", "codex")) b.suggest(f);
+        return b.buildFuture();
+    };
+
+    private static final SuggestionProvider<CommandSourceStack> AI_KEYS = (ctx, b) -> {
+        for (String k : List.of("mode", "base_url", "api_key", "model", "effort", "vision")) b.suggest(k);
+        return b.buildFuture();
+    };
+
     public static void register(PaperPlugin plugin) {
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
             event.registrar().register(
                 Commands.literal("aibuild")
                     .requires(src -> src.getSender().hasPermission(adminPermission()))
-                    .executes(ctx -> run(plugin, ctx, new String[0]))
-                    .then(Commands.argument("args", StringArgumentType.greedyString())
-                        .executes(ctx -> run(plugin, ctx,
-                            StringArgumentType.getString(ctx, "args").trim().split("\\s+"))))
+                    .executes(ctx -> run(plugin, ctx, new String[] { "status" }))
+                    .then(leaf(plugin, "status"))
+                    .then(leaf(plugin, "version"))
+                    .then(leaf(plugin, "test"))
+                    .then(leaf(plugin, "queue"))
+                    .then(leaf(plugin, "session"))
+                    .then(leaf(plugin, "undo"))
+                    .then(Commands.literal("setup")
+                        .executes(ctx -> run(plugin, ctx, new String[] { "setup" }))
+                        .then(Commands.literal("rotate")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "setup", "rotate" }))))
+                    .then(Commands.literal("config")
+                        .executes(ctx -> run(plugin, ctx, new String[] { "config" }))
+                        .then(Commands.literal("reload")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "config", "reload" })))
+                        .then(Commands.literal("json")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "config", "json" }))
+                            .then(Commands.argument("flavor", StringArgumentType.word())
+                                .suggests(FLAVORS)
+                                .executes(ctx -> run(plugin, ctx,
+                                    new String[] { "config", "json", StringArgumentType.getString(ctx, "flavor") })))))
+                    .then(Commands.literal("ai")
+                        .then(Commands.argument("key", StringArgumentType.word())
+                            .suggests(AI_KEYS)
+                            .then(Commands.argument("value", StringArgumentType.greedyString())
+                                .executes(ctx -> run(plugin, ctx,
+                                    new String[] { "ai", StringArgumentType.getString(ctx, "key"),
+                                        StringArgumentType.getString(ctx, "value") })))))
+                    .then(Commands.literal("build")
+                        .then(Commands.argument("prompt", StringArgumentType.greedyString())
+                            .executes(ctx -> run(plugin, ctx,
+                                ("build " + StringArgumentType.getString(ctx, "prompt")).split("\\s+")))))
                     .build()));
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> leaf(
+            PaperPlugin plugin, String name) {
+        return Commands.literal(name).executes(ctx -> run(plugin, ctx, new String[] { name }));
     }
 
     private static String adminPermission() {

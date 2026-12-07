@@ -76,7 +76,7 @@ outbound HTTPS requests:
 ```
 /aibuild ai mode direct
 /aibuild ai base_url https://api.your-provider.example/v1
-/aibuild ai api_key sk-...        (masked echo; stored in plugins/mc-ai-mcp/config.properties)
+/aibuild ai api_key sk-...        (chat echo masked; the console logs player commands - prefer editing the file)
 /aibuild ai model your-model
 /aibuild ai effort med            (off|low|med|high|max)
 /aibuild build "build a 10x10 stone hut with a door"
@@ -220,8 +220,10 @@ Runbooks and design: `docs/runbooks/phase1-gate.md`,
 
 - Embedded and broker modes keep the AI key on the AI app side. Game servers hold
   scoped broker tokens (env-only) or an auto-generated, rotatable embedded token.
-- Direct-AI mode (opt-in) stores the key in plaintext in the plugin config,
-  masks it in chat and never logs it. This is a documented risk (ADR-011).
+- Direct-AI mode (opt-in) stores the key in plaintext in the plugin config
+  and masks it in chat. Paper/Fabric/NeoForge log player-issued commands to
+  the server console, so prefer setting the key by editing
+  `config.properties` rather than typing it in chat. Documented risk (ADR-011).
 - Repo hygiene: gitleaks in pre-commit and CI, GitHub secret scanning + push
   protection, Apache-2.0 SPDX files.
 

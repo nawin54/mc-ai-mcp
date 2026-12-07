@@ -47,19 +47,24 @@ public final class PaperWorldWriter implements WorldOps {
     }
 
     /** Base36 height grid (top non-air block), row-major over (dz, dx). */
+    private static String height36(int y) {
+        String s = Integer.toString(Math.max(0, y), 36);
+        return s.length() == 1 ? "0" + s : s;
+    }
+
     public List<String> heightmap(int minX, int minZ, int dx, int dz, int maxY) {
         List<String> lines = new ArrayList<>(dz);
         for (int z = 0; z < dz; z++) {
             StringBuilder line = new StringBuilder(dx);
             for (int x = 0; x < dx; x++) {
                 int height = 0;
-                for (int y = maxY; y >= 0; y--) {
+                for (int y = maxY; y >= -64; y--) {
                     if (world.getBlockAt(minX + x, y, minZ + z).getType() != Material.AIR) {
                         height = y;
                         break;
                     }
                 }
-                line.append(Character.forDigit(Math.min(35, height), 36));
+                line.append(height36(height));
             }
             lines.add(line.toString());
         }

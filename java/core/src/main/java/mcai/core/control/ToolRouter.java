@@ -167,8 +167,8 @@ public final class ToolRouter {
             out.put("name", s.name());
             out.put("adapterId", s.adapterId());
             ObjectNode caps = out.putObject("capabilities");
-            caps.put("topdown_png", false);
-            caps.put("native_templates", false);
+            caps.put("topdown_png", true);
+            caps.put("native_templates", true);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {

@@ -117,7 +117,7 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512) |
-| Safety & vision | `queue_control`, `undo_last`, `capture_view` (`ir`, `heightmap`; `topdown_png` = Phase 4) |
+| Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG ทุก adapter) |
 
 กฎ bulk: `fill_box` / `clone_region` / `paste_template` / `compose_zone`;
 `set_block` เป็น fine-edit มีโควตาแข็ง — guardrail สองชั้น (tool router และ
@@ -210,8 +210,9 @@ Runbook/design: `docs/runbooks/phase1-gate.md`,
 
 - Embedded/Broker: กุญแจ AI อยู่ฝั่งแอป AI; เกมถือเฉพาะ broker token (env)
   หรือ embedded token ที่สร้างอัตโนมัติและ rotate ได้
-- Direct-AI (opt-in): เก็บ key แบบ plaintext ใน config ของปลั๊กอิน, mask ในแชท,
-  ไม่ log — เป็น tradeoff ที่บันทึกไว้ (ADR-011)
+- Direct-AI (opt-in): เก็บ key แบบ plaintext ใน config ของปลั๊กอิน และ mask ในแชท
+  แต่ Paper/Fabric/NeoForge จะ log คำสั่งที่ผู้เล่นพิมพ์ลง console เซิร์ฟเวอร์ —
+  แนะนำแก้คีย์ใน `config.properties` เองแทนการพิมพ์ในแชท (tradeoff ที่บันทึกไว้, ADR-011)
 - Repo hygiene: gitleaks ใน pre-commit และ CI, GitHub secret scanning + push
   protection, ไฟล์ SPDX Apache-2.0
 

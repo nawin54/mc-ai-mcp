@@ -161,8 +161,8 @@ public final class ConnectorClient implements AutoCloseable {
         msg.put("mspt", mspt.getAsDouble());
         msg.put("tps", tps.getAsDouble());
         ObjectNode caps = msg.putObject("capabilities");
-        caps.put("topdown_png", false);
-        caps.put("native_templates", false);
+        caps.put("topdown_png", true);
+        caps.put("native_templates", true);
         send(msg.toString());
     }
 

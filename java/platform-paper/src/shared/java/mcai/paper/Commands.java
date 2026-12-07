@@ -189,7 +189,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
         sender.sendMessage(plugin.saveAiSetting(key, value));
         if (key.equals("api_key")) {
             sender.sendMessage("mc-ai-mcp: WARNING - direct-AI api_key is stored in plugins/mc-ai-mcp/config.properties "
-                + "(plaintext, admin-only file). Prefer embedded+agent or broker mode for stronger isolation.");
+                + "(plaintext, admin-only file; the server console also logs player-issued commands, so prefer editing the file over typing the key in chat). Prefer embedded+agent or broker mode for stronger isolation.");
         }
         if (key.equals("mode") && value.equals("direct")) {
             sender.sendMessage("mc-ai-mcp: direct mode enabled; set base_url, api_key, model, then /aibuild build \"...\"");

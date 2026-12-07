@@ -40,8 +40,12 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     return { lines };
   }
   if (name === "queue_control") {
-    if (r.value.action === "cancel") ctx.queue.cancelAll(r.value.session_id);
-    return { state: r.value.action };
+    const s = ctx.sessions.get(r.value.session_id);
+    const action = r.value.action;
+    if (action === "cancel") ctx.queue.cancelAll(s.id);
+    ctx.hub?.setPaused(s.id, action === "pause");
+    ctx.hub?.control(s.id, s.adapterId, action);
+    return { state: action };
   }
   if (name === "list_templates") return { templates: [...TEMPLATES.keys()], builtin: BUILTIN_TEMPLATES };
   if (name === "save_template") registerTemplate(r.value.name);

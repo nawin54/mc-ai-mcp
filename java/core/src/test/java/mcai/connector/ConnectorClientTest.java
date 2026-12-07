@@ -91,6 +91,29 @@ class ConnectorClientTest {
     }
 
     @Test
+    void controlFramesReachTheControlHandler() throws Exception {
+        BlockingQueue<String> controls = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send("{\"v\":1,\"kind\":\"control\",\"sessionId\":\"s1\",\"action\":\"pause\"}");
+                webSocket.send("{\"v\":1,\"kind\":\"control\",\"sessionId\":\"s1\",\"action\":\"resume\"}");
+            }
+        }));
+        server.start();
+
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0,
+            60_000, 100, 1_000);
+        client.setControlHandler((sid, action) -> controls.add(sid + ":" + action));
+        client.start();
+
+        assertEquals("s1:pause", controls.poll(5, TimeUnit.SECONDS));
+        assertEquals("s1:resume", controls.poll(5, TimeUnit.SECONDS));
+    }
+
+    @Test
     void reconnectsAfterServerClose() throws Exception {
         java.util.concurrent.atomic.AtomicInteger opens = new java.util.concurrent.atomic.AtomicInteger();
         server = new MockWebServer();

@@ -2,16 +2,31 @@ package mcai.core.control;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
-/** In-process op journal for embedded mode: per-session seq, states, cancel, depth. */
+/** In-process op journal for embedded mode: per-session seq, states, cancel, pause, depth. */
 public final class OpJournal {
     public record JOp(long seq, String sessionId, String type, JsonNode payload, String state, String reason) {}
 
     private final Map<String, List<JOp>> bySession = new LinkedHashMap<>();
     private final Map<String, Long> nextSeq = new LinkedHashMap<>();
+    private final Set<String> paused = new HashSet<>();
+
+    public synchronized void pause(String sessionId) {
+        paused.add(sessionId);
+    }
+
+    public synchronized void resume(String sessionId) {
+        paused.remove(sessionId);
+    }
+
+    public synchronized boolean isPaused(String sessionId) {
+        return paused.contains(sessionId);
+    }
 
     public synchronized JOp enqueue(String sessionId, String type, JsonNode payload) {
         long seq = nextSeq.merge(sessionId, 1L, Long::sum);

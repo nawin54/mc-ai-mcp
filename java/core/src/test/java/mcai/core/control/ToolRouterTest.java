@@ -19,6 +19,7 @@ class ToolRouterTest {
         final SessionRegistry sessions = new SessionRegistry(256, 128, 256, 60_000);
         final OpJournal journal = new OpJournal();
         final AtomicInteger applied = new AtomicInteger();
+        final AtomicInteger kicks = new AtomicInteger();
         final ToolRouter router;
 
         Harness(int fineEditMax, long bulkCap) {
@@ -27,7 +28,7 @@ class ToolRouterTest {
                 applied.incrementAndGet();
             };
             ToolRouter.HeightmapProvider hm = s -> List.of("zz", "zz");
-            router = new ToolRouter(sessions, journal, applier, sid -> { }, hm, () -> 0L, fineEditMax, bulkCap);
+            router = new ToolRouter(sessions, journal, applier, sid -> kicks.incrementAndGet(), hm, () -> 0L, fineEditMax, bulkCap);
         }
 
         JsonNode ok(String tool, String json) throws Exception {
@@ -68,6 +69,34 @@ class ToolRouterTest {
         assertEquals(0, h.journal.depth(sid));
         ToolRouter.Result out = h.err("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[9,64,0]},\"block\":\"minecraft:stone\"}");
         assertEquals("out_of_extent", out.code());
+    }
+
+    @Test
+    void queueControlPausesJournalAndResumeKicksDrainer() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        h.ok("queue_control", "{\"session_id\":\"" + sid + "\",\"action\":\"pause\"}");
+        assertTrue(h.journal.isPaused(sid));
+        h.ok("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}");
+        assertEquals(1, h.journal.depth(sid));
+        int kicksBefore = h.kicks.get();
+        h.ok("queue_control", "{\"session_id\":\"" + sid + "\",\"action\":\"resume\"}");
+        assertFalse(h.journal.isPaused(sid));
+        assertEquals(kicksBefore + 1, h.kicks.get(), "resume must re-kick the drainer");
+        h.router.drain(sid);
+        assertEquals(1, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+    }
+
+    @Test
+    void queueControlCancelClearsJournalAndPause() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        h.ok("queue_control", "{\"session_id\":\"" + sid + "\",\"action\":\"pause\"}");
+        h.ok("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}");
+        h.ok("queue_control", "{\"session_id\":\"" + sid + "\",\"action\":\"cancel\"}");
+        assertFalse(h.journal.isPaused(sid), "cancel must clear the pause flag");
+        assertEquals(0, h.journal.depth(sid));
     }
 
     @Test

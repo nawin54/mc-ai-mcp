@@ -209,6 +209,7 @@ public final class PaperPlugin extends JavaPlugin {
             this::tpsFromMspt,
             5000, 500, 30000);
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
+        client.setControlHandler(this::applyControl);
         client.start();
         getLogger().info("mc-ai-mcp broker adapter connected as " + config.adapterId());
     }
@@ -462,6 +463,31 @@ public final class PaperPlugin extends JavaPlugin {
             } else {
                 getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
             }
+        }
+    }
+
+    /** Broker queue_control: park/clear this session's frames and journal ops. */
+    private void applyControl(String sid, String action) {
+        switch (action) {
+            case "pause" -> {
+                pump.pause(sid);
+                if (journal != null) journal.pause(sid);
+            }
+            case "resume" -> {
+                pump.resume(sid);
+                if (journal != null) journal.resume(sid);
+                if (FOLIA) {
+                    FoliaSched.runDelayedGlobal(this, this::pumpFrames, 1L);
+                } else {
+                    getServer().getScheduler().runTaskLater(this, this::pumpFrames, 1L);
+                }
+                scheduleOnSessionRegion(sid, () -> drainWithBudget(sid), 1L);
+            }
+            case "cancel" -> {
+                pump.cancel(sid);
+                if (journal != null) journal.cancelAll(sid);
+            }
+            default -> { }
         }
     }
 }

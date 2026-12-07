@@ -98,6 +98,7 @@ function onMessage(text) {
       queue.push(op);
     }
   } else if (msg.kind === "control") {
+    console.log(TAG, "control", msg.action, msg.sessionId ?? "");
     if (msg.action === "pause") paused = true;
     if (msg.action === "resume") paused = false;
     if (msg.action === "cancel") queue = queue.filter((o) => o.sessionId !== msg.sessionId);

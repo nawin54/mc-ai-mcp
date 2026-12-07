@@ -121,6 +121,36 @@ describe("AdapterHub", () => {
     }
   });
 
+  it("pause holds dispatch until resume", async () => {
+    const r = await rig();
+    try {
+      r.queue.enqueue("s4", "fill_box", { n: 1 });
+      await r.connect({ token: "tok-1", adapterId: "paper-1" });
+      await waitFor(() => r.hub.isOnline("paper-1"));
+      r.hub.setPaused("s4", true);
+      expect(r.hub.dispatchPending("s4", "paper-1")).toBe(0);
+      r.hub.setPaused("s4", false);
+      expect(r.hub.dispatchPending("s4", "paper-1")).toBe(1);
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("control relays pause/resume/cancel to the adapter", async () => {
+    const r = await rig();
+    try {
+      const ws = await r.connect({ token: "tok-1", adapterId: "paper-1" });
+      await waitFor(() => r.hub.isOnline("paper-1"));
+      expect(r.hub.control("s4", "paper-1", "pause")).toBe(true);
+      expect(await nextMessage(ws)).toMatchObject({ v: 1, kind: "control", sessionId: "s4", action: "pause" });
+      expect(r.hub.control("s4", "paper-1", "resume")).toBe(true);
+      expect(await nextMessage(ws)).toMatchObject({ kind: "control", action: "resume" });
+      expect(r.hub.control("s4", "missing", "pause")).toBe(false);
+    } finally {
+      await r.close();
+    }
+  });
+
   it("marks the adapter offline on disconnect", async () => {
     const r = await rig();
     try {

@@ -11,6 +11,8 @@ export type AdapterHubLike = {
     bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number },
   ): Promise<string[]>;
   metrics(adapterId?: string): unknown;
+  setPaused(sessionId: string, paused: boolean): void;
+  control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
 export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike };
 type Result = { ok: true; value: any } | { ok: false; error: string; code: string };

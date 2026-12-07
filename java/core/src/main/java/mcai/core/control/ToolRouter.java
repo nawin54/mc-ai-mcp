@@ -232,9 +232,19 @@ public final class ToolRouter {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
         String action = a.path("action").asText("");
-        if (action.equals("cancel")) journal.cancelAll(s.id());
         if (!action.equals("pause") && !action.equals("resume") && !action.equals("cancel")) {
             return Result.err("schema", "action must be pause|resume|cancel");
+        }
+        switch (action) {
+            case "pause" -> journal.pause(s.id());
+            case "resume" -> {
+                journal.resume(s.id());
+                drainer.kick(s.id());
+            }
+            default -> {
+                journal.cancelAll(s.id());
+                journal.resume(s.id());
+            }
         }
         return Result.ok(MAPPER.createObjectNode().put("state", action));
     }

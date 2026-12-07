@@ -38,6 +38,37 @@ class BudgetedDrainTest {
     }
 
     @Test
+    void pauseStopsDrainAndSkipsRekickUntilResume() {
+        OpJournal journal = new OpJournal();
+        for (int i = 0; i < 5; i++) journal.enqueue("s3", "set_block", MAPPER.createObjectNode().put("i", i));
+        journal.pause("s3");
+        List<Long> applied = new ArrayList<>();
+        AtomicInteger rekicks = new AtomicInteger();
+        int passes = BudgetedDrain.drain(journal, "s3", 0, 64, 1000,
+            (sid, op) -> {
+                applied.add(op.seq());
+                journal.ack(sid, op.seq(), "applied", null);
+            },
+            sid -> rekicks.incrementAndGet());
+        assertEquals(0, passes);
+        assertEquals(0, applied.size());
+        assertEquals(0, rekicks.get(), "paused drain must not re-kick");
+        assertEquals(5, journal.depth("s3"));
+        journal.resume("s3");
+        int guard = 0;
+        while (journal.depth("s3") > 0 && guard++ < 5) {
+            BudgetedDrain.drain(journal, "s3", 0, 64, 1000,
+                (sid, op) -> {
+                    applied.add(op.seq());
+                    journal.ack(sid, op.seq(), "applied", null);
+                },
+                sid -> { });
+        }
+        assertEquals(5, applied.size());
+        assertEquals(0, journal.depth("s3"));
+    }
+
+    @Test
     void stopsAtDeadlineWithoutLosingOps() {
         OpJournal journal = new OpJournal();
         for (int i = 0; i < 8; i++) journal.enqueue("s2", "set_block", MAPPER.createObjectNode().put("i", i));

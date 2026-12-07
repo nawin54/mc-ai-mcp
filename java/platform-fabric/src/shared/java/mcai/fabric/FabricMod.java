@@ -140,6 +140,27 @@ public final class FabricMod implements ModInitializer {
         if (remaining > 0) server.execute(this::pumpFrames);
     }
 
+    /** Broker queue_control: park/clear this session's frames and journal ops. */
+    private void applyControl(String sid, String action) {
+        switch (action) {
+            case "pause" -> {
+                pump.pause(sid);
+                if (journal != null) journal.pause(sid);
+            }
+            case "resume" -> {
+                pump.resume(sid);
+                if (journal != null) journal.resume(sid);
+                server.execute(this::pumpFrames);
+                if (journal != null) server.execute(() -> drainWithBudget(sid));
+            }
+            case "cancel" -> {
+                pump.cancel(sid);
+                if (journal != null) journal.cancelAll(sid);
+            }
+            default -> { }
+        }
+    }
+
     private List<String> heightmapNow(SessionRegistry.Session session) {
         var ext = session.extent();
         CompletableFuture<List<String>> f = new CompletableFuture<>();
@@ -191,6 +212,7 @@ public final class FabricMod implements ModInitializer {
             () -> Math.min(20.0, tickMsAvg <= 0 ? 20.0 : 1000.0 / tickMsAvg),
             5000, 500, 30000);
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
+        client.setControlHandler(this::applyControl);
         client.start();
         LOG.info("mc-ai-mcp broker adapter connected as {}", config.adapterId());
     }

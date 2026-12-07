@@ -19,9 +19,10 @@ public final class BudgetedDrain {
 
     private BudgetedDrain() {}
 
-    /** @return number of ops applied this pass */
+    /** @return number of ops applied this pass; paused sessions apply nothing and get no re-kick */
     public static int drain(OpJournal journal, String sessionId, double mspt,
                             int baseOps, long baseMs, Applier applier, Rekick rekick) {
+        if (journal.isPaused(sessionId)) return 0;
         int budget = BudgetMath.opsForTick(baseOps, mspt);
         long deadline = System.nanoTime() + BudgetMath.msForTick(baseMs, mspt) * 1_000_000L;
         List<OpJournal.JOp> queued = journal.queued(sessionId);

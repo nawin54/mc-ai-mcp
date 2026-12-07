@@ -37,10 +37,21 @@ public final class ConnectorClient implements AutoCloseable {
         java.util.List<String> heightmap(int minX, int minZ, int dx, int dz, int maxY);
     }
 
+    public interface ControlHandler {
+        /** queue_control relayed by the broker: pause | resume | cancel. */
+        void onControl(String sessionId, String action);
+    }
+
     private volatile HeightmapResponder heightmapResponder;
 
     public void setHeightmapResponder(HeightmapResponder responder) {
         this.heightmapResponder = responder;
+    }
+
+    private volatile ControlHandler controlHandler;
+
+    public void setControlHandler(ControlHandler handler) {
+        this.controlHandler = handler;
     }
 
     private final URI url;
@@ -222,6 +233,9 @@ public final class ConnectorClient implements AutoCloseable {
                 List<JsonNode> ops = new ArrayList<>();
                 msg.path("ops").forEach(ops::add);
                 handler.onOps(sessionId, ops);
+            } else if ("control".equals(kind)) {
+                ControlHandler h = controlHandler;
+                if (h != null) h.onControl(msg.path("sessionId").asText(), msg.path("action").asText());
             } else if ("request_heightmap".equals(kind)) {
                 String requestId = msg.path("requestId").asText();
                 JsonNode b = msg.path("bounds");

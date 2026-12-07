@@ -26,6 +26,7 @@ const DISPATCH_WINDOW = 256;
 
 export class AdapterHub {
   private adapters = new Map<string, AdapterState>();
+  private paused = new Set<string>();
   private pendingHeightmaps = new Map<string, { resolve: (lines: string[]) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
@@ -100,6 +101,7 @@ export class AdapterHub {
   }
 
   dispatchPending(sessionId: string, adapterId: string): number {
+    if (this.paused.has(sessionId)) return 0;
     const st = this.adapters.get(adapterId);
     if (!st || !st.online) return 0;
     const watermark = Math.max(st.watermarks[sessionId] ?? 0, st.sentUpTo.get(sessionId) ?? 0);
@@ -126,6 +128,19 @@ export class AdapterHub {
       });
       this.send(st, { v: 1, kind: "request_heightmap", sessionId, requestId, bounds });
     });
+  }
+
+  setPaused(sessionId: string, paused: boolean): void {
+    if (paused) this.paused.add(sessionId);
+    else this.paused.delete(sessionId);
+  }
+
+  /** Relays a queue_control to the adapter so it also parks/clears in-flight frames. */
+  control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return false;
+    this.send(st, { v: 1, kind: "control", sessionId, action });
+    return true;
   }
 
   isOnline(adapterId: string): boolean {

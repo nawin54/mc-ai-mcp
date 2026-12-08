@@ -78,6 +78,11 @@
     },
     "fine_edit": {
       "type": "boolean"
+    },
+    "adapter_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
     }
   },
   "required": [

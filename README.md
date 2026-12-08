@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **17 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **18 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.10.0** — one Paper-family plugin jar plus legacy Paper
@@ -117,13 +117,13 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (15)
+## MCP tools (18)
 
 | Group | Tools |
 |---|---|
-| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap`, `get_players`, `get_world_state` |
+| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | World awareness | `get_players` (online players + positions), `get_world_state` (time, weather) |
-| Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512) |
+| Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace) |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter) |
 
 Bulk rule: `fill_box` / `clone_region` / `paste_template` / `compose_zone`.
@@ -161,7 +161,7 @@ below were verified in real-server smokes.
 | Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11; **legacy 1.16.5, 1.18.2, 1.20.1** | one main jar (`paper-plugin.yml` + `plugin.yml`); legacy exact jars from `platform-paper-<v>` (Java 17 bytecode; 1.16.5 needs `-DPaper.IgnoreJavaVersion=true`) |
 | Paper (latest) | 26.1.2, 26.2, 26.3 (JDK 25) | the same 1.x plugin jar enables and runs embedded mode |
 | Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; sessions stay within one region (<= 8 chunks); broker is disabled on Folia for now |
-| Fabric | **legacy 1.16.5, 1.18.2, 1.20.1** + every 1.21.x patch, 26.1.2–26.3 | legacy jars: era forks (command API v1/v2, LiteralText, Registry.BLOCK, bundled slf4j on 1.16.5; fabric-api floor per version); 26.X is one loader-only file |
+| Fabric | **legacy 1.16.5, 1.18.2, 1.20.1** + every 1.21.x patch, 26.1.2–26.3 | legacy jars: era forks (command API v1/v2, LiteralText, Registry.BLOCK, bundled slf4j on 1.16.5); 26.X is one loader-only file. Tested fabric-api floors: 0.139.4+1.21.11, 0.92.13+1.20.1, 0.77.0+1.18.2, 0.42.0+1.16 (optional on 1.16.5) |
 | NeoForge | 21.1.77, 21.3.100, 21.4.161, 21.5.101, 21.8.57, 21.10.64, 21.11.48, 26.1.2.130–26.3 | exact-version jars for every NF-supported patch (no NF release for 1.21.2/6/7/9); the 26.X jar is the only series file (ranges `[26.1,26.4)` / `[26.1.0,)`) |
 | Bedrock (BDS) | 1.26.66.1 (beta APIs experiment auto-patched by setup.py) | live mode: BDS-only (`@minecraft/server-net` is dedicated-server-only); behavior pack + one-click `bridge/setup.py`; broker mode; 2048 ops/tick, watermarks. Client worlds/Realms: offline via `mcstructure-cli` (export portable template -> `.mcstructure` -> Structure Block import) |
 

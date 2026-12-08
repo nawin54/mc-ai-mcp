@@ -3,7 +3,7 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **17 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **18 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
 รุ่นที่เผยแพร่ล่าสุด: **v0.10.0** — plugin jar หลักของตระกูล Paper + legacy
@@ -112,13 +112,13 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
 โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
-## MCP tools (15 ตัว)
+## MCP tools (18 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|
-| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap`, `get_players`, `get_world_state` |
+| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ) |
-| Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512) |
+| Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512), `replace_blocks` (แทนที่เฉพาะบล็อกที่ตรง) |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG ทุก adapter) |
 
 กฎ bulk: `fill_box` / `clone_region` / `paste_template` / `compose_zone`;
@@ -154,7 +154,7 @@ plugin jar เดียวครอบ Paper family; มอดแต่ละ lo
 | Paper / Purpur / Spigot / CraftBukkit | Paper 1.21.1, 1.21.4, 1.21.7, 1.21.9, 1.21.11; Spigot 1.21.1, 1.21.11; **legacy 1.16.5, 1.18.2, 1.20.1** | main jar เดียว; legacy ใช้ jar แยก (`platform-paper-<v>`, Java 17 bytecode; 1.16.5 ต้อง `-DPaper.IgnoreJavaVersion=true`) |
 | Paper (ล่าสุด) | 26.1.2, 26.2, 26.3 (JDK 25) | plugin jar 1.x ตัวเดิม enable และรัน embedded mode |
 | Folia | 1.21.4, 1.21.11, 26.2 | embedded mode; session อยู่ใน region เดียว (≤ 8 chunks); broker ปิดบน Folia ก่อน |
-| Fabric | **legacy 1.16.5, 1.18.2, 1.20.1** + ทุก patch 1.21.x, 26.1.2–26.3 | jar legacy มี era forks (command API v1/v2, LiteralText, Registry.BLOCK, bundle slf4j ใน 1.16.5); 26.X เป็นไฟล์เดียว loader-only |
+| Fabric | **legacy 1.16.5, 1.18.2, 1.20.1** + ทุก patch 1.21.x, 26.1.2–26.3 | jar legacy มี era forks (command API v1/v2, LiteralText, Registry.BLOCK, bundle slf4j ใน 1.16.5); 26.X เป็นไฟล์เดียว loader-only. fabric-api floors ที่ทดสอบแล้ว: 0.139.4+1.21.11, 0.92.13+1.20.1, 0.77.0+1.18.2, 0.42.0+1.16 (ไม่บังคับบน 1.16.5) |
 | NeoForge | 21.1.77, 21.3.100, 21.4.161, 21.5.101, 21.8.57, 21.10.64, 21.11.48, 26.1.2.130–26.3 | jar แยกตามเวอร์ชันครบทุก patch ที่ NF ออกจริง (ไม่มี NF สำหรับ 1.21.2/6/7/9); เหลือ series ไฟล์เดียวคือ 26.X (range `[26.1,26.4)` / `[26.1.0,)`) |
 | Bedrock (BDS) | 1.26.66.1 (setup.py เปิด beta APIs ให้อัตโนมัติ) | live mode: BDS เท่านั้น (`@minecraft/server-net` เป็น module ของ dedicated server); client world/Realms: offline ผ่าน `mcstructure-cli` (export template → `.mcstructure` → import ด้วย Structure Block) |
 

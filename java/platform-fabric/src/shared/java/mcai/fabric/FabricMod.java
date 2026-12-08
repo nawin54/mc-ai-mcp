@@ -41,7 +41,7 @@ import org.slf4j.LoggerFactory;
 
 /** Data-plane mod. Runs embedded MCP mode and/or broker mode; direct-AI is opt-in. */
 public final class FabricMod implements ModInitializer {
-    public static final String VERSION = "0.10.0";
+    public static final String VERSION = "0.11.0";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Logger LOG = LoggerFactory.getLogger("mc-ai-mcp");
 

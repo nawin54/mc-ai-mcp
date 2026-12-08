@@ -52,3 +52,7 @@ Thumbs.db
 # python
 __pycache__/
 *.pyc
+
+# local test/scratch reports (owner sessions)
+TEST_3.md
+problems.md

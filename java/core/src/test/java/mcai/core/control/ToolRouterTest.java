@@ -100,6 +100,33 @@ class ToolRouterTest {
     }
 
     @Test
+    void readProvidersExposePlayersAndWorld() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        h.router.setPlayerProvider(() -> List.of(java.util.Map.of("name", "Alice", "x", 1.5, "y", 64.0, "z", -2.5)));
+        h.router.setWorldProvider(() -> java.util.Map.of("time", 1000L, "weather", "rain"));
+        JsonNode players = h.ok("get_players", "{\"session_id\":\"" + sid + "\"}");
+        assertEquals("Alice", players.path("players").get(0).path("name").asText());
+        JsonNode world = h.ok("get_world_state", "{\"session_id\":\"" + sid + "\"}");
+        assertEquals("rain", world.path("world").path("weather").asText());
+    }
+
+    @Test
+    void readToolsUseWiredProviders() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.router.setPlayerProvider(() -> java.util.List.of(java.util.Map.of(
+            "name", "Steve", "dimension", "overworld", "x", 1.5, "y", 64.0, "z", -3.5, "health", 20.0)));
+        h.router.setWorldProvider(() -> java.util.Map.of("time", 6000L, "weather", "rain"));
+        JsonNode players = h.ok("get_players", "{}");
+        assertEquals(1, players.path("players").size());
+        assertEquals("Steve", players.path("players").get(0).path("name").asText());
+        assertEquals(64.0, players.path("players").get(0).path("y").asDouble());
+        JsonNode world = h.ok("get_world_state", "{}");
+        assertEquals(6000L, world.path("world").path("time").asLong());
+        assertEquals("rain", world.path("world").path("weather").asText());
+    }
+
+    @Test
     void fineEditQuotaEnforced() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

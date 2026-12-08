@@ -3,7 +3,7 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **15 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **17 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
 รุ่นที่เผยแพร่ล่าสุด: **v0.9.1** — plugin jar หลักของตระกูล Paper + legacy
@@ -115,7 +115,8 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 
 | กลุ่ม | Tools |
 |---|---|
-| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
+| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap`, `get_players`, `get_world_state` |
+| รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ) |
 | Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512) |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG ทุก adapter) |
 

@@ -8,7 +8,7 @@
     "nawin54"
   ],
   "license": "Apache-2.0",
-  "environment": "server",
+  "environment": "*",
   "entrypoints": {
     "main": [
       "mcai.fabric26.Fabric26Mod"

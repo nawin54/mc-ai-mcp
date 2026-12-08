@@ -225,10 +225,21 @@ public final class FabricMod implements ModInitializer {
 
     private void startEmbedded() throws IOException {
         String token = loadOrCreateToken();
-        embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router, VERSION);
+        String host = config.embeddedHost();
+        if (net.fabricmc.loader.api.FabricLoader.getInstance().getEnvironmentType() == net.fabricmc.api.EnvType.CLIENT && !isLoopback(host)) {
+            LOG.warn("embedded MCP on a client must stay on loopback; forcing 127.0.0.1 (was {})", host);
+            host = "127.0.0.1";
+        }
+        embedded = new McpHttpEndpoint(host, config.embeddedPort(), Set.of(token), router, VERSION);
         embedded.start();
         LOG.info("embedded MCP endpoint on http://{}:{}/mcp (token in config/mc-ai-mcp/mcp-token.txt)",
-            config.embeddedHost(), embedded.port());
+            host, embedded.port());
+    }
+
+    private static boolean isLoopback(String host) {
+        if (host == null || host.isBlank()) return true;
+        String h = host.trim().toLowerCase();
+        return h.equals("127.0.0.1") || h.equals("localhost") || h.equals("::1");
     }
 
     private void startBroker() {

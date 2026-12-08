@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **15 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **17 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.9.1** — one Paper-family plugin jar plus legacy Paper
@@ -121,7 +121,8 @@ this mode the AI key never touches a game server.
 
 | Group | Tools |
 |---|---|
-| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
+| Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap`, `get_players`, `get_world_state` |
+| World awareness | `get_players` (online players + positions), `get_world_state` (time, weather) |
 | Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512) |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter) |
 

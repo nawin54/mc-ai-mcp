@@ -1,5 +1,5 @@
 name: mc-ai-mcp
-version: "0.9.1"
+version: "0.10.0"
 main: mcai.paper.PaperPlugin
 api-version: "1.21"
 folia-supported: true

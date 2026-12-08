@@ -6,20 +6,21 @@
 หรือ MCP host ใด ๆ) เรียก **17 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.9.1** — plugin jar หลักของตระกูล Paper + legacy
+รุ่นที่เผยแพร่ล่าสุด: **v0.10.0** — plugin jar หลักของตระกูล Paper + legacy
 1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
 ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
-offline) — v0.9.1 ปรับ UX คำสั่ง (Tab completion + ปุ่มคลิกคัดลอกผล setup
-ครบทุก loader) และทำให้ `topdown_png` จาก heightmap ถูกต้องทุก adapter —
-ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.9.1.jar`)
+offline) — v0.10.0 เพิ่ม read tools (`get_players`, `get_world_state`)
+ครบทุก adapter และ jar Fabric/NeoForge โหลดได้ใน client world
+(embedded endpoint บน client ถูกล็อกให้เป็น loopback เท่านั้น) —
+ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.10.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.9.1.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.10.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`

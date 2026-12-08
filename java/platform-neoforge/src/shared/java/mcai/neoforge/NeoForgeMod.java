@@ -45,7 +45,7 @@ import org.slf4j.LoggerFactory;
 /** Data-plane mod. Runs embedded MCP mode and/or broker mode; direct-AI is opt-in. */
 @Mod("mc_ai_mcp")
 public final class NeoForgeMod {
-    public static final String VERSION = "0.9.1";
+    public static final String VERSION = "0.10.0";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Logger LOG = LoggerFactory.getLogger("mc-ai-mcp");
 
@@ -235,7 +235,7 @@ public final class NeoForgeMod {
     private void startEmbedded() throws IOException {
         String token = loadOrCreateToken();
         String host = config.embeddedHost();
-        if (net.neoforged.fml.loading.FMLEnvironment.dist == net.neoforged.api.distmarker.Dist.CLIENT && !isLoopback(host)) {
+        if (isClientDist() && !isLoopback(host)) {
             LOG.warn("embedded MCP on a client must stay on loopback; forcing 127.0.0.1 (was {})", host);
             host = "127.0.0.1";
         }
@@ -243,6 +243,22 @@ public final class NeoForgeMod {
         embedded.start();
         LOG.info("embedded MCP endpoint on http://{}:{}/mcp (token in config/mc-ai-mcp/mcp-token.txt)",
             host, embedded.port());
+    }
+
+    /** Loader 4.x exposes a dist field, 9+/26.x expose getDist(); reflect for one shared source. */
+    private static boolean isClientDist() {
+        try {
+            Class<?> env = Class.forName("net.neoforged.fml.loading.FMLEnvironment");
+            Object dist;
+            try {
+                dist = env.getMethod("getDist").invoke(null);
+            } catch (NoSuchMethodException e) {
+                dist = env.getField("dist").get(null);
+            }
+            return String.valueOf(dist).equals("CLIENT");
+        } catch (ReflectiveOperationException e) {
+            return false;
+        }
     }
 
     private static boolean isLoopback(String host) {

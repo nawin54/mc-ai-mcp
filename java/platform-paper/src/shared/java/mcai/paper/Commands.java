@@ -2,6 +2,7 @@ package mcai.paper;
 
 import java.util.ArrayList;
 import java.util.List;
+import mcai.common.BridgeInstaller;
 import mcai.common.McpJsonSnippets;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -127,9 +128,20 @@ public final class Commands implements CommandExecutor, TabCompleter {
         String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
         sender.sendMessage("mc-ai-mcp: native HTTP JSON - click the line below to copy, then paste in your MCP client:");
         sendCopyLine(sender, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
-        String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
-        sender.sendMessage("mc-ai-mcp: universal stdio form - click to copy:");
-        sendCopyLine(sender, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
+        String stdioJson;
+        String stdioIntro;
+        try {
+            java.nio.file.Path dataDir = plugin.getDataFolder().toPath();
+            stdioJson = McpJsonSnippets.build("bridge-file", url, "", McpJsonSnippets.Opts.real(),
+                BridgeInstaller.install(dataDir.resolve("bridge")),
+                dataDir.resolve("mcp-token.txt").toAbsolutePath().toString());
+            stdioIntro = "mc-ai-mcp: stdio form (bridge installed automatically) - click to copy:";
+        } catch (IllegalStateException e) {
+            stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
+            stdioIntro = "mc-ai-mcp: stdio form (bridge install failed: " + e.getMessage() + ") - click to copy:";
+        }
+        sender.sendMessage(stdioIntro);
+        sendCopyLine(sender, "mc-ai-mcp: [Click to copy: stdio JSON (bridge installed)]", stdioJson);
         sendCopyLine(sender, "mc-ai-mcp: [Click to copy: token only]", token);
         sender.sendMessage("mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
         sender.sendMessage("mc-ai-mcp: the lines above are sent only to you (and the server console); "

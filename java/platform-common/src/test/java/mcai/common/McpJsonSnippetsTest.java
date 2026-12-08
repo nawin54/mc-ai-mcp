@@ -49,6 +49,31 @@ class McpJsonSnippetsTest {
     }
 
     @Test
+    void bridgeFileFlavorUsesInstalledBridgeAndTokenFile() throws Exception {
+        String bridge = "C:\\plugins\\mc-ai-mcp\\bridge\\mcp-bridge.mjs";
+        String tokenFile = "C:\\plugins\\mc-ai-mcp\\mcp-token.txt";
+        String raw = McpJsonSnippets.build("bridge-file", URL, TOKEN,
+            McpJsonSnippets.Opts.real(), bridge, tokenFile);
+        assertFalse(raw.contains("%LOCALAPPDATA%"));
+        assertFalse(raw.contains(TOKEN));
+        var entry = MAPPER.readTree(raw).path("mcpServers").path("mc-ai-mcp");
+        assertEquals("node", entry.path("command").asText());
+        var args = entry.path("args");
+        assertEquals(5, args.size());
+        assertEquals(bridge, args.get(0).asText());
+        assertEquals("--url", args.get(1).asText());
+        assertEquals(URL, args.get(2).asText());
+        assertEquals("--token-file", args.get(3).asText());
+        assertEquals(tokenFile, args.get(4).asText());
+        for (var arg : args) {
+            assertFalse("--token".equals(arg.asText()), "inline --token flag must not appear");
+        }
+        var masked = MAPPER.readTree(McpJsonSnippets.build("bridge-file", URL, TOKEN,
+            McpJsonSnippets.Opts.masked(), bridge, tokenFile));
+        assertEquals(tokenFile, masked.path("mcpServers").path("mc-ai-mcp").path("args").get(4).asText());
+    }
+
+    @Test
     void flavorsListStable() {
         assertTrue(McpJsonSnippets.flavors().contains("claude"));
         assertTrue(McpJsonSnippets.flavors().contains("stdio-env"));

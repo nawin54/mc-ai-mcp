@@ -10,6 +10,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import mcai.common.BridgeInstaller;
 import mcai.common.McpJsonSnippets;
 import mcai.core.ai.EffortMap;
 import net.minecraft.server.command.ServerCommandSource;
@@ -83,9 +84,21 @@ public final class FabricCommands {
         reply(ctx, "mc-ai-mcp: native HTTP JSON - click the line below to copy, then paste in your MCP client:");
         String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
         replyCopy(ctx, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
-        reply(ctx, "mc-ai-mcp: universal stdio form - click to copy:");
-        String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
-        replyCopy(ctx, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
+        String stdioJson;
+        String stdioIntro;
+        try {
+            java.nio.file.Path base = net.fabricmc.loader.api.FabricLoader.getInstance()
+                .getConfigDir().resolve("mc-ai-mcp");
+            stdioJson = McpJsonSnippets.build("bridge-file", url, "", McpJsonSnippets.Opts.real(),
+                BridgeInstaller.install(base.resolve("bridge")),
+                base.resolve("mcp-token.txt").toAbsolutePath().toString());
+            stdioIntro = "mc-ai-mcp: stdio form (bridge installed automatically) - click to copy:";
+        } catch (IllegalStateException e) {
+            stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
+            stdioIntro = "mc-ai-mcp: stdio form (bridge install failed: " + e.getMessage() + ") - click to copy:";
+        }
+        reply(ctx, stdioIntro);
+        replyCopy(ctx, "mc-ai-mcp: [Click to copy: stdio JSON (bridge installed)]", stdioJson);
         replyCopy(ctx, "mc-ai-mcp: [Click to copy: token only]", token);
         reply(ctx, "mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
         reply(ctx, "mc-ai-mcp: the lines above are sent only to you (and the server console); token file: config/mc-ai-mcp/mcp-token.txt");

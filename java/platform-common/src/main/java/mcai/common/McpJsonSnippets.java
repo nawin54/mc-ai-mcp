@@ -18,6 +18,11 @@ public final class McpJsonSnippets {
     }
 
     public static String build(String flavor, String url, String token, Opts opts) {
+        return build(flavor, url, token, opts, null, null);
+    }
+
+    public static String build(String flavor, String url, String token, Opts opts,
+                               String bridgePath, String tokenFilePath) {
         String t = opts.maskToken() ? "<token>" : token;
         String name = "mc-ai-mcp";
         return switch (flavor) {
@@ -47,8 +52,20 @@ public final class McpJsonSnippets {
                 url = "%s"
                 bearer_token = "%s"
                 """.formatted(name, url, t).trim();
+            case "bridge-file" -> {
+                if (bridgePath == null || tokenFilePath == null) {
+                    throw new IllegalArgumentException("bridge-file requires bridgePath and tokenFilePath");
+                }
+                yield """
+                    {"mcpServers":{"%s":{"command":"node","args":["%s","--url","%s","--token-file","%s"]}}}
+                    """.formatted(name, jsonEscape(bridgePath), jsonEscape(url), jsonEscape(tokenFilePath)).trim();
+            }
             default -> throw new IllegalArgumentException("unknown flavor: " + flavor);
         };
+    }
+
+    private static String jsonEscape(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     public static List<String> flavors() {

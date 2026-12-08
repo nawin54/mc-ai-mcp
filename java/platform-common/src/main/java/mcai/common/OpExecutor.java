@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.HashSet;
+import java.util.Set;
 import mcai.core.TemplateCodec;
 
 /**
@@ -35,6 +37,7 @@ public final class OpExecutor {
         try {
             return switch (type) {
                 case "fill_box" -> fillBox(seq, p);
+                case "replace_blocks" -> replaceBlocks(seq, p);
                 case "set_block" -> setBlock(seq, p);
                 case "clone_region" -> cloneRegion(seq, p);
                 case "save_template" -> saveTemplate(p);
@@ -66,6 +69,42 @@ public final class OpExecutor {
             snapshots.push(new SnapshotRing.Snap(seq, "fill_box", minX, minY, minZ, before));
         }
         return placed > 0 ? Outcome.applied() : Outcome.rejected("write_failed");
+    }
+
+    /** Mask replacement: only blocks whose type id is in {@code from} become {@code to}. */
+    private Outcome replaceBlocks(long seq, JsonNode p) {
+        JsonNode min = p.path("box").path("min");
+        JsonNode max = p.path("box").path("max");
+        int minX = min.get(0).asInt();
+        int minY = min.get(1).asInt();
+        int minZ = min.get(2).asInt();
+        int maxX = max.get(0).asInt();
+        int maxY = max.get(1).asInt();
+        int maxZ = max.get(2).asInt();
+        Set<String> from = new HashSet<>();
+        JsonNode fromNode = p.path("from");
+        if (fromNode.isArray()) {
+            for (JsonNode n : fromNode) from.add(n.asText());
+        } else if (fromNode.isTextual()) {
+            from.add(fromNode.asText());
+        }
+        String to = p.path("to").asText();
+        byte[] before = world.snapshot(minX, minY, minZ, maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1);
+        int matched = 0;
+        int changed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    if (!from.contains(world.blockAt(x, y, z))) continue;
+                    matched++;
+                    if (world.setBlock(x, y, z, to)) changed++;
+                }
+            }
+        }
+        if (matched == 0) return Outcome.applied();
+        if (changed == 0) return Outcome.rejected("write_failed");
+        snapshots.push(new SnapshotRing.Snap(seq, "replace_blocks", minX, minY, minZ, before));
+        return Outcome.applied();
     }
 
     private Outcome setBlock(long seq, JsonNode p) {

@@ -45,6 +45,33 @@ class OpExecutorTest {
     }
 
     @Test
+    void replaceBlocksSwapsOnlyMatchingTypesAndUndoRestores(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:grass_block");
+        world.setBlock(1, 0, 0, "minecraft:stone");
+        assertTrue(ex.apply(op("replace_blocks",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[1,0,0]},"
+                + "\"from\":[\"minecraft:grass_block\"],\"to\":\"minecraft:dirt\"}")).ok());
+        assertEquals("minecraft:dirt", world.blockAt(0, 0, 0));
+        assertEquals("minecraft:stone", world.blockAt(1, 0, 0));
+        assertTrue(ex.apply(op("undo_last", "{}")).ok());
+        assertEquals("minecraft:grass_block", world.blockAt(0, 0, 0));
+    }
+
+    @Test
+    void replaceBlocksWithNoMatchesIsNoOp(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:stone");
+        assertTrue(ex.apply(op("replace_blocks",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[0,0,0]},"
+                + "\"from\":\"minecraft:grass_block\",\"to\":\"minecraft:dirt\"}")).ok());
+        assertEquals("minecraft:stone", world.blockAt(0, 0, 0));
+        assertFalse(ex.apply(op("undo_last", "{}")).ok(), "no-op must not push a snapshot");
+    }
+
+    @Test
     void cloneRegionCopiesBlocks(@TempDir Path dir) throws Exception {
         FakeWorldOps world = new FakeWorldOps();
         OpExecutor ex = executor(world, dir);

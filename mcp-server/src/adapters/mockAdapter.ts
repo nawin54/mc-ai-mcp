@@ -106,13 +106,22 @@ export class MockAdapter {
 
   applyOp(op: Op): void {
     const p: any = op.payload;
-    const mutating = ["fill_box", "set_block", "clone_region", "paste_template", "clear_foundation"].includes(op.type);
+    const mutating = ["fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "clear_foundation"].includes(op.type);
     if (mutating) this.snapshot();
     if (op.type === "fill_box") {
       const b: Box = p.box;
       for (let x = b.min[0]; x <= b.max[0]; x++)
         for (let y = b.min[1]; y <= b.max[1]; y++)
           for (let z = b.min[2]; z <= b.max[2]; z++) this.set(x, y, z, p.block);
+    } else if (op.type === "replace_blocks") {
+      const b: Box = p.box;
+      const from = new Set<string>(Array.isArray(p.from) ? p.from : [p.from]);
+      for (let x = b.min[0]; x <= b.max[0]; x++)
+        for (let y = b.min[1]; y <= b.max[1]; y++)
+          for (let z = b.min[2]; z <= b.max[2]; z++) {
+            const cur = this.world.get(key(x, y, z));
+            if (cur !== undefined && from.has(cur)) this.set(x, y, z, p.to);
+          }
     } else if (op.type === "set_block") {
       this.set(p.pos[0], p.pos[1], p.pos[2], p.block);
     } else if (op.type === "clone_region") {

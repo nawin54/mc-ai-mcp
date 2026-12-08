@@ -19,7 +19,7 @@ export type AdapterHubLike = {
 export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike };
 type Result = { ok: true; value: any } | { ok: false; error: string; code: string };
 
-const BULK = new Set(["fill_box", "clone_region", "paste_template", "clear_foundation"]);
+const BULK = new Set(["fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"]);
 const quota = new Map<string, number>(); // sessionId -> set_block count (process-local; resets on restart, acceptable v1)
 
 export const BUILTIN_TEMPLATES = ["hut-8x8", "tower-r6", "walkway-4x16"];
@@ -47,7 +47,7 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
     const b = v.box ?? v.region ?? v.src;
     if (b && !ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
   }
-  if (tool === "fill_box" || tool === "clone_region" || tool === "clear_foundation" || tool === "paste_template") {
+  if (tool === "fill_box" || tool === "replace_blocks" || tool === "clone_region" || tool === "clear_foundation" || tool === "paste_template") {
     const b = v.box ?? v.region ?? v.src;
     if (b) {
       const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
@@ -65,6 +65,19 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
     const used = quota.get(s.id) ?? 0;
     if (used >= ctx.config.fineEditMaxCalls) return { ok: false, error: "fine-edit quota exhausted; use bulk tools", code: "fine_edit_quota" };
     quota.set(s.id, used + 1);
+  }
+  if (tool === "replace_blocks") {
+    const BLOCK_ID_RE = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
+    const from: unknown[] = Array.isArray(v.from) ? v.from : [v.from];
+    if (from.length < 1 || from.length > 16) return { ok: false, error: "from must be 1..16 block ids", code: "schema" };
+    for (const id of from) {
+      if (typeof id !== "string" || id.length === 0 || !BLOCK_ID_RE.test(id)) {
+        return { ok: false, error: `invalid from block id: ${String(id)}`, code: "schema" };
+      }
+    }
+    if (typeof v.to !== "string" || v.to.length === 0 || !BLOCK_ID_RE.test(v.to)) {
+      return { ok: false, error: `invalid to block id: ${String(v.to)}`, code: "schema" };
+    }
   }
   if (tool === "paste_template" && !templateExists(v.template)) return { ok: false, error: "unknown template", code: "unknown_template" };
   if (tool === "compose_zone") {

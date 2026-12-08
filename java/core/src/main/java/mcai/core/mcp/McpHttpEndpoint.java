@@ -33,6 +33,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("get_players", "Read-only: online players with name, dimension, x/y/z and health."),
         Map.entry("get_world_state", "Read-only: world time and weather."),
         Map.entry("fill_box", "PRIMARY BULK TOOL. Fill an axis-aligned box inside the session extent."),
+        Map.entry("replace_blocks", "Replace only blocks matching `from` with `to` inside the session extent (mask replace); snapshotted for undo_last."),
         Map.entry("set_block", "Fine-edit only: place ONE block (quota 512/session). Do not use for bulk builds - use fill_box/clone_region/paste_template."),
         Map.entry("clone_region", "PRIMARY BULK TOOL. Copy a region inside the extent to another anchor."),
         Map.entry("paste_template", "PRIMARY BULK TOOL. Paste a saved template at an anchor (use for repeated modules)."),

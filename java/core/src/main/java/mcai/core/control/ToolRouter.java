@@ -141,7 +141,7 @@ public final class ToolRouter {
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
                 case "compose_zone" -> composeZone(args);
-                case "fill_box", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last"
+                case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last"
                     -> mutate(tool, args);
                 default -> Result.err("unknown_tool", "unknown tool");
             };
@@ -325,7 +325,7 @@ public final class ToolRouter {
             }
             templates.add(name);
         }
-        boolean chunkable = tool.equals("fill_box") || tool.equals("clone_region");
+        boolean chunkable = tool.equals("fill_box") || tool.equals("replace_blocks") || tool.equals("clone_region");
         if (chunkable && box != null && box.volume() > CHUNK_BLOCKS) {
             List<JsonNode> payloads = chunkPayloads(tool, a, box);
             long first = 0;
@@ -393,7 +393,7 @@ public final class ToolRouter {
     /** Builds per-chunk payloads; clone_region dst anchor shifts with each chunk. */
     private static List<JsonNode> chunkPayloads(String tool, JsonNode a, Bounds b) {
         JsonNode dstNode = a.path("dst");
-        String boxKey = tool.equals("fill_box") ? "box" : "src";
+        String boxKey = tool.equals("clone_region") ? "src" : "box";
         List<JsonNode> out = new ArrayList<>();
         for (int[] c : splitBox(b)) {
             ObjectNode p = a.deepCopy();

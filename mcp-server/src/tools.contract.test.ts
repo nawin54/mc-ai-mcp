@@ -24,7 +24,13 @@ async function waitFor(cond: () => boolean, ms = 3000): Promise<void> {
 
 async function call(name: string, args: Record<string, unknown>): Promise<any> {
   const r: any = await client.callTool({ name, arguments: args });
-  const body = JSON.parse(r.content?.[0]?.text ?? "{}");
+  const text = r.content?.[0]?.text ?? "{}";
+  let body: any;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = { error: String(text) };
+  }
   if (r.isError) throw new Error(`tool ${name} failed: ${body.error ?? ""} [${body.code ?? ""}]`);
   return body;
 }
@@ -146,6 +152,31 @@ describe("15-tool contract suite", () => {
       "fill_box",
       { session_id: sid, box: { min: [x, 0, 0], max: [x + 8, 0, 0] }, block: "minecraft:stone" },
       "out_of_extent",
+    );
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("replace_blocks swaps only matching blocks; bad from id rejected", async () => {
+    const sid = await newSession("replace");
+    const x = originOf(sid);
+    await call("fill_box", { session_id: sid, box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" });
+    await poll0(sid);
+    await call("set_block", { session_id: sid, pos: [x, 0, 0], block: "minecraft:grass_block" });
+    await poll0(sid);
+    const rep = await call("replace_blocks", {
+      session_id: sid,
+      box: { min: [x, 0, 0], max: [x + 1, 0, 1] },
+      from: "minecraft:grass_block",
+      to: "minecraft:dirt",
+    });
+    expect(rep.ticket_id).toBeTruthy();
+    await poll0(sid);
+    expect(adapter.world.get(`${x},0,0`)).toBe("minecraft:dirt");
+    expect(adapter.world.get(`${x + 1},0,1`)).toBe("minecraft:stone");
+    await expectErr(
+      "replace_blocks",
+      { session_id: sid, box: { min: [x, 0, 0], max: [x, 0, 0] }, from: "NotAValid", to: "minecraft:dirt" },
+      "Input validation error",
     );
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);

@@ -72,6 +72,58 @@ class ToolRouterTest {
     }
 
     @Test
+    void replaceBlocksEnqueuesInExtentAndDrains() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode rep = h.ok("replace_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},"
+            + "\"from\":\"minecraft:grass_block\",\"to\":\"minecraft:dirt\"}");
+        assertTrue(rep.path("ticket_id").asText().startsWith(sid));
+        assertEquals(1, h.journal.depth(sid));
+        h.router.drain(sid);
+        assertEquals(1, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+    }
+
+    @Test
+    void replaceBlocksRejectsOutOfExtentBox() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        ToolRouter.Result out = h.err("replace_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[9,64,0]},"
+            + "\"from\":\"minecraft:grass_block\",\"to\":\"minecraft:dirt\"}");
+        assertEquals("out_of_extent", out.code());
+    }
+
+    @Test
+    void replaceBlocksChunksCarryFromAndTo() throws Exception {
+        Harness h = new Harness(2, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.ok("session_start", "{\"name\":\"big\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":64,\"dz\":64}}").path("id").asText();
+        JsonNode body = h.ok("replace_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[63,127,63]},"
+            + "\"from\":[\"minecraft:grass_block\",\"minecraft:stone\"],\"to\":\"minecraft:dirt\"}");
+        assertEquals(128, body.path("chunks").asInt());
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals(128, ops.size());
+        for (OpJournal.JOp op : ops) {
+            assertEquals("replace_blocks", op.type());
+            JsonNode payload = op.payload();
+            assertTrue(payload.path("from").isArray());
+            assertEquals(2, payload.path("from").size());
+            assertEquals("minecraft:grass_block", payload.path("from").get(0).asText());
+            assertEquals("minecraft:dirt", payload.path("to").asText());
+            JsonNode b = payload.path("box");
+            long vol = (long) (b.path("max").get(0).asInt() - b.path("min").get(0).asInt() + 1)
+                * (b.path("max").get(1).asInt() - b.path("min").get(1).asInt() + 1)
+                * (b.path("max").get(2).asInt() - b.path("min").get(2).asInt() + 1);
+            assertTrue(vol <= ToolRouter.CHUNK_BLOCKS, "chunk volume " + vol);
+        }
+        assertEquals(0, ops.get(0).payload().path("box").path("min").get(2).asInt());
+        assertEquals(63, ops.get(ops.size() - 1).payload().path("box").path("max").get(0).asInt());
+    }
+
+    @Test
     void queueControlPausesJournalAndResumeKicksDrainer() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

@@ -206,6 +206,27 @@ function applyOp(op) {
     }
     return true;
   }
+  if (op.type === "replace_blocks") {
+    const [x0, y0, z0] = p.box?.min ?? [];
+    const [x1, y1, z1] = p.box?.max ?? [];
+    if ([x0, y0, z0, x1, y1, z1].some((v) => typeof v !== "number")) throw new Error("bad box");
+    const vol = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    if (vol > MAX_FILL) throw new Error("op_too_large");
+    const from = new Set(Array.isArray(p.from) ? p.from : [p.from]);
+    if (!from.size || Array.from(from).some((id) => typeof id !== "string")) throw new Error("bad from");
+    const perm = BlockPermutation.resolve(p.to);
+    const snap = [];
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const blk = d.getBlock({ x, y, z });
+      if (!blk) throw new Error("chunk_not_loaded");
+      if (from.has(blk.typeId)) {
+        snap.push({ x, y, z, block: blk.typeId });
+        blk.setPermutation(perm);
+      }
+    }
+    if (snap.length) pushSnap(op.sessionId, snap);
+    return true;
+  }
   if (op.type === "paste_template") {
     const name = p.template ?? p.name;
     const anchor = p.anchor;

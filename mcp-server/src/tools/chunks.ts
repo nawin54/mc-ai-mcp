@@ -41,13 +41,13 @@ export function splitBox(min: [number, number, number], max: [number, number, nu
   return out;
 }
 
-/** Chunked payloads for fill_box / clone_region; other tools pass through untouched. */
+/** Chunked payloads for fill_box / replace_blocks / clone_region; other tools pass through untouched. */
 export function chunkPayload(name: string, value: any): any[] {
-  if (name !== "fill_box" && name !== "clone_region") return [value];
-  const b: Box = name === "fill_box" ? value.box : value.src;
+  if (name !== "fill_box" && name !== "replace_blocks" && name !== "clone_region") return [value];
+  const b: Box = name === "clone_region" ? value.src : value.box;
   if (volume(b) <= CHUNK_BLOCKS) return [value];
   return splitBox(b.min, b.max).map((box) => {
-    const p = { ...value, [name === "fill_box" ? "box" : "src"]: box };
+    const p = { ...value, [name === "clone_region" ? "src" : "box"]: box };
     if (name === "clone_region") {
       p.dst = [
         value.dst[0] + (box.min[0] - b.min[0]),

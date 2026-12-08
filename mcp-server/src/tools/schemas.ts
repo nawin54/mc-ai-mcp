@@ -5,6 +5,7 @@ export type ToolDef = { name: string; description: string; mutating: boolean; in
 const pos = z.tuple([z.number().int(), z.number().int(), z.number().int()]);
 const box = z.object({ min: pos, max: pos }); // inclusive
 const BLOCK = z.string().regex(/^minecraft:[a-z0-9_]+$/);
+const BLOCK_ID = z.string().min(1).regex(/^[a-z0-9_.-]+:[a-z0-9_./-]+$/);
 const sessionId = z.string().uuid();
 
 export const TOOLS: ToolDef[] = [
@@ -26,6 +27,9 @@ export const TOOLS: ToolDef[] = [
   { name: "fill_box", mutating: true,
     description: "PRIMARY BULK TOOL. Fill an axis-aligned box with a block. Must be inside the session extent. Asynchronous: returns ticket_id.",
     input: z.object({ session_id: sessionId, box, block: BLOCK, wait: z.boolean().optional() }) },
+  { name: "replace_blocks", mutating: true,
+    description: "Replace ONLY matching blocks with another block inside the session extent (mask replace); e.g. grass->dirt under paths or palette swaps.",
+    input: z.object({ session_id: sessionId, box, from: z.union([BLOCK_ID, z.array(BLOCK_ID).min(1).max(16)]), to: BLOCK_ID }) },
   { name: "set_block", mutating: true,
     description: "Fine-edit only: place ONE block. Do not use for bulk builds - use fill_box/clone_region/paste_template. Quota 512 calls/session.",
     input: z.object({ session_id: sessionId, pos, block: BLOCK }) },

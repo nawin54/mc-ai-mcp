@@ -78,7 +78,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       if (!first) first = chunk.seq;
       last = chunk.seq;
     }
-    const b = name === "fill_box" ? r.value.box : r.value.src;
+    const b = name === "clone_region" ? r.value.src : r.value.box;
     const blocks = (b.max[0] - b.min[0] + 1) * (b.max[1] - b.min[1] + 1) * (b.max[2] - b.min[2] + 1);
     return { ticket_id: `${r.value.session_id}:${first}`, seq: first, seq_end: last, chunks: payloads.length, blocks };
   }

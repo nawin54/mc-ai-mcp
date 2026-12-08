@@ -125,12 +125,10 @@ public final class Commands implements CommandExecutor, TabCompleter {
             sender.sendMessage("  - " + u);
         }
         String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
-        sender.sendMessage("mc-ai-mcp: paste this into your MCP client (native HTTP):");
-        for (String line : httpJson.split("\n")) sender.sendMessage(line);
+        sender.sendMessage("mc-ai-mcp: native HTTP JSON - click the line below to copy, then paste in your MCP client:");
         sendCopyLine(sender, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
         String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
-        sender.sendMessage("mc-ai-mcp: universal stdio form (works with command+args clients):");
-        for (String line : stdioJson.split("\n")) sender.sendMessage(line);
+        sender.sendMessage("mc-ai-mcp: universal stdio form - click to copy:");
         sendCopyLine(sender, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
         sendCopyLine(sender, "mc-ai-mcp: [Click to copy: token only]", token);
         sender.sendMessage("mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");

@@ -99,13 +99,11 @@ public final class FabricCommands {
         for (String u : McpJsonSnippets.localUrlCandidates(mod.embeddedPort())) {
             reply(ctx, "  - " + u);
         }
-        reply(ctx, "mc-ai-mcp: paste into your MCP client (native HTTP):");
+        reply(ctx, "mc-ai-mcp: native HTTP JSON - click the line below to copy, then paste in your MCP client:");
         String httpJson = McpJsonSnippets.build("http", url, token, McpJsonSnippets.Opts.real());
-        reply(ctx, httpJson);
         replyCopy(ctx, "mc-ai-mcp: [Click to copy: MCP JSON (http)]", httpJson);
-        reply(ctx, "mc-ai-mcp: universal stdio form (command+args clients):");
+        reply(ctx, "mc-ai-mcp: universal stdio form - click to copy:");
         String stdioJson = McpJsonSnippets.build("claude", url, token, McpJsonSnippets.Opts.real());
-        reply(ctx, stdioJson);
         replyCopy(ctx, "mc-ai-mcp: [Click to copy: stdio JSON]", stdioJson);
         replyCopy(ctx, "mc-ai-mcp: [Click to copy: token only]", token);
         reply(ctx, "mc-ai-mcp: more flavors: /aibuild config json <http|cursor|vscode|claude|windows-bat|codex>");
@@ -195,6 +193,10 @@ public final class FabricCommands {
     }
 
     private static int replyCopy(CommandContext<ServerCommandSource> ctx, String label, String value) {
+        if (ctx.getSource().getEntity() == null) {
+            ctx.getSource().sendFeedback(() -> Text.literal(label + " -> " + value), false);
+            return 1;
+        }
         Text text = Text.literal(label).styled(style -> style.withClickEvent(new ClickEvent.CopyToClipboard(value)));
         ctx.getSource().sendFeedback(() -> text, false);
         return 1;

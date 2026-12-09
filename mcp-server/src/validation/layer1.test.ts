@@ -53,4 +53,28 @@ describe("layer1", () => {
     const r2 = validateCall("paste_template", { session_id: s.id, template: "nope", anchor: [0,64,0] }, { sessions, queue, now: 1, config });
     expect(r2).toMatchObject({ ok: false, code: "unknown_template" });
   });
+
+  it("validates block states shape", () => {
+    const { sessions, queue, s, config } = setup();
+    const ok = validateCall("set_block", { session_id: s.id, pos: [1,64,1], block: "minecraft:oak_stairs", states: { facing: "east" } }, { sessions, queue, now: 1, config });
+    expect(ok).toMatchObject({ ok: true });
+    const tooMany: Record<string, string> = {};
+    for (let i = 0; i < 17; i++) tooMany[`k${i}`] = "v";
+    const r = validateCall("set_block", { session_id: s.id, pos: [2,64,2], block: "minecraft:oak_stairs", states: tooMany }, { sessions, queue, now: 1, config });
+    expect(r).toMatchObject({ ok: false, code: "schema" });
+    const badValue = validateCall("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [1,64,1] }, block: "minecraft:oak_log", states: { axis: ["x"] } }, { sessions, queue, now: 1, config });
+    expect(badValue).toMatchObject({ ok: false, code: "schema" });
+  });
+
+  it("gates entity tools to the session extent and required display payloads", () => {
+    const { sessions, queue, s, config } = setup();
+    const ok = validateCall("spawn_armor_stand", { session_id: s.id, pos: [1,64,1], pose: "salute" }, { sessions, queue, now: 1, config });
+    expect(ok).toMatchObject({ ok: true });
+    const outside = validateCall("summon_mob", { session_id: s.id, type: "minecraft:pig", pos: [40,64,40] }, { sessions, queue, now: 1, config });
+    expect(outside).toMatchObject({ ok: false, code: "out_of_extent" });
+    const noItem = validateCall("spawn_display", { session_id: s.id, kind: "item", pos: [1,64,1] }, { sessions, queue, now: 1, config });
+    expect(noItem).toMatchObject({ ok: false, code: "schema" });
+    const okText = validateCall("spawn_display", { session_id: s.id, kind: "text", pos: [1,64,1], text: "Hello" }, { sessions, queue, now: 1, config });
+    expect(okText).toMatchObject({ ok: true });
+  });
 });

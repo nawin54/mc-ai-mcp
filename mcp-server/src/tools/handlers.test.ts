@@ -87,4 +87,28 @@ describe("handlers", () => {
     expect(r.state).toBe("cancel");
     expect(queue.depth(s.id)).toBe(0);
   });
+
+  it("session_start reports capabilities (defaults false without a hub)", async () => {
+    const { ctx } = setup();
+    const s: any = await handleTool("session_start", { name: "a", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 } }, ctx);
+    expect(s.capabilities).toMatchObject({ entity_decor: false, block_states: false });
+  });
+
+  it("entity tools enqueue ops and pass states through", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const spawn: any = await handleTool("spawn_armor_stand", {
+      session_id: s.id, pos: [1,64,1], pose: "salute", small: true, arms: true, held_item: "minecraft:diamond_sword", rotation: 90,
+    }, ctx);
+    expect(spawn.ticket_id).toBe(`${s.id}:1`);
+    await handleTool("spawn_display", { session_id: s.id, kind: "item", pos: [2,64,2], item: "minecraft:diamond", scale: 2, billboard: "center" }, ctx);
+    await handleTool("spawn_item_frame", { session_id: s.id, pos: [3,64,3], facing: "north", item: "minecraft:map" }, ctx);
+    await handleTool("summon_mob", { session_id: s.id, type: "minecraft:pig", pos: [4,64,4], name: "GatePig" }, ctx);
+    await handleTool("set_block", { session_id: s.id, pos: [5,64,5], block: "minecraft:oak_stairs", states: { facing: "east", half: "top" } }, ctx);
+    expect(queue.depth(s.id)).toBe(5);
+    await expect(handleTool("spawn_armor_stand", { session_id: s.id, pos: [40,64,1] }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+    await expect(handleTool("spawn_display", { session_id: s.id, kind: "item", pos: [1,64,1] }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+  });
 });

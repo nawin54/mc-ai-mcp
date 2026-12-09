@@ -11,6 +11,8 @@ export type AdapterHubLike = {
     bounds?: { minX: number; minY: number; minZ: number; dx: number; dy: number; dz: number },
   ): Promise<string[]>;
   metrics(adapterId?: string): unknown;
+  isOnline?(adapterId: string): boolean;
+  dispatchPending?(sessionId: string, adapterId: string): number;
   requestPlayers(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown[]>;
   requestWorld(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown>;
   setPaused(sessionId: string, paused: boolean): void;
@@ -20,6 +22,7 @@ export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; confi
 type Result = { ok: true; value: any } | { ok: false; error: string; code: string };
 
 const BULK = new Set(["fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"]);
+const ENTITY_TOOLS = new Set(["spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob"]);
 const quota = new Map<string, number>(); // sessionId -> set_block count (process-local; resets on restart, acceptable v1)
 
 export const BUILTIN_TEMPLATES = ["hut-8x8", "tower-r6", "walkway-4x16"];
@@ -85,6 +88,16 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
       if (!templateExists(p.template)) return { ok: false, error: `unknown template: ${p.template}`, code: "unknown_template" };
       if (!ctx.sessions.contains(s, { min: p.anchor, max: p.anchor })) return { ok: false, error: "anchor outside session extent", code: "out_of_extent" };
     }
+  }
+  if (ENTITY_TOOLS.has(tool)) {
+    if (!ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {
+      return { ok: false, error: "pos outside session extent", code: "out_of_extent" };
+    }
+  }
+  if (tool === "spawn_display") {
+    if (v.kind === "item" && !v.item) return { ok: false, error: "kind=item requires item", code: "schema" };
+    if (v.kind === "block" && !v.block) return { ok: false, error: "kind=block requires block", code: "schema" };
+    if (v.kind === "text" && !v.text) return { ok: false, error: "kind=text requires text", code: "schema" };
   }
   return { ok: true, value: v };
 }

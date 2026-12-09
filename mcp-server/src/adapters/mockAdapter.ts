@@ -1,23 +1,41 @@
 import { WebSocket } from "ws";
 import type { Op } from "../queue/opQueue.js";
-import type { OutMsg } from "../connector/protocol.js";
+import type { AdapterCapabilities, OutMsg } from "../connector/protocol.js";
 
 type Vec3 = [number, number, number];
 type Box = { min: Vec3; max: Vec3 };
+type BlockStates = Record<string, string | number | boolean>;
+type EntityRec = { seq: number; ref: string; type: string; pos: Vec3 };
+type UndoEntry = { kind: "blocks"; snapshot: Map<string, string> } | { kind: "entity"; ref: string };
 
 export type MockAdapterOpts = {
   url: string;
   adapterId: string;
   token: string;
-  capabilities?: { topdown_png: boolean; native_templates: boolean };
+  capabilities?: AdapterCapabilities;
+  entityMax?: number;
 };
 
 const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
 const SNAPSHOT_RING = 8;
 
+/** Block string with optional state suffix, e.g. minecraft:oak_stairs[facing=east,half=top]. */
+export function blockWithStates(id: string, states?: BlockStates): string {
+  if (!states || Object.keys(states).length === 0) return id;
+  const pairs = Object.keys(states).sort().map((k) => `${k}=${String(states[k])}`);
+  return `${id}[${pairs.join(",")}]`;
+}
+
+function typeOf(block: string): string {
+  const i = block.indexOf("[");
+  return i < 0 ? block : block.slice(0, i);
+}
+
 export class MockAdapter {
   world = new Map<string, string>();
-  private snapshots: Map<string, string>[] = [];
+  /** sessionId -> live spawned entities (registry mirrors the Java adapters). */
+  entities = new Map<string, EntityRec[]>();
+  private undoStacks = new Map<string, UndoEntry[]>();
   private templates = new Map<string, Map<string, string>>();
   private lastRegion = new Map<string, Box>();
   private paused = new Set<string>();
@@ -25,8 +43,13 @@ export class MockAdapter {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private watermarks: Record<string, number> = {};
   private stopped = false;
+  private entitySeq = 0;
 
   constructor(private opts: MockAdapterOpts) {}
+
+  private get entityMax(): number {
+    return this.opts.entityMax ?? 512;
+  }
 
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -53,7 +76,7 @@ export class MockAdapter {
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true },
     }));
   }
 
@@ -62,8 +85,15 @@ export class MockAdapter {
     try { msg = JSON.parse(raw); } catch { return; }
     if (msg.kind === "dispatch") {
       this.lastRegion.set(msg.sessionId, this.regionOf(msg.ops));
-      for (const op of msg.ops) this.applyOp(op);
-      const acks = msg.ops.map((op) => ({ v: 1, kind: "ack", sessionId: msg.sessionId, seq: op.seq, state: "applied" }));
+      const acks = [];
+      for (const op of msg.ops) {
+        try {
+          this.applyOp(op);
+          acks.push({ v: 1, kind: "ack", sessionId: msg.sessionId, seq: op.seq, state: "applied" });
+        } catch (e: any) {
+          acks.push({ v: 1, kind: "ack", sessionId: msg.sessionId, seq: op.seq, state: "rejected", reason: String(e?.message ?? e) });
+        }
+      }
       if (acks.length > 0) {
         this.watermarks[msg.sessionId] = Math.max(this.watermarks[msg.sessionId] ?? 0, msg.ops[msg.ops.length - 1].seq);
       }
@@ -94,9 +124,15 @@ export class MockAdapter {
     return { min: [0, 0, 0], max: [7, 3, 7] };
   }
 
-  private snapshot(): void {
-    this.snapshots.push(new Map(this.world));
-    if (this.snapshots.length > SNAPSHOT_RING) this.snapshots.shift();
+  private pushUndo(sessionId: string, entry: UndoEntry): void {
+    const stack = this.undoStacks.get(sessionId) ?? [];
+    stack.push(entry);
+    while (stack.length > SNAPSHOT_RING) stack.shift();
+    this.undoStacks.set(sessionId, stack);
+  }
+
+  private snapshot(sessionId: string): void {
+    this.pushUndo(sessionId, { kind: "blocks", snapshot: new Map(this.world) });
   }
 
   private set(x: number, y: number, z: number, block: string): void {
@@ -104,26 +140,47 @@ export class MockAdapter {
     else this.world.set(key(x, y, z), block);
   }
 
+  private spawnEntity(sessionId: string, seq: number, type: string, pos: Vec3): string {
+    const list = this.entities.get(sessionId) ?? [];
+    if (list.length >= this.entityMax) throw new Error("entity_limit");
+    const ref = `mock-e${++this.entitySeq}`;
+    list.push({ seq, ref, type, pos });
+    this.entities.set(sessionId, list);
+    this.pushUndo(sessionId, { kind: "entity", ref });
+    return ref;
+  }
+
+  private killEntity(sessionId: string, ref: string): boolean {
+    const list = this.entities.get(sessionId) ?? [];
+    const idx = list.findIndex((e) => e.ref === ref);
+    if (idx < 0) return false;
+    list.splice(idx, 1);
+    return true;
+  }
+
   applyOp(op: Op): void {
     const p: any = op.payload;
+    const sid = (p?.session_id as string) ?? op.sessionId;
     const mutating = ["fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "clear_foundation"].includes(op.type);
-    if (mutating) this.snapshot();
+    if (mutating) this.snapshot(sid);
     if (op.type === "fill_box") {
       const b: Box = p.box;
+      const block = blockWithStates(p.block, p.states);
       for (let x = b.min[0]; x <= b.max[0]; x++)
         for (let y = b.min[1]; y <= b.max[1]; y++)
-          for (let z = b.min[2]; z <= b.max[2]; z++) this.set(x, y, z, p.block);
+          for (let z = b.min[2]; z <= b.max[2]; z++) this.set(x, y, z, block);
     } else if (op.type === "replace_blocks") {
       const b: Box = p.box;
       const from = new Set<string>(Array.isArray(p.from) ? p.from : [p.from]);
+      const to = blockWithStates(p.to, p.to_states);
       for (let x = b.min[0]; x <= b.max[0]; x++)
         for (let y = b.min[1]; y <= b.max[1]; y++)
           for (let z = b.min[2]; z <= b.max[2]; z++) {
             const cur = this.world.get(key(x, y, z));
-            if (cur !== undefined && from.has(cur)) this.set(x, y, z, p.to);
+            if (cur !== undefined && from.has(typeOf(cur))) this.set(x, y, z, to);
           }
     } else if (op.type === "set_block") {
-      this.set(p.pos[0], p.pos[1], p.pos[2], p.block);
+      this.set(p.pos[0], p.pos[1], p.pos[2], blockWithStates(p.block, p.states));
     } else if (op.type === "clone_region") {
       const b: Box = p.src;
       const captured = new Map<string, string>();
@@ -161,11 +218,19 @@ export class MockAdapter {
       for (let x = b.min[0]; x <= b.max[0]; x++)
         for (let y = b.min[1] - depth; y <= b.max[1]; y++)
           for (let z = b.min[2]; z <= b.max[2]; z++) this.set(x, y, z, "minecraft:air");
+    } else if (op.type === "spawn_armor_stand" || op.type === "spawn_display" || op.type === "spawn_item_frame" || op.type === "summon_mob") {
+      this.spawnEntity(sid, op.seq, op.type, p.pos);
+    } else if (op.type === "session_end") {
+      if (p.keep_blocks === false) this.entities.delete(sid);
+      this.undoStacks.delete(sid);
     } else if (op.type === "undo_last") {
       const n = p.ops ?? 1;
+      const stack = this.undoStacks.get(sid) ?? [];
       for (let i = 0; i < n; i++) {
-        const snap = this.snapshots.pop();
-        if (snap) this.world = snap;
+        const entry = stack.pop();
+        if (!entry) break;
+        if (entry.kind === "blocks") this.world = entry.snapshot;
+        else this.killEntity(sid, entry.ref);
       }
     }
   }

@@ -24,6 +24,10 @@ public final class SnapshotRing {
         return Optional.ofNullable(ring.peekLast());
     }
 
+    public synchronized Optional<Snap> pop() {
+        return Optional.ofNullable(ring.pollLast());
+    }
+
     public synchronized Optional<Snap> get(long seq) {
         for (Snap s : ring) {
             if (s.seq() == seq) return Optional.of(s);

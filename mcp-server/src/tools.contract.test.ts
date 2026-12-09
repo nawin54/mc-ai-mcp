@@ -279,4 +279,37 @@ describe("15-tool contract suite", () => {
     expect(Array.isArray(png.lines)).toBe(true);
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);
+
+  it("block states apply to set_block/fill_box/replace_blocks", async () => {
+    const sid = await newSession("states");
+    const x = originOf(sid);
+    await call("set_block", { session_id: sid, pos: [x, 0, 0], block: "minecraft:oak_stairs", states: { facing: "east", half: "top" } });
+    await poll0(sid);
+    expect(adapter.world.get(`${x},0,0`)).toBe("minecraft:oak_stairs[facing=east,half=top]");
+    await call("fill_box", { session_id: sid, box: { min: [x + 1, 0, 0], max: [x + 2, 0, 0] }, block: "minecraft:oak_log", states: { axis: "x" } });
+    await poll0(sid);
+    expect(adapter.world.get(`${x + 1},0,0`)).toBe("minecraft:oak_log[axis=x]");
+    await call("replace_blocks", { session_id: sid, box: { min: [x, 0, 0], max: [x + 2, 0, 0] }, from: "minecraft:oak_log", to: "minecraft:oak_slab", to_states: { type: "top" } });
+    await poll0(sid);
+    expect(adapter.world.get(`${x + 2},0,0`)).toBe("minecraft:oak_slab[type=top]");
+    expect(adapter.world.get(`${x},0,0`)).toBe("minecraft:oak_stairs[facing=east,half=top]");
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("entity decoration: spawn, track, undo kills, session_end despawns", async () => {
+    const sid = await newSession("entities");
+    const x = originOf(sid);
+    await call("spawn_armor_stand", { session_id: sid, pos: [x, 0, 0], pose: "salute", arms: true, held_item: "minecraft:diamond_sword", rotation: 90 });
+    await call("spawn_display", { session_id: sid, kind: "text", pos: [x + 1, 0, 0], text: "Hello", billboard: "center" });
+    await call("spawn_item_frame", { session_id: sid, pos: [x + 2, 0, 0], facing: "north", item: "minecraft:map" });
+    await call("summon_mob", { session_id: sid, type: "minecraft:pig", pos: [x + 3, 0, 0], name: "GatePig" });
+    await poll0(sid);
+    expect(adapter.entities.get(sid)?.length).toBe(4);
+    await call("undo_last", { session_id: sid, ops: 1 });
+    await poll0(sid);
+    expect(adapter.entities.get(sid)?.length).toBe(3);
+    await call("session_end", { session_id: sid, keep_blocks: false });
+    await waitFor(() => adapter.entities.get(sid) === undefined);
+    expect(adapter.entities.get(sid)).toBeUndefined();
+  }, 20000);
 });

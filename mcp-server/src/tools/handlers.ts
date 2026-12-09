@@ -6,8 +6,25 @@ import { renderHeightPng } from "./png.js";
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   const r = validateCall(name, raw, ctx);
   if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
-  if (name === "session_start") return ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId: (raw as any).adapter_id ?? "paper-1", now: ctx.now });
-  if (name === "session_end") { ctx.queue.cancelAll(r.value.session_id); return ctx.sessions.end(r.value.session_id, r.value.keep_blocks); }
+  if (name === "session_start") {
+    const s = ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId: (raw as any).adapter_id ?? "paper-1", now: ctx.now });
+    const m = (ctx.hub?.metrics(s.adapterId) ?? {}) as any;
+    return { ...s, capabilities: {
+      topdown_png: !!m?.capabilities?.topdown_png,
+      native_templates: !!m?.capabilities?.native_templates,
+      entity_decor: !!m?.capabilities?.entity_decor,
+      block_states: !!m?.capabilities?.block_states,
+    } };
+  }
+  if (name === "session_end") {
+    const s = ctx.sessions.get(r.value.session_id);
+    ctx.queue.cancelAll(s.id);
+    if (ctx.hub && (!ctx.hub.isOnline || ctx.hub.isOnline(s.adapterId))) {
+      ctx.queue.enqueue(s.id, "session_end", { session_id: s.id, keep_blocks: r.value.keep_blocks });
+      ctx.hub.dispatchPending?.(s.id, s.adapterId);
+    }
+    return ctx.sessions.end(s.id, r.value.keep_blocks);
+  }
   if (name === "get_status") {
     const list = ctx.sessions.list();
     return {

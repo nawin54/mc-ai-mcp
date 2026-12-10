@@ -31,6 +31,8 @@ const cfg = {
   token: readVar("mcai:token", userConfig.token),
   adapterId: readVar("mcai:adapter_id", userConfig.adapterId),
 };
+// Opt-in actions: pack property mcai:enable_actions overrides config.js; default off.
+const ENABLE_ACTIONS = String(readVar("mcai:enable_actions", String(userConfig.enableActions ?? false))).toLowerCase() === "true";
 
 let ws = null;
 let paused = false;
@@ -138,7 +140,98 @@ function onMessage(text) {
     });
   } else if (msg.kind === "request_get_entities") {
     sendEntities(msg);
+  } else if (msg.kind === "request_action") {
+    handleAction(msg);
   }
+}
+
+/** Opt-in typed actions: gate by config, best-effort execute, audit one INFO line. */
+function handleAction(msg) {
+  const started = Date.now();
+  const action = msg.action ?? {};
+  const tool = String(action.tool ?? "");
+  const args = action.args ?? {};
+  const reply = { v: 1, kind: "action_result", requestId: msg.requestId };
+  let result = "error(actions_disabled)";
+  if (!ENABLE_ACTIONS) {
+    reply.ok = false;
+    reply.code = "actions_disabled";
+    reply.error = "opt-in actions are off; set enable_actions=true in the pack property (mcai:enable_actions) and reload";
+  } else {
+    try {
+      reply.result = runAction(tool, args);
+      reply.ok = true;
+      result = "ok";
+    } catch (e) {
+      reply.ok = false;
+      reply.code = e?.code ?? "action_failed";
+      reply.error = String(e?.message ?? e);
+      result = `error(${reply.code})`;
+    }
+  }
+  console.info(TAG, `action audit: who=broker tool=${tool} args=${summarizeAction(tool, args)} result=${result} dur=${Date.now() - started}ms`);
+  send(reply);
+}
+
+function summarizeAction(tool, a) {
+  if (tool === "teleport_player") return `player=${a.player} pos=${(a.pos ?? []).join(",")}`;
+  if (tool === "give_item") return `player=${a.player} item=${a.item} count=${a.count}`;
+  if (tool === "send_message") {
+    const m = String(a.message ?? "");
+    return `player=${a.player} message="${m.length > 40 ? m.slice(0, 40) + "..." : m}"`;
+  }
+  if (tool === "set_time") return `time=${a.time}`;
+  if (tool === "set_weather") return `weather=${a.weather}${a.duration_s !== undefined ? ` duration_s=${a.duration_s}` : ""}`;
+  if (tool === "play_sound") return `sound=${a.sound} ${a.player ? `player=${a.player}` : `pos=${(a.pos ?? []).join(",")}`}`;
+  return "";
+}
+
+function findOnlinePlayer(name) {
+  const players = world.getPlayers() ?? [];
+  const hit = players.find((p) => p.name === name);
+  if (!hit) throw actionError("unknown_player", `player not online: ${name}`);
+  return hit;
+}
+
+function actionError(code, message) {
+  const e = new Error(message);
+  e.code = code;
+  return e;
+}
+
+/** Best-effort action execution on Bedrock (teleport/give/message/time; sound try; weather unsupported). */
+function runAction(tool, a) {
+  if (tool === "teleport_player") {
+    const p = findOnlinePlayer(a.player);
+    p.teleport({ x: a.pos[0] + 0.5, y: a.pos[1], z: a.pos[2] + 0.5 }, { dimension: p.dimension });
+    return { ok: true, tool, player: a.player };
+  }
+  if (tool === "give_item") {
+    const p = findOnlinePlayer(a.player);
+    const inventory = p.getComponent("inventory");
+    if (!inventory?.container) throw actionError("action_failed", "inventory component unavailable");
+    inventory.container.addItem(new ItemStack(a.item, a.count));
+    return { ok: true, tool, player: a.player, item: a.item, count: a.count };
+  }
+  if (tool === "send_message") {
+    findOnlinePlayer(a.player).sendMessage(a.message);
+    return { ok: true, tool, player: a.player };
+  }
+  if (tool === "set_time") {
+    const ticks = typeof a.time === "number" ? a.time : { day: 1000, noon: 6000, night: 13000, midnight: 18000 }[a.time];
+    world.setTimeOfDay(ticks);
+    return { ok: true, tool, time: ticks };
+  }
+  if (tool === "play_sound") {
+    if (a.player) {
+      const p = findOnlinePlayer(a.player);
+      p.playSound(a.sound);
+    } else {
+      world.playSound(a.sound, { x: a.pos[0] + 0.5, y: a.pos[1], z: a.pos[2] + 0.5 });
+    }
+    return { ok: true, tool, sound: a.sound };
+  }
+  throw actionError("adapter_unsupported", `${tool} is not supported on Bedrock`);
 }
 
 /** Best-effort entity list via Dimension.getEntities (read_entities=true); empty on older APIs. */
@@ -470,7 +563,7 @@ function heartbeat() {
     v: 1, kind: "heartbeat",
     watermarks,
     mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
-    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false, read_map: false, read_entities: true },
+    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false, read_map: false, read_entities: true, actions: ENABLE_ACTIONS },
   });
 }
 

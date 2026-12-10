@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -352,5 +353,95 @@ class ConnectorClientTest {
         assertEquals("get_biome_result", replies.get("m3").path("kind").asText());
         assertEquals("minecraft:plains", replies.get("m3").path("biome").asText());
         assertEquals(4, replies.get("m3").path("sampled").asInt());
+    }
+
+    @Test
+    void actionRequestsAreGatedEnabledAndAudited() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        BlockingQueue<WebSocket> socketRef = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                socketRef.add(webSocket);
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                frames.add(text);
+            }
+        }));
+        server.start();
+
+        List<String> teleported = new ArrayList<>();
+        List<String> audit = new ArrayList<>();
+        Providers.Actions fake = new Providers.Actions() {
+            @Override
+            public void teleport(String player, double x, double y, double z) {
+                teleported.add(player + "@" + x + "," + y + "," + z);
+            }
+
+            @Override
+            public int give(String player, String item, int count) {
+                return count;
+            }
+
+            @Override
+            public void message(String player, String message) {
+            }
+
+            @Override
+            public void time(long ticks) {
+            }
+
+            @Override
+            public void weather(String weather, Integer durationSeconds) {
+            }
+
+            @Override
+            public void sound(String sound, String player, double[] pos) {
+            }
+        };
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0,
+            100, 100, 1_000);
+        client.setActionsResponder(fake, false);
+        client.setActionAudit(audit::add);
+        client.start();
+
+        WebSocket serverWs = socketRef.poll(5, TimeUnit.SECONDS);
+        assertTrue(serverWs != null, "expected an open server websocket");
+        serverWs.send("{\"v\":1,\"kind\":\"request_action\",\"requestId\":\"a1\",\"action\":"
+            + "{\"tool\":\"teleport_player\",\"args\":{\"player\":\"Steve\",\"pos\":[1,64,2]}}}");
+
+        String off = pollFor(frames, "\"kind\":\"action_result\"");
+        assertTrue(off.contains("\"ok\":false"), "expected gated reply, got " + off);
+        assertTrue(off.contains("actions_disabled"));
+        assertEquals(0, teleported.size());
+        assertEquals(1, audit.size());
+        assertTrue(audit.get(0).contains("tool=teleport_player"));
+        assertTrue(audit.get(0).contains("result=error(actions_disabled)"));
+
+        client.setActionsResponder(fake, true);
+        serverWs.send("{\"v\":1,\"kind\":\"request_action\",\"requestId\":\"a2\",\"action\":"
+            + "{\"tool\":\"teleport_player\",\"args\":{\"player\":\"Steve\",\"pos\":[1,64,2]}}}");
+
+        String on = pollFor(frames, "\"requestId\":\"a2\"");
+        assertTrue(on.contains("\"ok\":true"), "expected enabled reply, got " + on);
+        assertEquals(List.of("Steve@1.0,64.0,2.0"), teleported);
+        assertEquals(2, audit.size());
+        assertTrue(audit.get(1).contains("result=ok"));
+
+        String heartbeat = pollFor(frames, "\"actions\":true");
+        assertTrue(heartbeat.contains("\"kind\":\"heartbeat\""), "expected actions capability, got " + heartbeat);
+    }
+
+    private static String pollFor(BlockingQueue<String> frames, String needle) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline) {
+            String frame = frames.poll(500, TimeUnit.MILLISECONDS);
+            if (frame != null && frame.contains(needle)) return frame;
+        }
+        throw new AssertionError("timed out waiting for frame containing " + needle);
     }
 }

@@ -84,12 +84,26 @@ public final class ConnectorClient implements AutoCloseable {
     private volatile boolean entityDecor;
     private volatile boolean blockStates;
     private volatile boolean registrySearch;
+    private volatile mcai.core.control.Providers.Actions actionsResponder;
+    private volatile boolean actionsEnabled;
+    private volatile java.util.function.Consumer<String> actionAudit = line -> { };
 
     /** Adapter capability flags advertised in heartbeats (set once the writer is wired). */
     public void setCapabilities(boolean entityDecor, boolean blockStates, boolean registrySearch) {
         this.entityDecor = entityDecor;
         this.blockStates = blockStates;
         this.registrySearch = registrySearch;
+    }
+
+    /** Wires opt-in live actions; heartbeats advertise `actions` only when enabled. */
+    public void setActionsResponder(mcai.core.control.Providers.Actions responder, boolean enabled) {
+        this.actionsResponder = responder;
+        this.actionsEnabled = enabled;
+    }
+
+    /** Audit sink; platforms pass their INFO logger. One line per broker action call. */
+    public void setActionAudit(java.util.function.Consumer<String> sink) {
+        this.actionAudit = sink == null ? line -> { } : sink;
     }
 
     private final URI url;
@@ -207,6 +221,7 @@ public final class ConnectorClient implements AutoCloseable {
         caps.put("read_deep", deepResponder != null);
         caps.put("read_map", mapResponder != null);
         caps.put("read_entities", mapResponder != null);
+        caps.put("actions", actionsEnabled && actionsResponder != null);
         send(msg.toString());
     }
 
@@ -437,9 +452,67 @@ public final class ConnectorClient implements AutoCloseable {
                     reply.put("sampled", result.path("sampled").asInt());
                 }
                 send(reply.toString());
+            } else if ("request_action".equals(kind)) {
+                handleAction(msg);
             }
         } catch (Exception ignored) {
             // malformed frame: drop; heartbeat will surface liveness.
         }
+    }
+
+    /** Broker action request: re-gate by config, re-validate typed args, execute, audit. */
+    private void handleAction(JsonNode msg) {
+        long startNanos = System.nanoTime();
+        JsonNode request = msg.path("action");
+        String tool = request.path("tool").asText("");
+        JsonNode args = request.path("args");
+        ObjectNode reply = MAPPER.createObjectNode();
+        reply.put("v", 1);
+        reply.put("kind", "action_result");
+        reply.put("requestId", msg.path("requestId").asText());
+        String result = "error(actions_disabled)";
+        mcai.core.control.Providers.Actions responder = actionsResponder;
+        if (!actionsEnabled || responder == null) {
+            reply.put("ok", false);
+            reply.put("code", "actions_disabled");
+            reply.put("error", "opt-in actions are off; set enable-actions=true (or MC_AI_ENABLE_ACTIONS) in the adapter config and restart");
+        } else {
+            String err = mcai.core.control.Actions.validate(tool, args);
+            if (err != null) {
+                reply.put("ok", false);
+                reply.put("code", "schema");
+                reply.put("error", err);
+                result = "error(schema)";
+            } else {
+                try {
+                    reply.put("ok", true);
+                    reply.set("result", mcai.core.control.Actions.run(responder, tool, args));
+                    result = "ok";
+                } catch (mcai.core.control.ActionError e) {
+                    reply.put("ok", false);
+                    reply.put("code", e.getCode());
+                    reply.put("error", e.getMessage());
+                    result = "error(" + e.getCode() + ")";
+                } catch (UnsupportedOperationException e) {
+                    reply.put("ok", false);
+                    reply.put("code", "adapter_unsupported");
+                    reply.put("error", "action not supported on this adapter");
+                    result = "error(adapter_unsupported)";
+                } catch (RuntimeException e) {
+                    reply.put("ok", false);
+                    reply.put("code", "action_failed");
+                    reply.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                    result = "error(action_failed)";
+                }
+            }
+        }
+        long ms = (System.nanoTime() - startNanos) / 1_000_000;
+        try {
+            actionAudit.accept("action audit: who=broker tool=" + tool + " args="
+                + mcai.core.control.Actions.summarize(tool, args) + " result=" + result + " dur=" + ms + "ms");
+        } catch (RuntimeException ignored) {
+            // logging must never break dispatch
+        }
+        send(reply.toString());
     }
 }

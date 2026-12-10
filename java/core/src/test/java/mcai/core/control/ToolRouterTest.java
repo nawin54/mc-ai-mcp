@@ -925,4 +925,110 @@ class ToolRouterTest {
         assertEquals(1, h.applied.get(), "canceled spawn op + one session_end op");
         assertEquals(0, h.journal.depth(sid));
     }
+
+    private record CountingActions(AtomicInteger teleports, AtomicInteger gives, List<Long> times,
+                                   List<String> weathers, List<String> sounds,
+                                   String failPlayer) implements Providers.Actions {
+        static CountingActions fresh() {
+            return new CountingActions(new AtomicInteger(), new AtomicInteger(), new ArrayList<>(),
+                new ArrayList<>(), new ArrayList<>(), null);
+        }
+
+        @Override
+        public void teleport(String player, double x, double y, double z) {
+            if (player.equals(failPlayer)) throw new ActionError("unknown_player", "player not online: " + player);
+            teleports.incrementAndGet();
+        }
+
+        @Override
+        public int give(String player, String item, int count) {
+            gives.incrementAndGet();
+            return count;
+        }
+
+        @Override
+        public void message(String player, String message) { }
+
+        @Override
+        public void time(long ticks) {
+            times.add(ticks);
+        }
+
+        @Override
+        public void weather(String weather, Integer durationSeconds) {
+            weathers.add(weather + (durationSeconds == null ? "" : "/" + durationSeconds));
+        }
+
+        @Override
+        public void sound(String sound, String player, double[] pos) {
+            sounds.add(sound + (player == null ? "@" + pos[0] + "," + pos[1] + "," + pos[2] : "@" + player));
+        }
+    }
+
+    @Test
+    void actionsAreGatedOffByDefaultAndAudited() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        CountingActions fake = CountingActions.fresh();
+        List<String> audit = new ArrayList<>();
+        h.router.setActions(fake, false);
+        h.router.setActionAudit(audit::add);
+
+        ToolRouter.Result off = h.err("teleport_player", "{\"player\":\"Steve\",\"pos\":[0,64,0]}");
+        assertFalse(off.ok());
+        assertEquals("actions_disabled", off.code());
+        assertTrue(off.error().contains("enable-actions=true"));
+        assertEquals(0, fake.teleports().get());
+        assertEquals(1, audit.size());
+        assertTrue(audit.get(0).contains("who=internal tool=teleport_player"));
+        assertTrue(audit.get(0).contains("result=error(actions_disabled)"));
+
+        JsonNode capsOff = h.ok("session_start", "{\"name\":\"gated\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":4,\"dy\":4,\"dz\":4}}");
+        assertFalse(capsOff.path("capabilities").path("actions").asBoolean());
+
+        h.router.setActions(fake, true);
+        JsonNode ok = h.ok("teleport_player", "{\"player\":\"Steve\",\"pos\":[0,64,0]}");
+        assertTrue(ok.path("ok").asBoolean());
+        assertEquals("teleport_player", ok.path("tool").asText());
+        assertEquals(1, fake.teleports().get());
+        assertTrue(audit.get(1).startsWith("action audit: who=internal tool=teleport_player args=player=Steve pos=0,64,0"));
+        assertTrue(audit.get(1).contains("result=ok"));
+        assertTrue(audit.get(1).matches(".*dur=\\d+ms$"));
+
+        JsonNode capsOn = h.ok("session_start", "{\"name\":\"enabled\",\"origin\":[16,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":4,\"dy\":4,\"dz\":4}}");
+        assertTrue(capsOn.path("capabilities").path("actions").asBoolean());
+    }
+
+    @Test
+    void actionValidationResolvesTimeAndMapsAdapterErrors() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        CountingActions fake = CountingActions.fresh();
+        h.router.setActions(fake, true);
+
+        assertEquals("schema", h.err("give_item",
+            "{\"player\":\"Steve\",\"item\":\"minecraft:diamond\",\"count\":65}").code());
+        assertEquals("schema", h.err("set_time", "{\"time\":24001}").code());
+        assertEquals("schema", h.err("send_message", "{\"player\":\"Steve\",\"message\":\"\"}").code());
+        assertEquals("schema", h.err("play_sound", "{\"sound\":\"minecraft:ui.button.click\"}").code());
+        assertEquals("schema", h.err("play_sound",
+            "{\"sound\":\"minecraft:ui.button.click\",\"player\":\"Steve\",\"pos\":[0,64,0]}").code());
+
+        JsonNode give = h.ok("give_item", "{\"player\":\"Steve\",\"item\":\"minecraft:diamond\",\"count\":8}");
+        assertEquals(8, give.path("count").asInt());
+        JsonNode time = h.ok("set_time", "{\"time\":\"noon\"}");
+        assertEquals(6000, time.path("time").asLong());
+        h.ok("set_weather", "{\"weather\":\"thunder\",\"duration_s\":120}");
+        h.ok("play_sound", "{\"sound\":\"minecraft:block.note_block.harp\",\"pos\":[1,70,2]}");
+        assertEquals(List.of(6000L), fake.times());
+        assertEquals(List.of("thunder/120"), fake.weathers());
+        assertEquals(List.of("minecraft:block.note_block.harp@1.0,70.0,2.0"), fake.sounds());
+
+        CountingActions failing = new CountingActions(fake.teleports(), fake.gives(), fake.times(),
+            fake.weathers(), fake.sounds(), "Ghost");
+        h.router.setActions(failing, true);
+        ToolRouter.Result err = h.err("teleport_player", "{\"player\":\"Ghost\",\"pos\":[0,64,0]}");
+        assertEquals("unknown_player", err.code());
+        assertTrue(err.error().contains("not online"));
+    }
 }

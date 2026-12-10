@@ -67,12 +67,13 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(34, tools.size());
+        assertEquals(40, tools.size());
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;
         boolean hasSlab = false;
         boolean hasBuildGuide = false;
+        boolean hasOptInAction = false;
         for (JsonNode t : tools) {
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
                 hasBulk = true;
@@ -81,12 +82,17 @@ class McpHttpEndpointTest {
             if ("wall_run".equals(t.path("name").asText())) hasSugar = true;
             if ("floor_slab".equals(t.path("name").asText())) hasSlab = true;
             if ("build_guide".equals(t.path("name").asText())) hasBuildGuide = true;
+            if ("teleport_player".equals(t.path("name").asText())
+                && t.path("description").asText().contains("OPT-IN ACTION")) {
+                hasOptInAction = true;
+            }
         }
         assertTrue(hasBulk);
         assertTrue(hasApplyOps);
         assertTrue(hasSugar);
         assertTrue(hasSlab);
         assertTrue(hasBuildGuide);
+        assertTrue(hasOptInAction);
     }
 
     @Test

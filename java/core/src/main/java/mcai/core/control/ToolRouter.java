@@ -16,7 +16,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 34-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 40-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,
@@ -62,6 +62,9 @@ public final class ToolRouter {
     private volatile Providers.Registry registryProvider = kind -> List.of();
     private volatile Providers.Deep deepReader;
     private volatile Providers.MapRead mapReader;
+    private volatile Providers.Actions actions;
+    private volatile boolean actionsEnabled;
+    private volatile java.util.function.Consumer<String> actionAudit = line -> { };
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
@@ -132,6 +135,17 @@ public final class ToolRouter {
         this.mapReader = reader;
     }
 
+    /** Wires opt-in live actions; the actions capability stays false unless enabled. */
+    public void setActions(Providers.Actions provider, boolean enabled) {
+        this.actions = provider;
+        this.actionsEnabled = enabled;
+    }
+
+    /** Audit sink; platforms pass their INFO logger. One line per action call. */
+    public void setActionAudit(java.util.function.Consumer<String> sink) {
+        this.actionAudit = sink == null ? line -> { } : sink;
+    }
+
     private Result composeZone(JsonNode a) {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
@@ -174,6 +188,11 @@ public final class ToolRouter {
     }
 
     public Result handle(String tool, JsonNode args) {
+        return handle(tool, args, "internal");
+    }
+
+    /** Same dispatch with an audit "who" label (embedded endpoint / broker adapter). */
+    public Result handle(String tool, JsonNode args, String who) {
         try {
             return switch (tool) {
                 case "session_start" -> sessionStart(args);
@@ -196,6 +215,8 @@ public final class ToolRouter {
                 case "compose_zone" -> composeZone(args);
                 case "apply_ops" -> applyOps(args);
                 case "plan_layout" -> planLayout(args);
+                case "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"
+                    -> action(tool, args, who);
                 case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last",
                      "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
                      "wall_run", "floor_slab"
@@ -234,6 +255,7 @@ public final class ToolRouter {
             caps.put("read_deep", deepReader != null);
             caps.put("read_map", mapReader != null);
             caps.put("read_entities", mapReader != null);
+            caps.put("actions", actionsEnabled && actions != null);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {
@@ -322,6 +344,46 @@ public final class ToolRouter {
                 "invalid_topic: " + topic + "; valid topics: " + String.join("|", BuildGuide.TOPICS));
         }
         return Result.ok(BuildGuide.reply(topic));
+    }
+
+    /**
+     * Opt-in action dispatch: config gate first (enable-actions=false default),
+     * then layer-2 typed-arg validation, then the platform provider. Every call
+     * emits exactly one audit line via the platform INFO sink.
+     */
+    private Result action(String tool, JsonNode a, String who) {
+        long startNanos = System.nanoTime();
+        Result r;
+        Providers.Actions provider = actions;
+        if (!actionsEnabled || provider == null) {
+            r = Result.err("actions_disabled",
+                "opt-in actions are off; set enable-actions=true (or MC_AI_ENABLE_ACTIONS) in the adapter config and restart");
+        } else {
+            String err = Actions.validate(tool, a);
+            if (err != null) {
+                r = Result.err("schema", err);
+            } else {
+                try {
+                    r = Result.ok(Actions.run(provider, tool, a));
+                } catch (ActionError e) {
+                    r = Result.err(e.getCode(), e.getMessage());
+                } catch (UnsupportedOperationException e) {
+                    r = Result.err("adapter_unsupported", "action not supported on this adapter");
+                } catch (RuntimeException e) {
+                    r = Result.err("action_failed",
+                        e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                }
+            }
+        }
+        long ms = (System.nanoTime() - startNanos) / 1_000_000;
+        String line = "action audit: who=" + who + " tool=" + tool + " args=" + Actions.summarize(tool, a)
+            + " result=" + (r.ok() ? "ok" : "error(" + r.code() + ")") + " dur=" + ms + "ms";
+        try {
+            actionAudit.accept(line);
+        } catch (RuntimeException ignored) {
+            // logging must never break dispatch
+        }
+        return r;
     }
 
     private Result scanRegion(JsonNode a) {

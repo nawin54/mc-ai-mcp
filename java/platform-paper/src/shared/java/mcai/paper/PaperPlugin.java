@@ -140,6 +140,12 @@ public final class PaperPlugin extends JavaPlugin {
         router.setRegistryProvider(this::registryIds);
         if (deep != null) router.setDeepReader(deep);
         if (mapReader != null) router.setMapReader(mapReader);
+        if (!FOLIA) {
+            router.setActions(new PaperActions(this), config.enableActions());
+            router.setActionAudit(getLogger()::info);
+        } else {
+            getLogger().info("opt-in actions are not wired on Folia; the actions capability stays false");
+        }
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -226,6 +232,10 @@ public final class PaperPlugin extends JavaPlugin {
         client.setRegistryResponder(this::registryIds);
         if (deep != null) client.setDeepResponder(deep);
         if (mapReader != null) client.setMapResponder(mapReader);
+        if (!FOLIA) {
+            client.setActionsResponder(new PaperActions(this), config.enableActions());
+            client.setActionAudit(getLogger()::info);
+        }
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();

@@ -1,0 +1,124 @@
+import { describe, it, expect } from "vitest";
+import { computePlan } from "./planLayout.js";
+import { SessionManager } from "../sessions/manager.js";
+import { OpQueue } from "../queue/opQueue.js";
+import { handleTool } from "./handlers.js";
+
+const HOTEL = {
+  origin: [0, 100, 0] as [number, number, number],
+  footprint: { dx: 43, dz: 23 },
+  floors: 5,
+  floor_height: 5,
+  materials: {
+    wall: "minecraft:white_concrete",
+    floor: "minecraft:smooth_stone",
+    column: "minecraft:quartz_block",
+    window: "minecraft:glass",
+  },
+  corridor_width: 3,
+  room: { dx: 10, dz: 9 },
+  window_spacing: 3,
+  stair_core: { dx: 5, dz: 5, position: "nw" as const },
+  roof: true,
+};
+
+describe("plan_layout computePlan", () => {
+  const r = computePlan(HOTEL);
+
+  it("golden hotel fits and is deterministic", () => {
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(computePlan(HOTEL))).toBe(JSON.stringify(r));
+  });
+
+  it("golden hotel counts match TEST_3 (~8 rooms/floor, corridor 3, stair 5x5)", () => {
+    if (!r.ok) throw new Error(r.error);
+    expect(r.summary.rooms_per_floor).toBe(7); // 8 slots - 1 replaced by the stair core
+    expect(r.summary.total_rooms).toBe(35);
+    expect(r.summary.columns_per_row).toBe(4);
+    expect(r.summary.ops_count).toBe(96);
+    expect(r.summary.height).toBe(26);
+    expect(r.summary.blocks_estimate).toBe(12472);
+  });
+
+  it("emits only wall_run/floor_slab/fill_box ops in plan order", () => {
+    if (!r.ok) throw new Error(r.error);
+    expect(r.ops[0].op).toBe("floor_slab");
+    const kinds = new Set(r.ops.map((o) => o.op));
+    expect([...kinds].sort()).toEqual(["fill_box", "floor_slab", "wall_run"]);
+    expect(r.ops[r.ops.length - 1].op).toBe("floor_slab"); // roof slab
+  });
+
+  it("corridor walls carry one door per room column", () => {
+    if (!r.ok) throw new Error(r.error);
+    const allDoors = r.ops.filter(
+      (o) => o.op === "wall_run" && (o as any).openings && (o as any).openings.every((x: any) => x.type === "door"),
+    );
+    expect(allDoors.length).toBeGreaterThan(0);
+    expect((allDoors[0] as any).openings).toHaveLength(4);
+  });
+
+  it("without stair and roof: 8 rooms/floor and 85 ops", () => {
+    const b = computePlan({ ...HOTEL, stair_core: undefined, roof: false });
+    if (!b.ok) throw new Error(b.error);
+    expect(b.summary.rooms_per_floor).toBe(8);
+    expect(b.summary.ops_count).toBe(85);
+  });
+
+  it("fit mismatch returns numbers that make the depth work", () => {
+    const bad = computePlan({ ...HOTEL, room: { dx: 10, dz: 4 } });
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    expect(bad.code).toBe("fit");
+    expect(bad.suggestions?.room_dz).toBe(9);
+    expect(bad.suggestions?.footprint_dz).toBe(13);
+  });
+
+  it("too-wide rooms suggest a workable room.dx", () => {
+    const bad = computePlan({ ...HOTEL, footprint: { dx: 9, dz: 23 } });
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    expect(bad.suggestions?.room_dx).toBe(7);
+  });
+
+  it("window density above 32 per wall is rejected with a spacing fix", () => {
+    const bad = computePlan({ ...HOTEL, footprint: { dx: 256, dz: 23 }, room: { dx: 63, dz: 9 }, window_spacing: 1 });
+    expect(bad.ok).toBe(false);
+    if (bad.ok) return;
+    expect(bad.suggestions?.window_spacing).toBe(8);
+  });
+});
+
+describe("plan_layout handler", () => {
+  const setup = () => {
+    const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
+    const queue = new OpQueue(":memory:");
+    return { sessions, queue, ctx: { sessions, queue, now: 0, config: { fineEditMaxCalls: 3, bulkOpsPerCall: 262144 } } };
+  };
+
+  it("dry run needs no session and journals nothing", async () => {
+    const { ctx, queue } = setup();
+    const r: any = await handleTool("plan_layout", HOTEL, ctx);
+    expect(r.ok).toBe(true);
+    expect(r.ops.length).toBe(96);
+    expect(queue.depth("anything")).toBe(0);
+  });
+
+  it("apply:true enqueues the whole plan via the apply_ops path", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "hotel", adapterId: "paper-1", origin: [0, 100, 0], rotation: 0,
+      extent: { dx: 43, dy: 26, dz: 23 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("plan_layout", { ...HOTEL, session_id: s.id, apply: true }, ctx);
+    expect(r.ok).toBe(true);
+    expect(r.applied.executed).toBe(96);
+    expect(r.applied.seq_end - r.applied.seq).toBe(95);
+    expect(queue.depth(s.id)).toBe(96);
+  });
+
+  it("apply:true rejects a session that does not contain the layout", async () => {
+    const { ctx, sessions } = setup();
+    const s = sessions.start({ name: "small", adapterId: "paper-1", origin: [0, 100, 0], rotation: 0,
+      extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    await expect(handleTool("plan_layout", { ...HOTEL, session_id: s.id, apply: true }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+});

@@ -123,6 +123,24 @@ TOOLS.push({ name: "apply_ops", mutating: true,
   input: z.object({ session_id: sessionId,
     ops: z.array(z.discriminatedUnion("op", batchVariants as any)).min(1).max(256) }) });
 
+TOOLS.push({ name: "plan_layout", mutating: true,
+  description: "SERVER-SIDE PLANNER. Compute every coordinate for a multi-floor hotel block from compact params: corridor along X, two room rows split by the corridor, perimeter windows, ground-floor door, corner columns, optional stair core. Returns {ok, ops, summary{rooms_per_floor,total_rooms,ops_count,blocks_estimate,...}} WITHOUT executing (dry run by default). Ops are fill_box/wall_run/floor_slab ready for apply_ops. Fit failures return {ok:false, code:'fit', error, suggestions} with recommended numbers. apply=true enqueues the same ops through the apply_ops path (requires session_id). Deterministic, no LLM.",
+  input: z.object({ session_id: sessionId.optional(),
+    origin: pos,
+    footprint: z.object({ dx: z.number().int().min(5).max(256), dz: z.number().int().min(5).max(256) }),
+    floors: z.number().int().min(1).max(64),
+    floor_height: z.number().int().min(3).max(16),
+    materials: z.object({ wall: BLOCK, floor: BLOCK, column: BLOCK.optional(), window: BLOCK.optional() }),
+    corridor_width: z.number().int().min(1).max(16),
+    room: z.object({ dx: z.number().int().min(2).max(64), dz: z.number().int().min(2).max(64) }),
+    window_spacing: z.number().int().min(1).max(32).optional(),
+    door: z.object({ w: z.number().int().min(1).max(8), h: z.number().int().min(1).max(4) }).optional(),
+    stair_core: z.object({ dx: z.number().int().min(2).max(32), dz: z.number().int().min(2).max(32),
+      position: z.enum(["nw","ne","sw","se"]) }).optional(),
+    roof: z.boolean().optional(),
+    apply: z.boolean().optional() }) });
+
+
 export function getTool(name: string): ToolDef {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) throw new Error(`unknown tool: ${name}`);

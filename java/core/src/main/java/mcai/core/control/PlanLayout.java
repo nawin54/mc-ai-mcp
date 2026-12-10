@@ -71,6 +71,7 @@ public final class PlanLayout {
     }
 
     private static int openingsVolume(java.util.List<Opening> openings) {
+        if (openings == null) return 0;
         int n = 0;
         for (Opening o : openings) n += o.width() * o.height();
         return n;

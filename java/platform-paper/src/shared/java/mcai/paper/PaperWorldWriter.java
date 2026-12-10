@@ -1,18 +1,45 @@
 package mcai.paper;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 import mcai.common.WorldOps;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.ItemFrame;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.util.EulerAngle;
 
 /** Data-plane block writer. Physics updates are off by default for TPS safety. */
 public final class PaperWorldWriter implements WorldOps {
     private final World world;
+    /** Display entities exist on 1.19.4+ servers; probed once so legacy jars stay usable. */
+    private static final boolean DISPLAY = probeDisplay();
 
     public PaperWorldWriter(World world) {
         this.world = world;
+    }
+
+    private static boolean probeDisplay() {
+        try {
+            Class.forName("org.bukkit.entity.Display");
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 
     public World world() {
@@ -24,6 +51,70 @@ public final class PaperWorldWriter implements WorldOps {
         if (material == null || !material.isBlock()) return false;
         world.getBlockAt(x, y, z).setBlockData(material.createBlockData(), false);
         return true;
+    }
+
+    @Override
+    public boolean supportsBlockStates() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsEntityDecor() {
+        return DISPLAY;
+    }
+
+    /** Parsed BlockData plus how many requested state keys were dropped. */
+    private record ParsedBlock(BlockData data, int ignored) {}
+
+    /** Parses "id[key=value,...]" while dropping property pairs Bukkit rejects. */
+    private static ParsedBlock parseBlockData(String blockId, Map<String, String> states) {
+        Material material = Material.matchMaterial(blockId);
+        if (material == null || !material.isBlock()) return null;
+        if (states == null || states.isEmpty()) return new ParsedBlock(material.createBlockData(), 0);
+        String valid = "";
+        int kept = 0;
+        for (Map.Entry<String, String> e : states.entrySet()) {
+            String pair = e.getKey().toLowerCase(Locale.ROOT) + "=" + e.getValue().toLowerCase(Locale.ROOT);
+            String candidate = blockId + "[" + (valid.isEmpty() ? pair : valid + "," + pair) + "]";
+            try {
+                Bukkit.createBlockData(candidate);
+                valid = valid.isEmpty() ? pair : valid + "," + pair;
+                kept++;
+            } catch (IllegalArgumentException ignored) {
+                // unknown key or invalid value for this block; drop the pair
+            }
+        }
+        try {
+            BlockData data = valid.isEmpty() ? material.createBlockData() : Bukkit.createBlockData(blockId + "[" + valid + "]");
+            return new ParsedBlock(data, states.size() - kept);
+        } catch (IllegalArgumentException e) {
+            return new ParsedBlock(material.createBlockData(), states.size());
+        }
+    }
+
+    @Override
+    public BlockWrite setBlockWithStates(int x, int y, int z, String blockId, Map<String, String> states) {
+        ParsedBlock parsed = parseBlockData(blockId, states);
+        if (parsed == null) return BlockWrite.of(false);
+        world.getBlockAt(x, y, z).setBlockData(parsed.data(), false);
+        return new BlockWrite(true, parsed.ignored());
+    }
+
+    @Override
+    public BlockWrite fillBoxWithStates(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                        String blockId, Map<String, String> states) {
+        ParsedBlock parsed = parseBlockData(blockId, states);
+        if (parsed == null) return BlockWrite.of(false);
+        int placed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    world.getBlockAt(x, y, z).setBlockData(parsed.data(), false);
+                    placed++;
+                }
+            }
+        }
+        return new BlockWrite(placed > 0, parsed.ignored());
     }
 
     public int fillBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, String blockId) {
@@ -95,5 +186,245 @@ public final class PaperWorldWriter implements WorldOps {
             if (xyz.length != 3) continue;
             setBlock(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]), line.substring(eq + 1));
         }
+    }
+
+    @Override
+    public String spawnEntity(String opType, int x, int y, int z, JsonNode spec) {
+        try {
+            switch (opType) {
+                case "spawn_armor_stand":
+                    return spawnArmorStand(x, y, z, spec);
+                case "spawn_item_frame":
+                    return spawnItemFrame(x, y, z, spec);
+                case "summon_mob":
+                    return summonMob(x, y, z, spec);
+                case "spawn_display":
+                    return spawnDisplay(x, y, z, spec);
+                default:
+                    return null;
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public boolean removeEntity(String ref) {
+        UUID id;
+        try {
+            id = UUID.fromString(ref);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        for (Entity entity : world.getEntities()) {
+            if (entity.getUniqueId().equals(id)) {
+                entity.remove();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String spawnArmorStand(int x, int y, int z, JsonNode spec) {
+        Location loc = new Location(world, x + 0.5, y, z + 0.5, (float) spec.path("rotation").asInt(0), 0);
+        ArmorStand stand = world.spawn(loc, ArmorStand.class);
+        stand.setSmall(spec.path("small").asBoolean(false));
+        stand.setInvisible(spec.path("invisible").asBoolean(false));
+        stand.setArms(spec.path("arms").asBoolean(false));
+        String held = spec.path("held_item").asText("");
+        if (!held.isEmpty()) {
+            Material m = Material.matchMaterial(held);
+            if (m != null) stand.getEquipment().setItemInMainHand(new ItemStack(m));
+        }
+        applyPosePreset(stand, spec.path("pose").asText("standing"));
+        return stand.getUniqueId().toString();
+    }
+
+    private static void applyPosePreset(ArmorStand stand, String preset) {
+        switch (preset) {
+            case "sitting" -> {
+                stand.setLeftLegPose(new EulerAngle(Math.toRadians(-90), 0, 0));
+                stand.setRightLegPose(new EulerAngle(Math.toRadians(-90), 0, 0));
+                stand.setLeftArmPose(new EulerAngle(Math.toRadians(-12), 0, 0));
+                stand.setRightArmPose(new EulerAngle(Math.toRadians(-12), 0, 0));
+            }
+            case "salute" -> {
+                stand.setRightArmPose(new EulerAngle(Math.toRadians(-165), 0, Math.toRadians(-10)));
+                stand.setHeadPose(new EulerAngle(0, 0, Math.toRadians(10)));
+            }
+            case "sleeping" -> {
+                stand.setHeadPose(new EulerAngle(0, 0, Math.toRadians(75)));
+                stand.setLeftArmPose(new EulerAngle(0, 0, Math.toRadians(80)));
+                stand.setRightArmPose(new EulerAngle(0, 0, Math.toRadians(-80)));
+                stand.setLeftLegPose(new EulerAngle(0, 0, Math.toRadians(5)));
+                stand.setRightLegPose(new EulerAngle(0, 0, Math.toRadians(-5)));
+            }
+            case "reading" -> {
+                stand.setHeadPose(new EulerAngle(Math.toRadians(25), 0, 0));
+                stand.setLeftArmPose(new EulerAngle(Math.toRadians(-70), 0, Math.toRadians(10)));
+                stand.setRightArmPose(new EulerAngle(Math.toRadians(-70), 0, Math.toRadians(-10)));
+            }
+            default -> {
+                // "standing": keep the default zero pose
+            }
+        }
+    }
+
+    private String spawnItemFrame(int x, int y, int z, JsonNode spec) {
+        Location loc = new Location(world, x + 0.5, y + 0.5, z + 0.5);
+        ItemFrame frame = world.spawn(loc, ItemFrame.class);
+        BlockFace face = switch (spec.path("facing").asText("north")) {
+            case "south" -> BlockFace.SOUTH;
+            case "east" -> BlockFace.EAST;
+            case "west" -> BlockFace.WEST;
+            case "up" -> BlockFace.UP;
+            case "down" -> BlockFace.DOWN;
+            default -> BlockFace.NORTH;
+        };
+        frame.setFacingDirection(face, true);
+        String itemId = spec.path("item").asText("");
+        if (!itemId.isEmpty()) {
+            Material m = Material.matchMaterial(itemId);
+            if (m != null) {
+                ItemStack stack = new ItemStack(m);
+                try {
+                    ItemFrame.class.getMethod("setItem", ItemStack.class, boolean.class).invoke(frame, stack, false);
+                } catch (ReflectiveOperationException e) {
+                    frame.setItem(stack);
+                }
+            }
+        }
+        return frame.getUniqueId().toString();
+    }
+
+    private String summonMob(int x, int y, int z, JsonNode spec) {
+        String typeId = spec.path("type").asText("");
+        EntityType type = resolveEntityType(typeId);
+        if (type == null) return null;
+        Class<? extends Entity> cls = type.getEntityClass();
+        if (cls == null) return null;
+        Entity entity = world.spawn(new Location(world, x + 0.5, y, z + 0.5), cls);
+        String name = spec.path("name").asText("");
+        if (!name.isEmpty()) applyCustomName(entity, name);
+        return entity.getUniqueId().toString();
+    }
+
+    private static void applyCustomName(Entity entity, String name) {
+        entity.setCustomNameVisible(true);
+        try {
+            Class<?> componentClass = Class.forName("net.kyori.adventure.text.Component");
+            Object component = componentClass.getMethod("text", String.class).invoke(null, name);
+            entity.getClass().getMethod("customName", componentClass).invoke(entity, component);
+            return;
+        } catch (ReflectiveOperationException ignored) {
+            // fall through to the legacy String setter
+        }
+        try {
+            entity.getClass().getMethod("setCustomName", String.class).invoke(entity, name);
+        } catch (ReflectiveOperationException ignored) {
+            entity.setCustomName(name);
+        }
+    }
+
+    /** Namespaced id ("minecraft:pig") to EntityType across the 1.16-1.21 registry eras. */
+    private static EntityType resolveEntityType(String typeId) {
+        if (typeId == null || typeId.isEmpty()) return null;
+        String path = typeId.contains(":") ? typeId.substring(typeId.indexOf(':') + 1) : typeId;
+        String constant = path.toUpperCase(Locale.ROOT).replace('-', '_').replace('.', '_');
+        try {
+            return (EntityType) EntityType.class.getField(constant).get(null);
+        } catch (ReflectiveOperationException ignored) {
+            // 1.21.3+ keeps constants in the registry instead of fields
+        }
+        try {
+            Class<?> registryClass = Class.forName("org.bukkit.Registry");
+            Object registry = registryClass.getField("ENTITY_TYPE").get(null);
+            Class<?> keyClass = Class.forName("org.bukkit.NamespacedKey");
+            Object key = keyClass.getMethod("minecraft", String.class).invoke(null, path);
+            Object result = registryClass.getMethod("get", keyClass).invoke(registry, key);
+            return result instanceof EntityType type ? type : null;
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
+    /** Display entities via reflection so legacy jars (no Display classes) still compile. */
+    private String spawnDisplay(int x, int y, int z, JsonNode spec) throws ReflectiveOperationException {
+        String kind = spec.path("kind").asText("");
+        String clsName = switch (kind) {
+            case "item" -> "org.bukkit.entity.ItemDisplay";
+            case "block" -> "org.bukkit.entity.BlockDisplay";
+            case "text" -> "org.bukkit.entity.TextDisplay";
+            default -> null;
+        };
+        if (clsName == null) return null;
+        Class<?> displayClass = Class.forName(clsName);
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Entity entity = world.spawn(new Location(world, x + 0.5, y + 0.5, z + 0.5,
+            (float) spec.path("rotation").asInt(0), 0), (Class) displayClass);
+        if ("item".equals(kind)) {
+            Material m = Material.matchMaterial(spec.path("item").asText(""));
+            if (m == null) {
+                entity.remove();
+                return null;
+            }
+            displayClass.getMethod("setItemStack", ItemStack.class).invoke(entity, new ItemStack(m));
+        } else if ("block".equals(kind)) {
+            String blockId = spec.path("block").asText("");
+            Material m = Material.matchMaterial(blockId);
+            if (m == null || !m.isBlock()) {
+                entity.remove();
+                return null;
+            }
+            displayClass.getMethod("setBlock", BlockData.class).invoke(entity, m.createBlockData());
+        } else {
+            String text = spec.path("text").asText("");
+            Class<?> componentClass = Class.forName("net.kyori.adventure.text.Component");
+            Object component = componentClass.getMethod("text", String.class).invoke(null, text);
+            displayClass.getMethod("setText", componentClass).invoke(entity, component);
+        }
+        String billboard = spec.path("billboard").asText("");
+        if (!billboard.isEmpty()) {
+            Class<?> billboardClass = Class.forName("org.bukkit.entity.Display$Billboard");
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            Object mode = Enum.valueOf((Class) billboardClass, billboard.toUpperCase(Locale.ROOT));
+            Class.forName("org.bukkit.entity.Display").getMethod("setBillboard", billboardClass).invoke(entity, mode);
+        }
+        double scale = spec.path("scale").asDouble(0);
+        if (scale > 0) applyScale(entity, scale);
+        return entity.getUniqueId().toString();
+    }
+
+    private static void applyScale(Entity entity, double scale) throws ReflectiveOperationException {
+        Class<?> vectorClass = Class.forName("org.joml.Vector3f");
+        Class<?> angleClass = Class.forName("org.joml.AxisAngle4f");
+        Class<?> transformClass = Class.forName("org.bukkit.util.Transformation");
+        Object zeroAngle = angleClass.getConstructor(float.class, float.class, float.class, float.class)
+            .newInstance(0f, 0f, 0f, 1f);
+        Object scaleVec = vectorClass.getConstructor(float.class, float.class, float.class)
+            .newInstance((float) scale, (float) scale, (float) scale);
+        Object zeroVec = vectorClass.getConstructor(float.class, float.class, float.class).newInstance(0f, 0f, 0f);
+        Constructor<?> ctor = null;
+        for (Constructor<?> c : transformClass.getConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length >= 4 && p[0].equals(vectorClass) && p[1].equals(angleClass)
+                && p[2].equals(vectorClass) && p[3].equals(angleClass)) {
+                ctor = c;
+                break;
+            }
+        }
+        if (ctor == null) throw new NoSuchMethodException("Transformation constructor");
+        Object[] args = new Object[ctor.getParameterCount()];
+        args[0] = zeroVec;
+        args[1] = zeroAngle;
+        args[2] = scaleVec;
+        args[3] = zeroAngle;
+        for (int i = 4; i < args.length; i++) {
+            Class<?> t = ctor.getParameterTypes()[i];
+            args[i] = t == float.class ? 0f : t == double.class ? 0d : t == boolean.class ? false : (t == int.class ? 0 : null);
+        }
+        Object transform = ctor.newInstance(args);
+        Class<?> displayClass = Class.forName("org.bukkit.entity.Display");
+        displayClass.getMethod("setTransformation", transformClass).invoke(entity, transform);
     }
 }

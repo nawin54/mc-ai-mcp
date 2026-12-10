@@ -130,6 +130,7 @@ public final class PaperPlugin extends JavaPlugin {
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
+        router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -213,6 +214,7 @@ public final class PaperPlugin extends JavaPlugin {
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
+        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         client.setControlHandler(this::applyControl);
         client.start();
         getLogger().info("mc-ai-mcp broker adapter connected as " + config.adapterId());

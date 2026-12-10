@@ -6,6 +6,67 @@ import { compileSugar } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
 
 const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
+const VERIFY_MAX_CELLS = 262_144;
+
+type Cell = { pos: [number, number, number]; block: string };
+
+const cellKey = (p: number[]) => `${p[0]},${p[1]},${p[2]}`;
+
+/** Expands expected verify_plan ops (overlap = last wins) or explicit cells into a cell map. */
+function expectedCells(expected: any): Map<string, Cell> {
+  const cells = new Map<string, Cell>();
+  const putFill = (b: { min: number[]; max: number[] }, block: string, holes?: Array<{ min: number[]; max: number[] }>) => {
+    const inHole = (x: number, y: number, z: number) =>
+      (holes ?? []).some((h) => x >= h.min[0] && x <= h.max[0] && y >= h.min[1] && y <= h.max[1] && z >= h.min[2] && z <= h.max[2]);
+    for (let x = b.min[0]; x <= b.max[0]; x++)
+      for (let y = b.min[1]; y <= b.max[1]; y++)
+        for (let z = b.min[2]; z <= b.max[2]; z++) {
+          if (inHole(x, y, z)) continue;
+          const pos: [number, number, number] = [x, y, z];
+          cells.set(cellKey(pos), { pos, block });
+        }
+  };
+  const ops = Array.isArray(expected) ? expected : expected?.ops;
+  if (ops) {
+    for (const entry of ops) {
+      const { op, ...args } = entry;
+      if (op === "set_block") {
+        cells.set(cellKey(args.pos), { pos: args.pos, block: args.block });
+      } else if (op === "fill_box") {
+        putFill(args.box, args.block, args.holes);
+      } else {
+        const c = compileSugar(op, args);
+        if (!c.ok) throw Object.assign(new Error(c.error), { code: "schema" });
+        putFill(c.box, c.block, c.holes);
+      }
+      if (cells.size > VERIFY_MAX_CELLS) {
+        throw Object.assign(new Error("expected expands to too many cells; limit the plan or pass box"), { code: "op_too_large" });
+      }
+    }
+  } else if (Array.isArray(expected?.cells)) {
+    for (const c of expected.cells) cells.set(cellKey(c.pos), { pos: c.pos, block: c.block });
+    if (cells.size > VERIFY_MAX_CELLS) throw Object.assign(new Error("too many expected cells"), { code: "op_too_large" });
+  } else {
+    throw Object.assign(new Error("expected must be ops[] or {cells:[...]}"), { code: "schema" });
+  }
+  return cells;
+}
+
+/** Keeps a tool reply compact (<=2KB) by trimming mismatch rows. */
+function cap2kb(out: any): any {
+  if (JSON.stringify(out).length <= 2048) return out;
+  const trimmed = { ...out, mismatches: [...out.mismatches], truncated: true };
+  while (trimmed.mismatches.length > 0 && JSON.stringify(trimmed).length > 2048) trimmed.mismatches.pop();
+  return trimmed;
+}
+
+function requireDeep(ctx: Ctx, adapterId: string, tool: string): void {
+  const m: any = ctx.hub?.metrics?.(adapterId);
+  const caps = Array.isArray(m) ? m[0]?.capabilities : m?.capabilities;
+  if (caps && caps.read_deep === false) {
+    throw Object.assign(new Error(`adapter does not support ${tool}`), { code: "adapter_unsupported" });
+  }
+}
 
 /** Compiles a sugar op to its fill_box payload; layer1 already validated, so failures are defensive. */
 function sugarPayload(name: string, value: any): any {
@@ -26,6 +87,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       entity_decor: !!m?.capabilities?.entity_decor,
       block_states: !!m?.capabilities?.block_states,
       registry_search: !!m?.capabilities?.registry_search,
+      read_deep: !!m?.capabilities?.read_deep,
     } };
   }
   if (name === "session_end") {
@@ -72,6 +134,50 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     const s = ctx.sessions.get(r.value.session_id);
     if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
     return { players: await ctx.hub.requestPlayers(s.adapterId, s.id, 5000) };
+  }
+  if (name === "scan_region") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestScanRegion) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireDeep(ctx, s.adapterId, "scan_region");
+    const detail: string = r.value.detail ?? "both";
+    const scan = await ctx.hub.requestScanRegion(s.adapterId, s.id, r.value.box,
+      { palette: detail !== "height", height: detail !== "palette" });
+    return { detail, ...scan };
+  }
+  if (name === "get_block") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestGetBlock) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    return { block: await ctx.hub.requestGetBlock(s.adapterId, s.id, r.value.pos) };
+  }
+  if (name === "verify_plan") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestVerifyPlan) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireDeep(ctx, s.adapterId, "verify_plan");
+    const cells = [...expectedCells(r.value.expected).values()];
+    const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+    const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const c of cells) for (let d = 0; d < 3; d++) {
+      lo[d] = Math.min(lo[d], c.pos[d]);
+      hi[d] = Math.max(hi[d], c.pos[d]);
+    }
+    if (cells.length && !ctx.sessions.contains(s, { min: lo, max: hi })) {
+      throw Object.assign(new Error("expected cells outside session extent"), { code: "out_of_extent" });
+    }
+    let skipped = 0;
+    let list = cells;
+    if (r.value.box) {
+      const [min, max] = [r.value.box.min, r.value.box.max];
+      list = cells.filter((c) => c.pos[0] >= min[0] && c.pos[0] <= max[0]
+        && c.pos[1] >= min[1] && c.pos[1] <= max[1] && c.pos[2] >= min[2] && c.pos[2] <= max[2]);
+      skipped = cells.length - list.length;
+    }
+    if (list.length === 0) return { pass: true, checked: 0, mismatches: [], note: "no expected cells inside box" };
+    const res = await ctx.hub.requestVerifyPlan(s.adapterId, s.id, list);
+    const out: any = { pass: res.pass, checked: res.checked, mismatches: res.mismatches };
+    if (res.truncated) out.truncated = true;
+    if (res.mismatched_total > res.mismatches.length) out.mismatched_total = res.mismatched_total;
+    if (skipped) out.skipped_outside_box = skipped;
+    return cap2kb(out);
   }
   if (name === "get_world_state") {
     const s = ctx.sessions.get(r.value.session_id);

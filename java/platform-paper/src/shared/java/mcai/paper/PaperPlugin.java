@@ -19,7 +19,9 @@ import mcai.core.WatermarkStore;
 import mcai.core.ai.EffortMap;
 import mcai.core.ai.HttpLlm;
 import mcai.core.ai.PlanService;
+import mcai.core.control.DeepRead;
 import mcai.core.control.OpJournal;
+import mcai.core.control.Providers;
 import mcai.core.control.SessionRegistry;
 import mcai.core.control.ToolRouter;
 import mcai.core.mcp.McpHttpEndpoint;
@@ -37,6 +39,7 @@ public final class PaperPlugin extends JavaPlugin {
     private SessionRegistry registry;
     private OpJournal journal;
     private ToolRouter router;
+    private Providers.Deep deep;
     private final FramePump pump = new FramePump();
     /** Paper-only API probed once; Spigot falls back to our own EWMA tick timer. */
     private static final java.lang.reflect.Method AVG_TICK_METHOD = probeAvgTick();
@@ -62,6 +65,7 @@ public final class PaperPlugin extends JavaPlugin {
         writer = new PaperWorldWriter(getServer().getWorlds().get(0));
         executor = new OpExecutor(writer, new SnapshotRing(8),
             new TemplateStore(getDataFolder().toPath().resolve("templates")));
+        deep = buildDeepReader();
 
         if (config.embeddedEnabled()) {
             try {
@@ -132,6 +136,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         router.setRegistryProvider(this::registryIds);
+        if (deep != null) router.setDeepReader(deep);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -216,10 +221,46 @@ public final class PaperPlugin extends JavaPlugin {
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
         client.setRegistryResponder(this::registryIds);
+        if (deep != null) client.setDeepResponder(deep);
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();
         getLogger().info("mc-ai-mcp broker adapter connected as " + config.adapterId());
+    }
+
+    /**
+     * Deep reads (scan_region/get_block/verify_plan) marshal to the main thread.
+     * Folia regionised schedulers need a per-region variant; unsupported for now.
+     */
+    private Providers.Deep buildDeepReader() {
+        if (FOLIA) return null;
+        DeepRead.Source src = writer::blockStringAt;
+        return new Providers.Deep() {
+            @Override
+            public ObjectNode scan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                   boolean palette, boolean height) {
+                return onMainThread(() -> DeepRead.scan(src, minX, minY, minZ, maxX, maxY, maxZ, palette, height));
+            }
+
+            @Override
+            public ObjectNode block(int x, int y, int z) {
+                return onMainThread(() -> DeepRead.blockJson(src, x, y, z));
+            }
+
+            @Override
+            public ObjectNode verify(JsonNode cells) {
+                return onMainThread(() -> DeepRead.verify(src, cells));
+            }
+        };
+    }
+
+    private ObjectNode onMainThread(java.util.concurrent.Callable<ObjectNode> work) {
+        try {
+            Future<ObjectNode> f = getServer().getScheduler().callSyncMethod(this, work);
+            return f.get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("deep read unavailable");
+        }
     }
 
     @Override

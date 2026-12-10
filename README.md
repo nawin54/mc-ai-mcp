@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **27 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **30 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.12.0** — one Paper-family plugin jar plus legacy Paper
@@ -12,7 +12,7 @@ every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
 (offline structure delivery). v0.12.0 adds decoration entities (`spawn_armor_stand`,
 `spawn_display`, `spawn_item_frame`, `summon_mob`) and block-state overrides on
-`set_block` / `fill_box` / `replace_blocks` plus the `wall_run`/`floor_slab` sugar ops, the `plan_layout` dry-run planner and `fill_box.holes` (27 tools). Every release file
+`set_block` / `fill_box` / `replace_blocks` plus the `wall_run`/`floor_slab` sugar ops, the `plan_layout` dry-run planner and `fill_box.holes`, and the `scan_region`/`get_block`/`verify_plan` deep reads (30 tools). Every release file
 carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.12.0.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -117,12 +117,12 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (27)
+## MCP tools (30)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
-| World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity id catalog, paged, no session needed) |
+| World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity id catalog, paged, no session needed), `scan_region` (top-12 palette, min/max height, water/lava flags — text, no screenshot), `get_block` (one id + state properties), `verify_plan` (PASS/FAIL vs expected ops/cells, ≤10 mismatches, ≤2KB) |
 | Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace), `wall_run` (wall + window/door openings), `floor_slab` (thin floor), `plan_layout` (server-side multi-floor hotel planner: dry-run ops + `summary`, `apply:true` enqueues via apply_ops, fit-check with numeric suggestions) |
 | Decoration | `spawn_armor_stand` (pose presets), `spawn_display` (item/block/text, 1.19.4+ servers), `spawn_item_frame`, `summon_mob` — tracked per session for `undo_last` / `session_end`, cap 512 entities/session |
 | Block states | `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states`; `fill_box` also takes `holes` (1..16 boxes skipped inside the fill box) and `wall_run` compiles to `fill_box`+`holes`; adapters without `block_states` reject states |

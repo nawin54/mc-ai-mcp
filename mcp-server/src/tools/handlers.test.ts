@@ -277,6 +277,89 @@ describe("handlers", () => {
     expect((queue.get(2, s.id) as any).payload.holes).toEqual([{ min: [51,65,0], max: [53,66,0] }]);
   });
 
+  it("scan_region forwards detail flags and wraps the adapter result", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_deep: true } }),
+      requestScanRegion: async (...args: any[]) => {
+        calls.push(args);
+        return { palette: [{ id: "minecraft:stone", count: 4 }], water: false, lava: false, cells: 4 };
+      },
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("scan_region", { session_id: s.id, box: { min: [0,64,0], max: [1,65,1] }, detail: "palette" }, ctx);
+    expect(calls[0][3]).toEqual({ palette: true, height: false });
+    expect(r.detail).toBe("palette");
+    expect(r.palette[0].id).toBe("minecraft:stone");
+    const both: any = await handleTool("scan_region", { session_id: s.id, box: { min: [0,64,0], max: [1,65,1] } }, ctx);
+    expect(calls[1][3]).toEqual({ palette: true, height: true });
+    expect(both.detail).toBe("both");
+    await expect(handleTool("scan_region", { session_id: s.id, box: { min: [99,64,0], max: [100,65,1] } }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+
+  it("scan_region and verify_plan reject adapters without read_deep", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "bedrock-1", online: true, capabilities: { read_deep: false } }),
+      requestScanRegion: async () => ({}),
+      requestVerifyPlan: async () => ({ pass: true }),
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "bedrock-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    await expect(handleTool("scan_region", { session_id: s.id, box: { min: [0,64,0], max: [1,64,1] } }, ctx))
+      .rejects.toMatchObject({ code: "adapter_unsupported" });
+    await expect(handleTool("verify_plan", { session_id: s.id, expected: { cells: [{ pos: [0,64,0], block: "minecraft:stone" }] } }, ctx))
+      .rejects.toMatchObject({ code: "adapter_unsupported" });
+  });
+
+  it("get_block wraps the adapter block and validates the position", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_deep: true } }),
+      requestGetBlock: async (_a: string, _s: string, pos: number[]) => pos[0] === 1 ? { id: "minecraft:oak_stairs", states: { facing: "east" } } : null,
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("get_block", { session_id: s.id, pos: [1,64,1] }, ctx);
+    expect(r.block).toEqual({ id: "minecraft:oak_stairs", states: { facing: "east" } });
+    expect((await handleTool("get_block", { session_id: s.id, pos: [2,64,1] }, ctx) as any).block).toBeNull();
+    await expect(handleTool("get_block", { session_id: s.id, pos: [99,64,1] }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+
+  it("verify_plan expands ops/cells, filters by box and caps mismatches at 10", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_deep: true } }),
+      requestVerifyPlan: async (...args: any[]) => {
+        calls.push(args);
+        const mismatches = Array.from({ length: 10 }, (_, i) => ({ pos: [i, 64, 4], expected: "minecraft:stone", actual: "minecraft:dirt" }));
+        return { pass: false, checked: args[2].length, mismatches, truncated: true, mismatched_total: 15 };
+      },
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("verify_plan", { session_id: s.id, expected: { ops: [
+      { op: "fill_box", box: { min: [0,64,0], max: [1,64,1] }, block: "minecraft:stone" },
+      { op: "wall_run", from: [0,64,4], to: [3,64,4], axis: "x", height: 2, material: "minecraft:stone_bricks" },
+      { op: "floor_slab", box: { min: [6,66,6], max: [7,66,7] }, material: "minecraft:smooth_stone" },
+    ] } }, ctx);
+    expect(calls[0][2]).toHaveLength(4 + 8 + 4);
+    expect(r.pass).toBe(false);
+    expect(r.mismatches).toHaveLength(10);
+    expect(r.truncated).toBe(true);
+    expect(r.mismatched_total).toBe(15);
+    expect(JSON.stringify(r).length).toBeLessThanOrEqual(2048);
+    const filtered: any = await handleTool("verify_plan", { session_id: s.id,
+      expected: { cells: [{ pos: [0,64,0], block: "minecraft:stone" }, { pos: [1,64,0], block: "minecraft:stone" }] },
+      box: { min: [1,64,0], max: [1,64,0] } }, ctx);
+    expect(filtered.checked).toBe(1);
+    expect(filtered.skipped_outside_box).toBe(1);
+    await expect(handleTool("verify_plan", { session_id: s.id, expected: { ops: [
+      { op: "fill_box", box: { min: [0,64,0], max: [300,64,0] }, block: "minecraft:stone" }] } }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+
   it("entity tools enqueue ops and pass states through", async () => {
     const { ctx, sessions, queue } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

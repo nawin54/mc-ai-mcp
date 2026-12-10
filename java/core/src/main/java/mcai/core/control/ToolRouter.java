@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -15,7 +16,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 27-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 30-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,
@@ -59,6 +60,7 @@ public final class ToolRouter {
     private volatile boolean blockStates;
     private volatile boolean registrySearch;
     private volatile Providers.Registry registryProvider = kind -> List.of();
+    private volatile Providers.Deep deepReader;
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
@@ -76,6 +78,10 @@ public final class ToolRouter {
     public static final long DEFAULT_BULK_CALL_CAP = 262_144;
     /** save_template stays one-tick; keep module-scale to avoid stalls. */
     public static final long SAVE_TEMPLATE_MAX_BLOCKS = 8192;
+    /** scan_region bound: full-box palette walks every cell. */
+    public static final long SCAN_MAX_CELLS = 1_048_576;
+    /** verify_plan expected-cell bound after op expansion. */
+    public static final long VERIFY_MAX_CELLS = 262_144;
 
     public ToolRouter(SessionRegistry sessions, OpJournal journal, Applier applier, Drainer drainer,
                       HeightmapProvider heightmap, LongSupplier clock, int fineEditMaxCalls, long bulkOpsPerCall) {
@@ -113,6 +119,11 @@ public final class ToolRouter {
     public void setRegistryProvider(Providers.Registry provider) {
         this.registryProvider = provider == null ? kind -> List.of() : provider;
         this.registrySearch = provider != null;
+    }
+
+    /** Wires deep block readback; enables read_deep (scan_region/get_block/verify_plan). */
+    public void setDeepReader(Providers.Deep reader) {
+        this.deepReader = reader;
     }
 
     private Result composeZone(JsonNode a) {
@@ -166,6 +177,9 @@ public final class ToolRouter {
                 case "get_players" -> getPlayers();
                 case "get_world_state" -> getWorldState();
                 case "search_registry" -> searchRegistry(args);
+                case "scan_region" -> scanRegion(args);
+                case "get_block" -> getBlock(args);
+                case "verify_plan" -> verifyPlan(args);
                 case "capture_view" -> getHeightmap(args, true);
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
@@ -207,6 +221,7 @@ public final class ToolRouter {
             caps.put("entity_decor", entityDecor);
             caps.put("block_states", blockStates);
             caps.put("registry_search", registrySearch);
+            caps.put("read_deep", deepReader != null);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {
@@ -285,6 +300,226 @@ public final class ToolRouter {
         out.put("total", page.total());
         out.put("has_more", page.hasMore());
         return Result.ok(out);
+    }
+
+    private Result scanRegion(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Bounds b = boundsOf(a);
+        if (b == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+        if (!sessions.contains(s, b)) return Result.err("out_of_extent", "box outside session extent");
+        if (b.volume() > SCAN_MAX_CELLS) return Result.err("op_too_large", "scan box too large; split the region");
+        String detail = a.path("detail").asText("both");
+        if (!detail.equals("palette") && !detail.equals("height") && !detail.equals("both")) {
+            return Result.err("schema", "detail must be palette|height|both");
+        }
+        Providers.Deep reader = deepReader;
+        if (reader == null) return Result.err("adapter_unsupported", "adapter does not support scan_region");
+        ObjectNode out = reader.scan(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ(),
+            !detail.equals("height"), !detail.equals("palette"));
+        out.put("detail", detail);
+        return Result.ok(out);
+    }
+
+    private Result getBlock(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        JsonNode pos = a.path("pos");
+        if (!pos.isArray() || pos.size() != 3) return Result.err("schema", "pos must be [x,y,z]");
+        Bounds point = new Bounds(pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt(), 1, 1, 1);
+        if (!sessions.contains(s, point)) return Result.err("out_of_extent", "pos outside session extent");
+        Providers.Deep reader = deepReader;
+        if (reader == null) return Result.err("adapter_unsupported", "adapter does not support get_block");
+        ObjectNode block = reader.block(pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt());
+        ObjectNode out = MAPPER.createObjectNode();
+        if (block == null) out.putNull("block");
+        else out.set("block", block);
+        return Result.ok(out);
+    }
+
+    private record CompiledCells(ArrayNode cells, int skipped, Bounds bbox, String error, String code) {}
+
+    private Result verifyPlan(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Providers.Deep reader = deepReader;
+        if (reader == null) return Result.err("adapter_unsupported", "adapter does not support verify_plan");
+        Bounds filter = null;
+        if (a.has("box") && !a.get("box").isNull()) {
+            filter = boundsOf(a);
+            if (filter == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+            if (!sessions.contains(s, filter)) return Result.err("out_of_extent", "box outside session extent");
+        }
+        CompiledCells compiled = compileExpected(a.path("expected"), filter);
+        if (compiled.error() != null) return Result.err(compiled.code(), compiled.error());
+        if (compiled.bbox() != null && !sessions.contains(s, compiled.bbox())) {
+            return Result.err("out_of_extent", "expected cells outside session extent");
+        }
+        if (compiled.cells().isEmpty()) {
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("pass", true);
+            out.put("checked", 0);
+            out.putArray("mismatches");
+            out.put("note", "no expected cells inside box");
+            if (compiled.skipped() > 0) out.put("skipped_outside_box", compiled.skipped());
+            return Result.ok(out);
+        }
+        ObjectNode out = reader.verify(compiled.cells());
+        JsonNode mismatches = out.path("mismatches");
+        if (mismatches.isArray() && mismatches.size() > DeepRead.MISMATCH_LIMIT) {
+            ArrayNode trimmed = MAPPER.createArrayNode();
+            for (int i = 0; i < DeepRead.MISMATCH_LIMIT; i++) trimmed.add(mismatches.get(i));
+            out.set("mismatches", trimmed);
+            out.put("truncated", true);
+        }
+        if (compiled.skipped() > 0) out.put("skipped_outside_box", compiled.skipped());
+        return Result.ok(out);
+    }
+
+    /** Expands expected ops (set_block/fill_box/wall_run/floor_slab) or cells; overlap = last wins. */
+    private CompiledCells compileExpected(JsonNode expected, Bounds filter) {
+        Map<String, ObjectNode> cells = new LinkedHashMap<>();
+        JsonNode ops = expected.isArray() ? expected : expected.path("ops");
+        if (expected.isArray() || expected.has("ops")) {
+            if (!ops.isArray() || ops.isEmpty() || ops.size() > BATCH_MAX_OPS) {
+                return new CompiledCells(null, 0, null, "expected ops must be an array of 1.." + BATCH_MAX_OPS, "schema");
+            }
+            for (JsonNode entry : ops) {
+                String op = entry.path("op").asText("");
+                if (op.equals("set_block")) {
+                    JsonNode pos = entry.path("pos");
+                    if (!pos.isArray() || pos.size() != 3) return new CompiledCells(null, 0, null, "set_block pos must be [x,y,z]", "schema");
+                    String err = putCell(cells, pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt(),
+                        entry.path("block").asText(""));
+                    if (err != null) return new CompiledCells(null, 0, null, err, "schema");
+                } else if (op.equals("fill_box") || op.equals("wall_run") || op.equals("floor_slab")) {
+                    JsonNode fill = entry;
+                    if (!op.equals("fill_box")) {
+                        ObjectNode compiled = MAPPER.createObjectNode();
+                        String err = compileSugar(op, entry, "", compiled);
+                        if (err != null) return new CompiledCells(null, 0, null, err, "schema");
+                        fill = compiled;
+                    }
+                    String block = fill.path("block").asText("");
+                    if (block.isEmpty()) return new CompiledCells(null, 0, null, "block is required", "schema");
+                    Bounds b = boundsOfObject(fill.path("box"));
+                    if (b == null) return new CompiledCells(null, 0, null, "box must be {min:[x,y,z],max:[x,y,z]}", "schema");
+                    List<int[]> holes = holeRanges(fill.path("holes"));
+                    for (int x = b.x(); x <= b.maxX(); x++) {
+                        for (int y = b.y(); y <= b.maxY(); y++) {
+                            for (int z = b.z(); z <= b.maxZ(); z++) {
+                                if (inRanges(x, y, z, holes)) continue;
+                                cells.put(x + "," + y + "," + z, cellJson(x, y, z, block));
+                                if (cells.size() > VERIFY_MAX_CELLS) {
+                                    return new CompiledCells(null, 0, null, "expected expands to too many cells; limit the plan or pass box", "op_too_large");
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    return new CompiledCells(null, 0, null, "unsupported op in expected: " + op, "schema");
+                }
+                if (cells.size() > VERIFY_MAX_CELLS) {
+                    return new CompiledCells(null, 0, null, "expected expands to too many cells; limit the plan or pass box", "op_too_large");
+                }
+            }
+        } else if (expected.has("cells")) {
+            JsonNode arr = expected.path("cells");
+            if (!arr.isArray() || arr.isEmpty()) return new CompiledCells(null, 0, null, "cells must be a non-empty array", "schema");
+            for (JsonNode c : arr) {
+                JsonNode pos = c.path("pos");
+                if (!pos.isArray() || pos.size() != 3) return new CompiledCells(null, 0, null, "cell pos must be [x,y,z]", "schema");
+                String err = putCell(cells, pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt(),
+                    c.path("block").asText(""));
+                if (err != null) return new CompiledCells(null, 0, null, err, "schema");
+                if (cells.size() > VERIFY_MAX_CELLS) {
+                    return new CompiledCells(null, 0, null, "too many expected cells", "op_too_large");
+                }
+            }
+        } else {
+            return new CompiledCells(null, 0, null, "expected must be ops[] or {cells:[...]}", "schema");
+        }
+        int bx0 = Integer.MAX_VALUE;
+        int by0 = Integer.MAX_VALUE;
+        int bz0 = Integer.MAX_VALUE;
+        int bx1 = Integer.MIN_VALUE;
+        int by1 = Integer.MIN_VALUE;
+        int bz1 = Integer.MIN_VALUE;
+        for (ObjectNode cell : cells.values()) {
+            JsonNode pos = cell.path("pos");
+            int x = pos.get(0).asInt();
+            int y = pos.get(1).asInt();
+            int z = pos.get(2).asInt();
+            bx0 = Math.min(bx0, x);
+            by0 = Math.min(by0, y);
+            bz0 = Math.min(bz0, z);
+            bx1 = Math.max(bx1, x);
+            by1 = Math.max(by1, y);
+            bz1 = Math.max(bz1, z);
+        }
+        Bounds bbox = cells.isEmpty() ? null : Bounds.ofCorners(bx0, by0, bz0, bx1, by1, bz1);
+        ArrayNode out = MAPPER.createArrayNode();
+        int skipped = 0;
+        for (ObjectNode cell : cells.values()) {
+            JsonNode pos = cell.path("pos");
+            if (filter != null && !containsPoint(filter, pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt())) {
+                skipped++;
+                continue;
+            }
+            out.add(cell);
+        }
+        return new CompiledCells(out, skipped, bbox, null, null);
+    }
+
+    private static String putCell(Map<String, ObjectNode> cells, int x, int y, int z, String block) {
+        if (block == null || block.isEmpty()) return "cell block is required";
+        cells.put(x + "," + y + "," + z, cellJson(x, y, z, block));
+        return null;
+    }
+
+    private static ObjectNode cellJson(int x, int y, int z, String block) {
+        ObjectNode cell = MAPPER.createObjectNode();
+        ArrayNode pos = cell.putArray("pos");
+        pos.add(x).add(y).add(z);
+        cell.put("block", block);
+        return cell;
+    }
+
+    private static boolean containsPoint(Bounds b, int x, int y, int z) {
+        return x >= b.x() && x <= b.maxX() && y >= b.y() && y <= b.maxY() && z >= b.z() && z <= b.maxZ();
+    }
+
+    /** Hole boxes as {minX,minY,minZ,maxX,maxY,maxZ} for expected-cell expansion. */
+    private static List<int[]> holeRanges(JsonNode holes) {
+        List<int[]> out = new ArrayList<>();
+        if (holes == null || !holes.isArray()) return out;
+        for (JsonNode h : holes) {
+            JsonNode mn = h.path("min");
+            JsonNode mx = h.path("max");
+            if (!mn.isArray() || mn.size() != 3 || !mx.isArray() || mx.size() != 3) continue;
+            out.add(new int[]{mn.get(0).asInt(), mn.get(1).asInt(), mn.get(2).asInt(),
+                mx.get(0).asInt(), mx.get(1).asInt(), mx.get(2).asInt()});
+        }
+        return out;
+    }
+
+    private static boolean inRanges(int x, int y, int z, List<int[]> ranges) {
+        for (int[] r : ranges) {
+            if (x >= r[0] && x <= r[3] && y >= r[1] && y <= r[4] && z >= r[2] && z <= r[5]) return true;
+        }
+        return false;
+    }
+
+    private static Bounds boundsOfObject(JsonNode box) {
+        if (box == null || !box.isObject()) return null;
+        JsonNode min = box.path("min");
+        JsonNode max = box.path("max");
+        if (!min.isArray() || min.size() != 3 || !max.isArray() || max.size() != 3) return null;
+        return Bounds.ofCorners(min.get(0).asInt(), min.get(1).asInt(), min.get(2).asInt(),
+            max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt());
     }
 
     private Result getHeightmap(JsonNode a, boolean captureView) {

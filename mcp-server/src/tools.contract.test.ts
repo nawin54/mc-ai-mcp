@@ -370,6 +370,80 @@ describe("15-tool contract suite", () => {
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);
 
+  it("scan_region palette/height and get_block text verification", async () => {
+    const sid = await newSession("scan");
+    const x = originOf(sid);
+    await call("apply_ops", { session_id: sid, ops: [
+      { op: "floor_slab", box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, material: "minecraft:stone" },
+      { op: "wall_run", from: [x, 0, 0], to: [x + 7, 0, 0], axis: "x", height: 2, material: "minecraft:stone_bricks" },
+    ] });
+    await poll0(sid);
+    const scan = await call("scan_region", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, detail: "both" });
+    expect(scan.detail).toBe("both");
+    expect(scan.palette[0].id).toBe("minecraft:stone");
+    expect(scan.palette.some((e: any) => e.id === "minecraft:stone_bricks" && e.count === 16)).toBe(true);
+    expect(scan.min_y).toBe(0);
+    expect(scan.max_y).toBe(1);
+    expect(scan.water).toBe(false);
+    expect(scan.lava).toBe(false);
+    const heightOnly = await call("scan_region", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, detail: "height" });
+    expect(heightOnly.palette).toBeUndefined();
+    expect(heightOnly.min_y).toBe(0);
+    const paletteOnly = await call("scan_region", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, detail: "palette" });
+    expect(paletteOnly.min_y).toBeUndefined();
+    expect((await call("get_block", { session_id: sid, pos: [x, 0, 3] })).block.id).toBe("minecraft:stone");
+    expect((await call("get_block", { session_id: sid, pos: [x, 3, 3] })).block).toBeNull();
+    await call("set_block", { session_id: sid, pos: [x + 5, 2, 5], block: "minecraft:oak_stairs", states: { facing: "east" } });
+    await poll0(sid);
+    const stair = await call("get_block", { session_id: sid, pos: [x + 5, 2, 5] });
+    expect(stair.block).toMatchObject({ id: "minecraft:oak_stairs", states: { facing: "east" } });
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 20000);
+
+  it("verify_plan PASS then FAIL after one edit; mismatches capped at 10", async () => {
+    const sid = await newSession("verify");
+    const x = originOf(sid);
+    const ops = [
+      { op: "floor_slab", box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, material: "minecraft:stone" },
+      { op: "wall_run", from: [x, 0, 0], to: [x + 7, 0, 0], axis: "x", height: 2,
+        material: "minecraft:stone_bricks", openings: [{ offset: 3, width: 1, height: 2, type: "door" }] },
+    ];
+    await call("apply_ops", { session_id: sid, ops });
+    await poll0(sid);
+    const pass = await call("verify_plan", { session_id: sid, expected: { ops } });
+    expect(pass.pass).toBe(true);
+    expect(pass.mismatches).toHaveLength(0);
+    expect(pass.checked).toBe(71);
+    const cellPass = await call("verify_plan", { session_id: sid, expected: { cells: [
+      { pos: [x, 0, 3], block: "minecraft:stone" },
+      { pos: [x, 1, 0], block: "minecraft:stone_bricks" },
+    ] } });
+    expect(cellPass.pass).toBe(true);
+    await call("set_block", { session_id: sid, pos: [x, 0, 3], block: "minecraft:dirt" });
+    await poll0(sid);
+    const fail = await call("verify_plan", { session_id: sid, expected: { ops } });
+    expect(fail.pass).toBe(false);
+    expect(fail.mismatches).toHaveLength(1);
+    expect(fail.mismatches[0]).toMatchObject({ pos: [x, 0, 3], expected: "minecraft:stone", actual: "minecraft:dirt" });
+    const manyCells = [
+      ...Array.from({ length: 8 }, (_, i) => ({ pos: [x + i, 2, 7], block: "minecraft:stone" })),
+      ...Array.from({ length: 4 }, (_, i) => ({ pos: [x + i, 3, 7], block: "minecraft:stone" })),
+    ];
+    await call("fill_box", { session_id: sid, box: { min: [x, 2, 7], max: [x + 7, 3, 7] }, block: "minecraft:dirt" });
+    await poll0(sid);
+    const many = await call("verify_plan", { session_id: sid, expected: { cells: manyCells } });
+    expect(many.pass).toBe(false);
+    expect(many.mismatches).toHaveLength(10);
+    expect(many.truncated).toBe(true);
+    expect(many.mismatched_total).toBe(12);
+    expect(JSON.stringify(many).length).toBeLessThanOrEqual(2048);
+    const outside = await call("verify_plan", { session_id: sid, expected: { cells: [
+      { pos: [x, 0, 0], block: "minecraft:stone" }, { pos: [x + 50, 0, 0], block: "minecraft:stone" },
+    ] } }).catch((e: any) => e.message);
+    expect(String(outside)).toContain("out_of_extent");
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 20000);
+
   it("entity decoration: spawn, track, undo kills, session_end despawns", async () => {
     const sid = await newSession("entities");
     const x = originOf(sid);

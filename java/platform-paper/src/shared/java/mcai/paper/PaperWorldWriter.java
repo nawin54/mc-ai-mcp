@@ -137,6 +137,11 @@ public final class PaperWorldWriter implements WorldOps {
         return world.getBlockAt(x, y, z).getType().getKey().toString();
     }
 
+    /** Full block string with state properties, e.g. "minecraft:oak_stairs[facing=east]". */
+    public String blockStringAt(int x, int y, int z) {
+        return world.getBlockAt(x, y, z).getBlockData().getAsString();
+    }
+
     /** Base36 height grid (top non-air block), row-major over (dz, dx). */
     private static String height36(int y) {
         String s = Integer.toString(Math.max(0, y), 36);

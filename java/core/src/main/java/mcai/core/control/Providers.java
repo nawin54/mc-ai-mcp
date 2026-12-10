@@ -1,5 +1,7 @@
 package mcai.core.control;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
 
@@ -16,5 +18,21 @@ public interface Providers {
     /** Registry catalog backing search_registry; kind is "block" or "entity". */
     interface Registry {
         List<String> ids(String kind);
+    }
+
+    /**
+     * Deep block reads backing scan_region/get_block/verify_plan. Implementations
+     * must be safe to call from the MCP endpoint thread (platforms marshal to the
+     * world thread where needed).
+     */
+    interface Deep {
+        /** Palette histogram top-12, min/max top height, water/lava flags. */
+        ObjectNode scan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, boolean palette, boolean height);
+
+        /** One block as {id, states?}; null for air. */
+        ObjectNode block(int x, int y, int z);
+
+        /** Verify [{pos:[x,y,z], block:"minecraft:x"}] cells; returns {checked, pass, mismatches, truncated, mismatched_total}. */
+        ObjectNode verify(JsonNode cells);
     }
 }

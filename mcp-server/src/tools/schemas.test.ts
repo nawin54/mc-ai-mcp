@@ -2,7 +2,27 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 27 tools", () => { expect(TOOLS).toHaveLength(27); });
+  it("exposes exactly 30 tools", () => { expect(TOOLS).toHaveLength(30); });
+  it("scan_region/get_block/verify_plan schemas validate plans", () => {
+    const sid = "00000000-0000-4000-8000-000000000000";
+    const scan = getTool("scan_region");
+    expect(scan.mutating).toBe(false);
+    expect((scan.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] }, detail: "palette" }).success).toBe(true);
+    expect((scan.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] }, detail: "nope" }).success).toBe(false);
+    const get = getTool("get_block");
+    expect((get.input as any).safeParse({ session_id: sid, pos: [1,2,3] }).success).toBe(true);
+    expect((get.input as any).safeParse({ session_id: sid, pos: [1,2] }).success).toBe(false);
+    const verify = getTool("verify_plan");
+    expect(verify.mutating).toBe(false);
+    expect((verify.input as any).safeParse({ session_id: sid, expected: { ops: [
+      { op: "fill_box", box: { min: [0,0,0], max: [1,0,1] }, block: "minecraft:stone" },
+      { op: "wall_run", from: [0,0,0], to: [3,0,0], axis: "x", height: 2, material: "minecraft:stone" },
+    ] } }).success).toBe(true);
+    expect((verify.input as any).safeParse({ session_id: sid, expected: { cells: [{ pos: [0,0,0], block: "minecraft:stone" }] } }).success).toBe(true);
+    expect((verify.input as any).safeParse({ session_id: sid, expected: { cells: [{ pos: [0,0,0], block: "stone" }] } }).success).toBe(false);
+    expect((verify.input as any).safeParse({ session_id: sid, expected: { ops: [
+      { op: "clone_region", src: { min: [0,0,0], max: [1,0,1] }, dst: [2,0,2] }] } }).success).toBe(false);
+  });
   it("apply_ops batches only world ops", async () => {
     const t = getTool("apply_ops");
     expect(t.mutating).toBe(true);

@@ -3,12 +3,18 @@ package mcai.connector;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import mcai.core.control.DeepRead;
+import mcai.core.control.Providers;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
@@ -207,5 +213,74 @@ class ConnectorClientTest {
             }
         }
         assertTrue(sawHeartbeat, "expected heartbeat frame");
+    }
+
+    @Test
+    void deepRequestsAreAnsweredFromTheResponder() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send("{\"v\":1,\"kind\":\"request_scan_region\",\"sessionId\":\"s1\",\"requestId\":\"r1\","
+                    + "\"box\":{\"min\":[0,0,0],\"max\":[1,0,1]},\"palette\":true,\"height\":true}");
+                webSocket.send("{\"v\":1,\"kind\":\"request_get_block\",\"sessionId\":\"s1\",\"requestId\":\"r2\",\"pos\":[0,0,0]}");
+                webSocket.send("{\"v\":1,\"kind\":\"request_verify_plan\",\"sessionId\":\"s1\",\"requestId\":\"r3\","
+                    + "\"cells\":[{\"pos\":[0,0,0],\"block\":\"minecraft:stone\"}]}");
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                frames.add(text);
+            }
+        }));
+        server.start();
+
+        Map<String, String> world = new HashMap<>();
+        world.put("0,0,0", "minecraft:stone");
+        world.put("1,0,1", "minecraft:oak_stairs[facing=east]");
+        DeepRead.Source src = (x, y, z) -> world.get(x + "," + y + "," + z);
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0, 60_000, 100, 1_000);
+        client.setDeepResponder(new Providers.Deep() {
+            @Override
+            public ObjectNode scan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                   boolean palette, boolean height) {
+                return DeepRead.scan(src, minX, minY, minZ, maxX, maxY, maxZ, palette, height);
+            }
+
+            @Override
+            public ObjectNode block(int x, int y, int z) {
+                return DeepRead.blockJson(src, x, y, z);
+            }
+
+            @Override
+            public ObjectNode verify(JsonNode cells) {
+                return DeepRead.verify(src, cells);
+            }
+        });
+        client.start();
+
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, JsonNode> replies = new HashMap<>();
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (replies.size() < 3 && System.currentTimeMillis() < deadline) {
+            String frame = frames.poll(500, TimeUnit.MILLISECONDS);
+            if (frame == null) continue;
+            JsonNode node = mapper.readTree(frame);
+            String requestId = node.path("requestId").asText("");
+            if (!requestId.isEmpty()) replies.put(requestId, node);
+        }
+        assertEquals(3, replies.size(), "expected three deep replies");
+        assertEquals("scan_region_result", replies.get("r1").path("kind").asText());
+        boolean sawStone = false;
+        for (JsonNode entry : replies.get("r1").path("result").path("palette")) {
+            if ("minecraft:stone".equals(entry.path("id").asText())) sawStone = true;
+        }
+        assertTrue(sawStone, "palette carries the stone block");
+        assertEquals(4, replies.get("r1").path("result").path("cells").asInt());
+        assertEquals("minecraft:stone", replies.get("r2").path("block").path("id").asText());
+        assertTrue(replies.get("r3").path("pass").asBoolean());
+        assertEquals(1, replies.get("r3").path("checked").asInt());
     }
 }

@@ -3,7 +3,7 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **26 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **29 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
 รุ่นที่เผยแพร่ล่าสุด: **v0.12.0** — plugin jar หลักของตระกูล Paper + legacy
@@ -12,7 +12,7 @@
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
 offline) — v0.12.0 เพิ่มเครื่องมือตกแต่งเอนทิตี (`spawn_armor_stand`,
 `spawn_display`, `spawn_item_frame`, `summon_mob`) และ block-state override
-บน `set_block` / `fill_box` / `replace_blocks` และ `plan_layout` (planner ฝั่ง server, dry-run + apply) (27 tools) — ไฟล์ทุกตัวใส่ `v`
+บน `set_block` / `fill_box` / `replace_blocks`, `plan_layout` (planner ฝั่ง server, dry-run + apply), และ `scan_region`/`get_block`/`verify_plan` (deep reads) (30 tools) — ไฟล์ทุกตัวใส่ `v`
 หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.12.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -112,12 +112,12 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
 โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
-## MCP tools (26 ตัว)
+## MCP tools (29 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
-| รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ), `search_registry` (คลัง block/entity id แบบแบ่งหน้า ไม่ต้องมี session) |
+| รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ), `search_registry` (คลัง block/entity id แบบแบ่งหน้า ไม่ต้องมี session), `scan_region` (palette top-12, min/max height, water/lava — ข้อความ ไม่ใช้ภาพ), `get_block` (id + states ของบล็อกเดียว), `verify_plan` (PASS/FAIL เทียบ ops/cells, mismatch ≤10, ตอบ ≤2KB) |
 | Building | `apply_ops` (รวม 1-256 ops ต่อ call, journal แยกต่อ op + undo, หยุดที่ op ผิดตัวแรก), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512), `replace_blocks` (แทนที่เฉพาะบล็อกที่ตรง), `wall_run` (กำแพง + ช่องหน้าต่าง/ประตู), `floor_slab` (พื้นบาง) |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG ทุก adapter) |
 

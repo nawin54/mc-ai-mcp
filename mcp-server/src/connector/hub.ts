@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, AdapterCapabilities, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, AdapterCapabilities, BlockInfo, ExpectedCell, GetBlockResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -10,6 +10,14 @@ export type AdapterMetrics = {
   mspt: number;
   tps: number;
   capabilities: AdapterCapabilities;
+};
+
+export type VerifyOutcome = {
+  pass: boolean;
+  checked: number;
+  mismatches: PlanMismatch[];
+  truncated: boolean;
+  mismatched_total: number;
 };
 
 type AdapterState = {
@@ -31,6 +39,9 @@ export class AdapterHub {
   private pendingPlayers = new Map<string, { resolve: (players: PlayerInfo[]) => void; reject: (e: Error) => void }>();
   private pendingWorlds = new Map<string, { resolve: (world: WorldState) => void; reject: (e: Error) => void }>();
   private pendingRegistries = new Map<string, { resolve: (page: RegistryPage) => void; reject: (e: Error) => void }>();
+  private pendingScans = new Map<string, { resolve: (result: ScanResult) => void; reject: (e: Error) => void }>();
+  private pendingBlocks = new Map<string, { resolve: (block: BlockInfo | null) => void; reject: (e: Error) => void }>();
+  private pendingVerifies = new Map<string, { resolve: (r: VerifyOutcome) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
 
@@ -128,6 +139,47 @@ export class AdapterHub {
         const ids = Array.isArray(res.ids) ? res.ids : [];
         pending.resolve({ ids, total: typeof res.total === "number" ? res.total : ids.length, has_more: !!res.has_more });
       }
+      return;
+    }
+    if (msg.kind === "scan_region_result") {
+      const res = msg as ScanRegionResultMsg;
+      const pending = this.pendingScans.get(res.requestId);
+      if (pending) {
+        this.pendingScans.delete(res.requestId);
+        if (res.error) pending.reject(Object.assign(new Error(res.error), { code: "adapter_unsupported" }));
+        else pending.resolve(res.result ?? {});
+      }
+      return;
+    }
+    if (msg.kind === "get_block_result") {
+      const res = msg as GetBlockResultMsg;
+      const pending = this.pendingBlocks.get(res.requestId);
+      if (pending) {
+        this.pendingBlocks.delete(res.requestId);
+        if (res.error) pending.reject(Object.assign(new Error(res.error), { code: "adapter_unsupported" }));
+        else pending.resolve(res.block ?? null);
+      }
+      return;
+    }
+    if (msg.kind === "verify_plan_result") {
+      const res = msg as VerifyPlanResultMsg;
+      const pending = this.pendingVerifies.get(res.requestId);
+      if (pending) {
+        this.pendingVerifies.delete(res.requestId);
+        if (res.error) {
+          pending.reject(Object.assign(new Error(res.error), { code: "adapter_unsupported" }));
+          return;
+        }
+        const mismatches = Array.isArray(res.mismatches) ? res.mismatches.slice(0, 10) : [];
+        const mismatchedTotal = typeof res.mismatched_total === "number" ? res.mismatched_total : mismatches.length;
+        pending.resolve({
+          pass: !!res.pass,
+          checked: typeof res.checked === "number" ? res.checked : 0,
+          mismatches,
+          truncated: !!res.truncated || mismatchedTotal > mismatches.length,
+          mismatched_total: mismatchedTotal,
+        });
+      }
     }
   }
 
@@ -212,6 +264,58 @@ export class AdapterHub {
         v: 1, kind: "request_registry", requestId, registry_kind: req.kind,
         query: req.query ?? "", limit: req.limit ?? 50, page: req.page ?? 0,
       });
+    });
+  }
+
+  requestScanRegion(adapterId: string, sessionId: string, box: { min: [number, number, number]; max: [number, number, number] },
+                    detail: { palette: boolean; height: boolean }, timeoutMs = 10000): Promise<ScanResult> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<ScanResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingScans.delete(requestId);
+        reject(new Error("scan_region request timed out"));
+      }, timeoutMs);
+      this.pendingScans.set(requestId, {
+        resolve: (result) => { clearTimeout(timer); resolve(result); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_scan_region", sessionId, requestId, box, palette: detail.palette, height: detail.height });
+    });
+  }
+
+  requestGetBlock(adapterId: string, sessionId: string, pos: [number, number, number], timeoutMs = 5000): Promise<BlockInfo | null> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<BlockInfo | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingBlocks.delete(requestId);
+        reject(new Error("get_block request timed out"));
+      }, timeoutMs);
+      this.pendingBlocks.set(requestId, {
+        resolve: (block) => { clearTimeout(timer); resolve(block); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_get_block", sessionId, requestId, pos });
+    });
+  }
+
+  requestVerifyPlan(adapterId: string, sessionId: string, cells: ExpectedCell[], timeoutMs = 20000): Promise<VerifyOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<VerifyOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingVerifies.delete(requestId);
+        reject(new Error("verify_plan request timed out"));
+      }, timeoutMs);
+      this.pendingVerifies.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_verify_plan", sessionId, requestId, cells });
     });
   }
 

@@ -1,10 +1,11 @@
 import { validateCall, registerTemplate, TEMPLATES, BUILTIN_TEMPLATES } from "../validation/layer1.js";
 import type { Ctx } from "../validation/layer1.js";
-import { BUILD_GUIDE_TOPICS } from "./schemas.js";
+import { ACTION_TOOL_NAMES, BUILD_GUIDE_TOPICS } from "./schemas.js";
 import { chunkPayload } from "./chunks.js";
 import { renderHeightPng } from "./png.js";
 import { compileSugar } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
+import { logActionAudit } from "../timing.js";
 
 /** Curated aesthetics checklist per build_guide topic; mirrors the Java BUILD_GUIDE map 1:1. */
 export const BUILD_GUIDE: Record<(typeof BUILD_GUIDE_TOPICS)[number], string> = {
@@ -65,6 +66,23 @@ export function buildGuideReply(topic?: string): { topic: string; content: strin
 
 const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
 const VERIFY_MAX_CELLS = 262_144;
+const ACTION_TOOLS = new Set<string>(ACTION_TOOL_NAMES);
+
+/** Compact, secret-free audit summary of typed action args. */
+export function summarizeAction(name: string, v: any): string {
+  switch (name) {
+    case "teleport_player": return `player=${v.player} pos=${v.pos.join(",")}`;
+    case "give_item": return `player=${v.player} item=${v.item} count=${v.count}`;
+    case "send_message": {
+      const msg = String(v.message);
+      return `player=${v.player} message="${msg.length > 40 ? msg.slice(0, 40) + "..." : msg}"`;
+    }
+    case "set_time": return `time=${String(v.time)}`;
+    case "set_weather": return `weather=${v.weather}${v.duration_s !== undefined ? ` duration_s=${v.duration_s}` : ""}`;
+    case "play_sound": return `sound=${v.sound} ${v.player ? `player=${v.player}` : `pos=${(v.pos ?? []).join(",")}`}`;
+    default: return "";
+  }
+}
 
 type Cell = { pos: [number, number, number]; block: string };
 
@@ -140,6 +158,29 @@ function sugarPayload(name: string, value: any): any {
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   const r = validateCall(name, raw, ctx);
   if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
+  if (ACTION_TOOLS.has(name)) {
+    if (!ctx.hub?.requestAction) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    const m = ctx.hub.metrics();
+    const list: any[] = Array.isArray(m) ? m : m ? [m] : [];
+    const online = list.filter((x) => x?.online);
+    const target = online.find((x) => x.adapterId === "paper-1") ?? online[0];
+    const started = performance.now();
+    const who = ctx.auditWho?.() ?? "mcp";
+    try {
+      if (!target) throw Object.assign(new Error("no online adapter for actions"), { code: "adapter_offline" });
+      if (target.capabilities?.actions !== true) {
+        throw Object.assign(new Error("actions_disabled: opt-in actions are turned off on this adapter "
+          + "(set enable-actions=true in the adapter config or pack property and restart)"), { code: "actions_disabled" });
+      }
+      const res = await ctx.hub.requestAction(String(target.adapterId), { tool: name, args: r.value });
+      if (!res.ok) throw Object.assign(new Error(res.error ?? "action failed on adapter"), { code: res.code ?? "action_failed" });
+      logActionAudit({ who, tool: name, args: summarizeAction(name, r.value), ok: true, ms: performance.now() - started });
+      return res.result ?? { ok: true };
+    } catch (e: any) {
+      logActionAudit({ who, tool: name, args: summarizeAction(name, r.value), ok: false, code: e.code ?? "internal", ms: performance.now() - started });
+      throw e;
+    }
+  }
   if (name === "build_guide") return buildGuideReply(r.value.topic);
   if (name === "session_start") {
     const s = ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId: (raw as any).adapter_id ?? "paper-1", now: ctx.now });
@@ -153,6 +194,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       read_deep: !!m?.capabilities?.read_deep,
       read_map: !!m?.capabilities?.read_map,
       read_entities: !!m?.capabilities?.read_entities,
+      actions: !!m?.capabilities?.actions,
     } };
   }
   if (name === "session_end") {

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "time": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "day",
+            "noon",
+            "night",
+            "midnight"
+          ]
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24000
+        }
+      ]
+    }
+  },
+  "required": [
+    "time"
+  ],
+  "additionalProperties": false
+}

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, ActionRequest, ActionResponse, ActionResultMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -49,6 +49,7 @@ export class AdapterHub {
   private pendingFinds = new Map<string, { resolve: (r: FindOutcome) => void; reject: (e: Error) => void }>();
   private pendingEntities = new Map<string, { resolve: (r: EntitiesOutcome) => void; reject: (e: Error) => void }>();
   private pendingBiomes = new Map<string, { resolve: (r: BiomeOutcome) => void; reject: (e: Error) => void }>();
+  private pendingActions = new Map<string, { resolve: (r: ActionResponse) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
 
@@ -233,6 +234,19 @@ export class AdapterHub {
           biome: typeof res.biome === "string" ? res.biome : null,
           counts,
           sampled: typeof res.sampled === "number" ? res.sampled : counts.reduce((n, c) => n + c.count, 0),
+        });
+      }
+    }
+    if (msg.kind === "action_result") {
+      const res = msg as ActionResultMsg;
+      const pending = this.pendingActions.get(res.requestId);
+      if (pending) {
+        this.pendingActions.delete(res.requestId);
+        pending.resolve({
+          ok: !!res.ok,
+          result: res.result,
+          error: res.error,
+          code: res.code,
         });
       }
     }
@@ -425,6 +439,23 @@ export class AdapterHub {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       this.send(st, { v: 1, kind: "request_get_biome", sessionId, requestId, box });
+    });
+  }
+
+  requestAction(adapterId: string, action: ActionRequest, timeoutMs = 5000): Promise<ActionResponse> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<ActionResponse>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingActions.delete(requestId);
+        reject(Object.assign(new Error("action request timed out"), { code: "timeout" }));
+      }, timeoutMs);
+      this.pendingActions.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_action", requestId, action });
     });
   }
 

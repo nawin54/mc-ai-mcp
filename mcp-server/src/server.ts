@@ -20,8 +20,9 @@ type RunningServer = {
   close(): Promise<void>;
 };
 
-export function createMcpServer(ctx: Parameters<typeof handleTool>[2]): McpServer {
+export function createMcpServer(ctx: Parameters<typeof handleTool>[2], auditWho?: () => string): McpServer {
   const server = new McpServer({ name: "mc-ai-mcp", version: "0.12.1" });
+  const toolCtx = auditWho ? { ...ctx, auditWho } : ctx;
   for (const def of TOOLS) {
     server.registerTool(
       def.name,
@@ -32,7 +33,7 @@ export function createMcpServer(ctx: Parameters<typeof handleTool>[2]): McpServe
         let code: string | undefined;
         let out: any;
         try {
-          out = await handleTool(def.name, args, ctx);
+          out = await handleTool(def.name, args, toolCtx);
           return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
         } catch (e: any) {
           ok = false;
@@ -142,11 +143,13 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
       return;
     }
     if (req.method === "POST" && !sid) {
-      const mcp = createMcpServer(ctx);
+      const sidRef = { id: "mcp" };
+      const mcp = createMcpServer(ctx, () => sidRef.id);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
         enableJsonResponse: true,
         onsessioninitialized: (id) => {
+          sidRef.id = id;
           transports.set(id, { transport, mcp });
         },
       });

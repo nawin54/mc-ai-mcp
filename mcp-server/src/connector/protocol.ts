@@ -12,6 +12,8 @@ export type AdapterCapabilities = {
   read_map?: boolean;
   /** get_entities world entity listing supported by this adapter. */
   read_entities?: boolean;
+  /** Opt-in live actions (teleport/give/message/time/weather/sound) enabled on this adapter. */
+  actions?: boolean;
 };
 export type RegisterMsg = { v: 1; kind: "register"; token: string; adapterId: string };
 export type HeartbeatMsg = {
@@ -75,9 +77,17 @@ export type GetBiomeResultMsg = {
   biome?: string | null; counts?: BiomeCount[]; sampled?: number; error?: string;
 };
 
+/** Typed action request (args are pre-validated by the MCP layer; adapters re-validate). */
+export type ActionRequest = { tool: string; args: Record<string, unknown> };
+export type ActionResponse = { ok: boolean; result?: unknown; error?: string; code?: string };
+export type ActionResultMsg = {
+  v: 1; kind: "action_result"; requestId: string;
+  ok?: boolean; result?: unknown; error?: string; code?: string;
+};
+
 export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg | PlayersResultMsg | WorldResultMsg | RegistryResultMsg
   | ScanRegionResultMsg | GetBlockResultMsg | VerifyPlanResultMsg
-  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg;
+  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg | ActionResultMsg;
 
 export type OutMsg =
   | { v: 1; kind: "dispatch"; sessionId: string; ops: Op[] }
@@ -91,4 +101,5 @@ export type OutMsg =
   | { v: 1; kind: "request_verify_plan"; sessionId: string; requestId: string; cells: ExpectedCell[] }
   | { v: 1; kind: "request_find_blocks"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] }; blocks: string[] }
   | { v: 1; kind: "request_get_entities"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
-  | { v: 1; kind: "request_get_biome"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } };
+  | { v: 1; kind: "request_get_biome"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
+  | { v: 1; kind: "request_action"; requestId: string; action: ActionRequest };

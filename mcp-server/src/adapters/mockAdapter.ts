@@ -50,6 +50,8 @@ export class MockAdapter {
   entities = new Map<string, EntityRec[]>();
   /** Ops-per-dispatch-frame history (test observability for apply_ops batching). */
   dispatchLog: number[] = [];
+  /** Opt-in action calls received (test observability for the action tools). */
+  actionLog: Array<{ tool: string; args: Record<string, unknown> }> = [];
   private undoStacks = new Map<string, UndoEntry[]>();
   private templates = new Map<string, Map<string, string>>();
   private lastRegion = new Map<string, Box>();
@@ -84,14 +86,19 @@ export class MockAdapter {
     this.stopped = true;
     if (this.heartbeat) clearInterval(this.heartbeat);
     const ws = this.ws;
+    this.ws = null;
     if (!ws) return Promise.resolve();
-    return new Promise((resolve) => { ws.once("close", () => resolve()); ws.close(); });
+    return new Promise((resolve) => {
+      if (ws.readyState === WebSocket.CLOSED) return resolve();
+      ws.once("close", () => resolve());
+      ws.close();
+    });
   }
 
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true, actions: true },
     }));
   }
 
@@ -171,6 +178,16 @@ export class MockAdapter {
     if (msg.kind === "request_get_biome") {
       const m: any = msg;
       this.ws?.send(JSON.stringify({ v: 1, kind: "get_biome_result", requestId: m.requestId, ...this.biomeCounts(m.box ?? {}) }));
+      return;
+    }
+    if (msg.kind === "request_action") {
+      const m: any = msg;
+      const action = m.action ?? {};
+      this.actionLog.push({ tool: String(action.tool ?? ""), args: action.args ?? {} });
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "action_result", requestId: m.requestId,
+        ok: true, result: { ok: true, tool: action.tool },
+      }));
       return;
     }
     if (msg.kind === "control") {

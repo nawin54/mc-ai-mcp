@@ -470,4 +470,96 @@ describe("handlers", () => {
     await expect(handleTool("spawn_display", { session_id: s.id, kind: "item", pos: [1,64,1] }, ctx))
       .rejects.toMatchObject({ code: "schema" });
   });
+
+  it("actions are gated by the adapter actions capability (actions_disabled when off)", async () => {
+    const { ctx, queue } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true,
+        capabilities: { topdown_png: false, native_templates: true, actions: false } }),
+      requestAction: async () => { calls.push(1); return { ok: true }; },
+    };
+    await expect(handleTool("teleport_player", { player: "Steve", pos: [0, 64, 0] }, ctx))
+      .rejects.toMatchObject({ code: "actions_disabled", message: expect.stringContaining("enable-actions=true") });
+    await expect(handleTool("set_time", { time: "day" }, ctx)).rejects.toMatchObject({ code: "actions_disabled" });
+    expect(calls).toHaveLength(0);
+    expect(queue.depth("any")).toBe(0);
+  });
+
+  it("actions are gated off when the adapter does not advertise the capability", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = {
+      metrics: () => [{ adapterId: "fabric-1", online: true, capabilities: { topdown_png: false, native_templates: true } }],
+      requestAction: async () => ({ ok: true }),
+    };
+    await expect(handleTool("give_item", { player: "Steve", item: "minecraft:diamond", count: 1 }, ctx))
+      .rejects.toMatchObject({ code: "actions_disabled" });
+  });
+
+  it("actions dispatch to the adapter when enabled and audit one INFO line per call", async () => {
+    const { ctx } = setup();
+    const seen: Array<{ adapterId: string; action: any }> = [];
+    (ctx as any).hub = {
+      metrics: () => [
+        { adapterId: "fabric-1", online: true, capabilities: { actions: true } },
+        { adapterId: "paper-1", online: true, capabilities: { actions: true } },
+      ],
+      requestAction: async (adapterId: string, action: any) => {
+        seen.push({ adapterId, action });
+        return { ok: true, result: { ok: true, echoed: action.tool } };
+      },
+    };
+    (ctx as any).auditWho = () => "mcp-session-1";
+    const lines: string[] = [];
+    const orig = console.error;
+    console.error = (...args: any[]) => { lines.push(args.map(String).join(" ")); };
+    try {
+      const r: any = await handleTool("teleport_player", { player: "Steve", pos: [10, 64, 10] }, ctx);
+      expect(r.echoed).toBe("teleport_player");
+      await handleTool("set_weather", { weather: "rain", duration_s: 60 }, ctx);
+      await handleTool("play_sound", { sound: "minecraft:ui.button.click", player: "Steve" }, ctx);
+    } finally {
+      console.error = orig;
+    }
+    expect(seen.map((c) => c.adapterId)).toEqual(["paper-1", "paper-1", "paper-1"]);
+    expect(seen.map((c) => c.action.tool)).toEqual(["teleport_player", "set_weather", "play_sound"]);
+    expect(lines).toHaveLength(3);
+    const audit = JSON.parse(lines[0]);
+    expect(audit).toMatchObject({ level: "INFO", kind: "mcai.audit", ev: "action", who: "mcp-session-1",
+      tool: "teleport_player", args: "player=Steve pos=10,64,10", ok: true });
+    expect(typeof audit.ms).toBe("number");
+    expect(lines[1]).toContain("\"weather=rain duration_s=60\"");
+    expect(lines[2]).toContain("player=Steve");
+    for (const line of lines) expect(line).toContain("\"ok\":true");
+  });
+
+  it("audits adapter failures and the adapter error propagates", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { actions: true } }),
+      requestAction: async () => ({ ok: false, error: "player not online: Steve", code: "unknown_player" }),
+    };
+    const lines: string[] = [];
+    const orig = console.error;
+    console.error = (...args: any[]) => { lines.push(args.map(String).join(" ")); };
+    try {
+      await expect(handleTool("send_message", { player: "Steve", message: "hi" }, ctx))
+        .rejects.toMatchObject({ code: "unknown_player", message: expect.stringContaining("not online") });
+    } finally {
+      console.error = orig;
+    }
+    expect(lines).toHaveLength(1);
+    const audit = JSON.parse(lines[0]);
+    expect(audit).toMatchObject({ kind: "mcai.audit", tool: "send_message", ok: false, code: "unknown_player", who: "mcp" });
+    expect(String(audit.args)).toContain("message=\"hi\"");
+  });
+
+  it("actions require an online adapter and are not part of apply_ops", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = { metrics: () => [], requestAction: async () => ({ ok: true }) };
+    await expect(handleTool("set_time", { time: 1000 }, ctx)).rejects.toMatchObject({ code: "adapter_offline" });
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    await expect(handleTool("apply_ops", { session_id: s.id, ops: [{ op: "teleport_player", player: "Steve", pos: [0, 64, 0] }] }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+  });
 });

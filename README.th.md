@@ -6,20 +6,21 @@
 หรือ MCP host ใด ๆ) เรียก **22 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.11.0** — plugin jar หลักของตระกูล Paper + legacy
+รุ่นที่เผยแพร่ล่าสุด: **v0.12.0** — plugin jar หลักของตระกูล Paper + legacy
 1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
 ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
-offline) — v0.11.0 ทำให้ `/aibuild setup` เป็นแบบคัดลอกเท่านั้น
-(ปุ่มคัดลอก JSON + ติดตั้ง stdio bridge อัตโนมัติ) และเพิ่ม `replace_blocks`
-(18 tools) — ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.11.0.jar`)
+offline) — v0.12.0 เพิ่มเครื่องมือตกแต่งเอนทิตี (`spawn_armor_stand`,
+`spawn_display`, `spawn_item_frame`, `summon_mob`) และ block-state override
+บน `set_block` / `fill_box` / `replace_blocks` (22 tools) — ไฟล์ทุกตัวใส่ `v`
+หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.12.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.11.0.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.12.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`

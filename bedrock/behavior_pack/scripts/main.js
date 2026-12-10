@@ -1,5 +1,5 @@
 // mc-ai-mcp Bedrock adapter (BDS-only). Connector protocol v1 over @minecraft/server-net.
-import { world, system, BlockPermutation } from "@minecraft/server";
+import { world, system, BlockPermutation, ItemStack } from "@minecraft/server";
 import * as net from "@minecraft/server-net";
 import userConfig from "./config.js";
 import { BUILTIN_TEMPLATES } from "./builtin-templates.js";
@@ -37,7 +37,9 @@ let paused = false;
 let queue = [];
 let inflight = 0;
 let watermarks = loadWm(); // { sessionId: seq }
-const snapshots = new Map(); // sessionId -> [{x,y,z,block}]
+const snapshots = new Map(); // sessionId -> [blocks[] | {kind:"entity",id}]
+const entityBySession = new Map(); // sessionId -> [{seq,id,type}] (spawned decorations)
+const ENTITY_MAX = 512;
 let lastTick = Date.now();
 let tickMs = 50;
 
@@ -172,6 +174,66 @@ function allowlistCheck(op) {
   }
 }
 
+function resolvePerm(typeId, states) {
+  try {
+    if (states && typeof states === "object" && Object.keys(states).length) {
+      return BlockPermutation.resolve(typeId, states);
+    }
+  } catch { /* unknown state keys: fall back to the default permutation */ }
+  return BlockPermutation.resolve(typeId);
+}
+
+function killEntityById(id) {
+  try {
+    for (const e of dim().getEntities()) {
+      if (e.id === id) {
+        try { e.remove(); } catch { e.kill(); }
+        return true;
+      }
+    }
+  } catch { /* best-effort despawn */ }
+  return false;
+}
+
+function removeEntityRec(sessionId, id) {
+  const list = entityBySession.get(sessionId);
+  if (list) entityBySession.set(sessionId, list.filter((r) => r.id !== id));
+}
+
+function spawnEntityOp(op) {
+  const p = op.payload ?? {};
+  const [x, y, z] = p.pos ?? [];
+  if ([x, y, z].some((v) => typeof v !== "number")) throw new Error("bad_pos");
+  if (op.type === "spawn_display") throw new Error("display_unsupported");
+  const list = entityBySession.get(op.sessionId) ?? [];
+  if (list.length >= ENTITY_MAX) throw new Error("entity_limit");
+  const d = dim();
+  const loc = { x: x + 0.5, y, z: z + 0.5 };
+  let ent = null;
+  if (op.type === "spawn_armor_stand") {
+    ent = d.spawnEntity("minecraft:armor_stand", loc);
+    if (p.rotation) { try { ent.setRotation({ x: 0, y: p.rotation }); } catch { /* older API */ } }
+  } else if (op.type === "spawn_item_frame") {
+    const opts = {};
+    if (p.item) { try { opts.initialItem = new ItemStack(p.item); } catch { /* bad id: empty frame */ } }
+    ent = d.spawnEntity("minecraft:frame", loc, opts);
+  } else if (op.type === "summon_mob") {
+    const opts = {};
+    if (p.name) opts.nameTag = p.name;
+    ent = d.spawnEntity(p.type, loc, opts);
+  } else {
+    throw new Error("unsupported_op:" + op.type);
+  }
+  if (!ent) throw new Error("entity_decor_unsupported");
+  list.push({ seq: op.seq, id: ent.id, type: op.type });
+  entityBySession.set(op.sessionId, list);
+  const stack = snapshots.get(op.sessionId) ?? [];
+  stack.push({ kind: "entity", id: ent.id });
+  while (stack.length > 32) stack.shift();
+  snapshots.set(op.sessionId, stack);
+  return true;
+}
+
 function applyOp(op) {
   if (!allowlistCheck(op)) throw new Error("allowlist_blocked");
   const d = dim();
@@ -179,7 +241,7 @@ function applyOp(op) {
   if (op.type === "set_block") {
     const prev = d.getBlock({ x: p.x, y: p.y, z: p.z });
     if (prev) pushSnap(op.sessionId, [{ x: p.x, y: p.y, z: p.z, block: prev.typeId }]);
-    const perm = BlockPermutation.resolve(p.block);
+    const perm = resolvePerm(p.block, p.states);
     const blk = d.getBlock({ x: p.x, y: p.y, z: p.z });
     if (!blk) throw new Error("chunk_not_loaded");
     blk.setPermutation(perm);
@@ -192,7 +254,8 @@ function applyOp(op) {
     if ([x0, y0, z0, x1, y1, z1].some((v) => typeof v !== "number")) throw new Error("bad box");
     const vol = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
     if (vol > MAX_FILL) throw new Error("op_too_large");
-    const perm = BlockPermutation.resolve(op.type === "clear_foundation" ? "minecraft:air" : p.block);
+    const perm = resolvePerm(op.type === "clear_foundation" ? "minecraft:air" : p.block,
+      op.type === "clear_foundation" ? null : p.states);
     const snap = [];
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
       const prev = d.getBlock({ x, y, z });
@@ -214,7 +277,7 @@ function applyOp(op) {
     if (vol > MAX_FILL) throw new Error("op_too_large");
     const from = new Set(Array.isArray(p.from) ? p.from : [p.from]);
     if (!from.size || Array.from(from).some((id) => typeof id !== "string")) throw new Error("bad from");
-    const perm = BlockPermutation.resolve(p.to);
+    const perm = resolvePerm(p.to, p.to_states);
     const snap = [];
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
       const blk = d.getBlock({ x, y, z });
@@ -266,10 +329,26 @@ function applyOp(op) {
     storeTemplate(p.name, opsOut.map((o) => [o.x, o.y, o.z, o.block]));
     return true;
   }
+  if (op.type === "spawn_armor_stand" || op.type === "spawn_display" || op.type === "spawn_item_frame" || op.type === "summon_mob") {
+    return spawnEntityOp(op);
+  }
+  if (op.type === "session_end") {
+    const list = entityBySession.get(op.sessionId) ?? [];
+    if (p.keep_blocks === false) for (const rec of list) killEntityById(rec.id);
+    entityBySession.delete(op.sessionId);
+    snapshots.delete(op.sessionId);
+    return true;
+  }
   if (op.type === "undo_last") {
     const snap = snapshots.get(op.sessionId);
     if (!snap || !snap.length) throw new Error("nothing_to_undo");
     const last = snap.pop();
+    if (!last) throw new Error("nothing_to_undo");
+    if (!Array.isArray(last) && last.kind === "entity") {
+      killEntityById(last.id);
+      removeEntityRec(op.sessionId, last.id);
+      return true;
+    }
     const d2 = dim();
     for (const b of last) d2.getBlock({ x: b.x, y: b.y, z: b.z })?.setPermutation(BlockPermutation.resolve(b.block));
     return true;
@@ -294,7 +373,7 @@ function heartbeat() {
     v: 1, kind: "heartbeat",
     watermarks,
     mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
-    capabilities: { topdown_png: false, native_templates: true },
+    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true },
   });
 }
 

@@ -1,4 +1,5 @@
 import { getTool } from "../tools/schemas.js";
+import { compileSugar } from "../tools/sugar.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
 import type { RegistryPage, RegistryRequest } from "../connector/protocol.js";
@@ -51,6 +52,23 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   if (BULK.has(tool)) {
     const b = v.box ?? v.region ?? v.src;
     if (b && !ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
+  }
+  if (tool === "wall_run" || tool === "floor_slab") {
+    const c = compileSugar(tool, v);
+    if (!c.ok) return { ok: false, error: c.error, code: "schema" };
+    if (!ctx.sessions.contains(s, c.box)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
+    const n = (c.box.max[0] - c.box.min[0] + 1) * (c.box.max[1] - c.box.min[1] + 1) * (c.box.max[2] - c.box.min[2] + 1);
+    if (n > ctx.config.bulkOpsPerCall) return { ok: false, error: "op too large; split the call", code: "op_too_large" };
+    return { ok: true, value: v };
+  }
+  if (tool === "fill_box" && v.holes) {
+    for (let i = 0; i < v.holes.length; i++) {
+      const hb = v.holes[i];
+      for (let d = 0; d < 3; d++) {
+        if (hb.min[d] > hb.max[d]) return { ok: false, error: `holes[${i}] is inverted`, code: "schema" };
+      }
+      if (!containsBox(v.box, hb)) return { ok: false, error: `holes[${i}] outside box`, code: "schema" };
+    }
   }
   if (tool === "fill_box" || tool === "replace_blocks" || tool === "clone_region" || tool === "clear_foundation" || tool === "paste_template") {
     const b = v.box ?? v.region ?? v.src;
@@ -105,3 +123,10 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
 }
 
 function templateExists(name: string): boolean { return TEMPLATES.has(name); }
+
+function containsBox(outer: { min: number[]; max: number[] }, inner: { min: number[]; max: number[] }): boolean {
+  for (let d = 0; d < 3; d++) {
+    if (inner.min[d] < outer.min[d] || inner.max[d] > outer.max[d]) return false;
+  }
+  return true;
+}

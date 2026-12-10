@@ -308,6 +308,37 @@ describe("15-tool contract suite", () => {
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);
 
+  it("floor_slab + wall_run sugar and fill_box holes execute on the adapter", async () => {
+    const sid = await newSession("sugar");
+    const x = originOf(sid);
+    const before = adapter.world.size;
+    await call("floor_slab", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, material: "minecraft:stone", thickness: 1 });
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 64);
+    await call("wall_run", {
+      session_id: sid, from: [x, 1, 0], to: [x + 7, 1, 0], axis: "x", height: 3,
+      material: "minecraft:stone_bricks",
+      openings: [{ offset: 0, width: 2, height: 2, type: "door" }],
+    });
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 64 + 20, "24 wall cells minus a 2x2 door");
+    expect(adapter.world.get(`${x},1,0`)).toBeUndefined();
+    expect(adapter.world.get(`${x + 1},2,0`)).toBeUndefined();
+    expect(adapter.world.get(`${x + 2},1,0`)).toBe("minecraft:stone_bricks");
+    await call("fill_box", {
+      session_id: sid, box: { min: [x, 2, 4], max: [x + 2, 2, 6] }, block: "minecraft:glass",
+      holes: [{ min: [x + 1, 2, 5], max: [x + 1, 2, 5] }],
+    });
+    await poll0(sid);
+    expect(adapter.world.get(`${x + 1},2,5`)).toBeUndefined();
+    expect(adapter.world.get(`${x},2,4`)).toBe("minecraft:glass");
+    await call("undo_last", { session_id: sid, ops: 1 });
+    await poll0(sid);
+    expect(adapter.world.get(`${x},2,4`)).toBeUndefined();
+    expect(adapter.world.get(`${x + 2},1,0`)).toBe("minecraft:stone_bricks");
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 20000);
+
   it("capture_view heightmap text; topdown_png returns a PNG", async () => {
     const sid = await newSession("view");
     const x = originOf(sid);

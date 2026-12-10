@@ -94,6 +94,7 @@ public final class FabricMod implements ModInitializer {
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        router.setRegistryProvider(this::registryIds);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         if (config.embeddedEnabled()) {
             try {
@@ -163,6 +164,16 @@ public final class FabricMod implements ModInitializer {
         row.put("time", time);
         row.put("weather", rain ? "rain" : "clear");
         return row;
+    }
+
+    /** Block/entity id catalog for search_registry (net.minecraft.registry.Registries). */
+    private java.util.List<String> registryIds(String kind) {
+        net.minecraft.registry.Registry<?> reg = "entity".equals(kind)
+            ? net.minecraft.registry.Registries.ENTITY_TYPE
+            : net.minecraft.registry.Registries.BLOCK;
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (net.minecraft.util.Identifier id : reg.getIds()) out.add(id.toString());
+        return out;
     }
 
     private void pumpFrames() {
@@ -258,7 +269,8 @@ public final class FabricMod implements ModInitializer {
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
-        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        client.setRegistryResponder(this::registryIds);
+        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();
         LOG.info("mc-ai-mcp broker adapter connected as {}", config.adapterId());

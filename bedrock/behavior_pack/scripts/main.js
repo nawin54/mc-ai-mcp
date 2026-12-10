@@ -116,7 +116,38 @@ function onMessage(text) {
     send({ v: 1, kind: "world_result", requestId: msg.requestId, world: { time, weather: "clear" } });
   } else if (msg.kind === "request_heightmap") {
     sendHeightmap(msg.sessionId, msg.requestId, msg.bounds);
+  } else if (msg.kind === "request_registry") {
+    sendRegistry(msg);
   }
+}
+
+// Bedrock script API cannot enumerate the full registry; static best-effort list.
+// Capability registry_search=false tells the host this catalog is not authoritative.
+const STATIC_ENTITIES = [
+  "minecraft:armor_stand", "minecraft:chicken", "minecraft:cow", "minecraft:creeper",
+  "minecraft:frame", "minecraft:pig", "minecraft:sheep", "minecraft:skeleton",
+  "minecraft:villager", "minecraft:zombie",
+];
+function staticBlockIds() {
+  const set = new Set(["minecraft:air"]);
+  for (const tpl of Object.values(BUILTIN_TEMPLATES)) {
+    for (const e of tpl.ops) set.add(e[3]);
+  }
+  return Array.from(set).sort();
+}
+
+function sendRegistry(msg) {
+  const kind = msg.registry_kind === "entity" ? "entity" : "block";
+  const q = String(msg.query ?? "").toLowerCase();
+  const limit = Math.min(50, Math.max(1, Number(msg.limit) || 50));
+  const page = Math.max(0, Number(msg.page) || 0);
+  const hits = (kind === "entity" ? STATIC_ENTITIES.slice() : staticBlockIds()).filter((id) => id.includes(q));
+  const from = Math.min(hits.length, page * limit);
+  const ids = hits.slice(from, from + limit);
+  send({
+    v: 1, kind: "registry_result", requestId: msg.requestId, ids,
+    total: hits.length, has_more: from + ids.length < hits.length,
+  });
 }
 
 function ack(op, state, reason) {
@@ -373,7 +404,7 @@ function heartbeat() {
     v: 1, kind: "heartbeat",
     watermarks,
     mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
-    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true },
+    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false },
   });
 }
 

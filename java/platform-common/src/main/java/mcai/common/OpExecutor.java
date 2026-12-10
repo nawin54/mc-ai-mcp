@@ -60,23 +60,54 @@ public final class OpExecutor {
         long seq = op.path("seq").asLong();
         String type = op.path("type").asText();
         JsonNode p = op.path("payload");
+        long ts = System.currentTimeMillis();
+        long t0 = System.nanoTime();
+        Outcome outcome;
         try {
-            return switch (type) {
-                case "fill_box" -> fillBox(seq, p);
-                case "replace_blocks" -> replaceBlocks(seq, p);
-                case "set_block" -> setBlock(seq, p);
-                case "clone_region" -> cloneRegion(seq, p);
-                case "save_template" -> saveTemplate(p);
-                case "paste_template" -> pasteTemplate(seq, p);
-                case "clear_foundation" -> clearFoundation(seq, p);
-                case "undo_last" -> undoLast(p);
-                case "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob" -> spawnEntity(seq, type, p);
-                case "session_end" -> sessionEnd(p);
-                default -> Outcome.rejected("unsupported_op");
-            };
+            outcome = applyInner(seq, type, p);
         } catch (RuntimeException e) {
-            return Outcome.rejected(e.getClass().getSimpleName());
+            outcome = Outcome.rejected(e.getClass().getSimpleName());
         }
+        long ms = (System.nanoTime() - t0) / 1_000_000L;
+        TimingLog.opApply(ts, seq, type, outcome.ok(), outcome.reason(), ms, blocksOf(type, p));
+        return outcome;
+    }
+
+    private Outcome applyInner(long seq, String type, JsonNode p) {
+        return switch (type) {
+            case "fill_box" -> fillBox(seq, p);
+            case "replace_blocks" -> replaceBlocks(seq, p);
+            case "set_block" -> setBlock(seq, p);
+            case "clone_region" -> cloneRegion(seq, p);
+            case "save_template" -> saveTemplate(p);
+            case "paste_template" -> pasteTemplate(seq, p);
+            case "clear_foundation" -> clearFoundation(seq, p);
+            case "undo_last" -> undoLast(p);
+            case "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob" -> spawnEntity(seq, type, p);
+            case "session_end" -> sessionEnd(p);
+            default -> Outcome.rejected("unsupported_op");
+        };
+    }
+
+    /** Volume touched by bulk ops for throughput reporting; -1 when not applicable. */
+    private static long blocksOf(String type, JsonNode p) {
+        return switch (type) {
+            case "fill_box", "replace_blocks" -> volume(p.path("box"));
+            case "clone_region" -> volume(p.path("src"));
+            case "clear_foundation" -> volume(p.path("region"));
+            default -> -1;
+        };
+    }
+
+    private static long volume(JsonNode box) {
+        JsonNode min = box.path("min");
+        JsonNode max = box.path("max");
+        if (!min.isArray() || !max.isArray() || min.size() != 3 || max.size() != 3) return -1;
+        long dx = (long) max.get(0).asLong() - min.get(0).asLong() + 1;
+        long dy = (long) max.get(1).asLong() - min.get(1).asLong() + 1;
+        long dz = (long) max.get(2).asLong() - min.get(2).asLong() + 1;
+        if (dx <= 0 || dy <= 0 || dz <= 0) return -1;
+        return dx * dy * dz;
     }
 
     private Outcome fillBox(long seq, JsonNode p) {

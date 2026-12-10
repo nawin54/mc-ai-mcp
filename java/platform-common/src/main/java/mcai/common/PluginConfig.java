@@ -12,7 +12,7 @@ public final class PluginConfig {
                          int opsPerTick, long msPerTick, int fineEditMaxCalls, int lockTtlMinutes,
                          boolean embeddedEnabled, String embeddedHost, int embeddedPort,
                          String aiMode, String aiBaseUrl, String aiApiKey, String aiModel,
-                         String aiEffort, String aiVision, boolean aiApproval) {}
+                         String aiEffort, String aiVision, boolean aiApproval, boolean enableActions) {}
 
     private PluginConfig() {}
 
@@ -37,9 +37,11 @@ public final class PluginConfig {
         String aiEffort = env.getOrDefault("MC_AI_AI_EFFORT", file.getProperty("ai-effort", "med"));
         String aiVision = env.getOrDefault("MC_AI_AI_VISION", file.getProperty("ai-vision", "ir"));
         boolean aiApproval = boolOf(env, "MC_AI_AI_APPROVAL", file, "ai-approval", true);
+        // Opt-in live actions (teleport/give/message/time/weather/sound); default OFF.
+        boolean enableActions = boolOf(env, "MC_AI_ENABLE_ACTIONS", file, "enable-actions", false);
         return new Values(connectorUrl, adapterToken, adapterId, opsPerTick, msPerTick, fineEdit, lockTtl,
             embedded, embeddedHost, embeddedPort, aiMode, aiBaseUrl, aiApiKey, aiModel, aiEffort, aiVision,
-            aiApproval);
+            aiApproval, enableActions);
     }
 
     public static boolean usable(Values values) {

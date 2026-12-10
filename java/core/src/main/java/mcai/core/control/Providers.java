@@ -50,4 +50,30 @@ public interface Providers {
         /** Dominant biome plus top-3 counts, sampled per column: {biome, counts, sampled}. */
         ObjectNode biome(int minX, int minY, int minZ, int maxX, int maxY, int maxZ);
     }
+
+    /**
+     * Opt-in live actions backing teleport_player/give_item/send_message/
+     * set_time/set_weather/play_sound. Implementations marshal to the world
+     * thread and throw {@link ActionError} for user-visible failures
+     * (unknown_player, invalid_item, invalid_sound, inventory_full).
+     */
+    interface Actions {
+        /** Teleport an online player by exact name to block coordinates. */
+        void teleport(String player, double x, double y, double z);
+
+        /** Give count (1..64) of a namespaced item id; returns the count actually given. */
+        int give(String player, String item, int count);
+
+        /** Private chat message to one online player (never broadcast). */
+        void message(String player, String message);
+
+        /** Set the world time in ticks (0..24000). */
+        void time(long ticks);
+
+        /** Set weather clear|rain|thunder; durationSeconds null = adapter default. */
+        void weather(String weather, Integer durationSeconds);
+
+        /** Play a namespaced sound id for a player (pos null) or at block coords. */
+        void sound(String sound, String player, double[] pos);
+    }
 }

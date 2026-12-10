@@ -1,4 +1,4 @@
-import { getTool, BUILD_GUIDE_TOPICS } from "../tools/schemas.js";
+import { getTool, BUILD_GUIDE_TOPICS, ACTION_TOOL_NAMES } from "../tools/schemas.js";
 import { compileSugar } from "../tools/sugar.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
@@ -29,10 +29,12 @@ export type AdapterHubLike = {
     timeoutMs?: number): Promise<any>;
   requestGetBiome?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
     timeoutMs?: number): Promise<any>;
+  requestAction?(adapterId: string, action: { tool: string; args: Record<string, unknown> },
+    timeoutMs?: number): Promise<{ ok: boolean; result?: unknown; error?: string; code?: string }>;
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
-export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike };
+export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike; auditWho?: () => string };
 type Result = { ok: true; value: any } | { ok: false; error: string; code: string };
 
 const BULK = new Set(["fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"]);
@@ -58,6 +60,13 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   if (tool === "build_guide") {
     if (v.topic && !(BUILD_GUIDE_TOPICS as readonly string[]).includes(v.topic)) {
       return { ok: false, error: `invalid_topic: ${v.topic}; valid topics: ${BUILD_GUIDE_TOPICS.join("|")}`, code: "invalid_topic" };
+    }
+    return { ok: true, value: v };
+  }
+
+  if ((ACTION_TOOL_NAMES as readonly string[]).includes(tool)) {
+    if (tool === "play_sound" && ((v.player === undefined) === (v.pos === undefined))) {
+      return { ok: false, error: "exactly one of player or pos", code: "schema" };
     }
     return { ok: true, value: v };
   }

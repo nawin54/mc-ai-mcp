@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "weather": {
+      "type": "string",
+      "enum": [
+        "clear",
+        "rain",
+        "thunder"
+      ]
+    },
+    "duration_s": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    }
+  },
+  "required": [
+    "weather"
+  ],
+  "additionalProperties": false
+}

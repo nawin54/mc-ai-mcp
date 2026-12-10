@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 34 tools", () => { expect(TOOLS).toHaveLength(34); });
+  it("exposes exactly 40 tools", () => { expect(TOOLS).toHaveLength(40); });
   it("scan_region/get_block/verify_plan schemas validate plans", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const scan = getTool("scan_region");
@@ -103,6 +103,40 @@ describe("tool contracts", () => {
     expect((guide.input as any).safeParse({ topic: "" }).success).toBe(false);
     expect((guide.input as any).safeParse({ topic: 7 }).success).toBe(false);
     expect((guide.input as any).safeParse({ topic: "x".repeat(33) }).success).toBe(false);
+  });
+  it("action tools are opt-in and validate typed args at the schema layer", () => {
+    for (const name of ["teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"]) {
+      const t = getTool(name);
+      expect(t.description.toLowerCase()).toContain("opt-in");
+      expect(t.description).toContain("enable-actions=true");
+    }
+    const tp = getTool("teleport_player");
+    expect(tp.mutating).toBe(true);
+    expect((tp.input as any).safeParse({ player: "Steve", pos: [0, 64, 0] }).success).toBe(true);
+    expect((tp.input as any).safeParse({ player: "Steve", pos: [0, 64] }).success).toBe(false);
+    expect((tp.input as any).safeParse({ player: "Steve Smith", pos: [0, 64, 0] }).success).toBe(false);
+    const give = getTool("give_item");
+    expect((give.input as any).safeParse({ player: "Steve", item: "minecraft:diamond", count: 64 }).success).toBe(true);
+    expect((give.input as any).safeParse({ player: "Steve", item: "minecraft:diamond", count: 0 }).success).toBe(false);
+    expect((give.input as any).safeParse({ player: "Steve", item: "minecraft:diamond", count: 65 }).success).toBe(false);
+    const msg = getTool("send_message");
+    expect((msg.input as any).safeParse({ player: "Steve", message: "hello" }).success).toBe(true);
+    expect((msg.input as any).safeParse({ player: "Steve", message: "" }).success).toBe(false);
+    expect((msg.input as any).safeParse({ player: "Steve", message: "x".repeat(257) }).success).toBe(false);
+    const time = getTool("set_time");
+    expect((time.input as any).safeParse({ time: "midnight" }).success).toBe(true);
+    expect((time.input as any).safeParse({ time: 0 }).success).toBe(true);
+    expect((time.input as any).safeParse({ time: 24000 }).success).toBe(true);
+    expect((time.input as any).safeParse({ time: 24001 }).success).toBe(false);
+    expect((time.input as any).safeParse({ time: 1.5 }).success).toBe(false);
+    const weather = getTool("set_weather");
+    expect((weather.input as any).safeParse({ weather: "thunder", duration_s: 3600 }).success).toBe(true);
+    expect((weather.input as any).safeParse({ weather: "thunder", duration_s: 3601 }).success).toBe(false);
+    expect((weather.input as any).safeParse({ weather: "snow" }).success).toBe(false);
+    const sound = getTool("play_sound");
+    expect((sound.input as any).safeParse({ sound: "minecraft:ui.button.click", player: "Steve" }).success).toBe(true);
+    expect((sound.input as any).safeParse({ sound: "minecraft:ui.button.click", pos: [0, 64, 0] }).success).toBe(true);
+    expect((sound.input as any).safeParse({ sound: "ui.button.click", pos: [0, 64, 0] }).success).toBe(false);
   });
   it("every tool has a non-empty description and a zod input", () => {
     for (const t of TOOLS) {

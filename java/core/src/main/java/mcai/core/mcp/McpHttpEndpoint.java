@@ -59,7 +59,13 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("find_blocks", "Read-only search: every position of 1..16 block ids inside a box of the session extent, as {positions:[{pos,id}], total, truncated} with at most 256 positions. Text-only."),
         Map.entry("get_entities", "Read-only list of non-player entities (type, uuid, pos) inside the session extent or box; at most 256 rows with total/truncated flags."),
         Map.entry("get_biome", "Read-only dominant biome of a box inside the session extent plus top-3 biome counts, sampled per column at the box mid-Y."),
-        Map.entry("build_guide", "Read-only curated aesthetics checklist (no session_id, no LLM): composition|palette|lighting|proportions|detailing|loop. Omit topic to get every topic; unknown topic returns code invalid_topic listing valid topics.")
+        Map.entry("build_guide", "Read-only curated aesthetics checklist (no session_id, no LLM): composition|palette|lighting|proportions|detailing|loop. Omit topic to get every topic; unknown topic returns code invalid_topic listing valid topics."),
+        Map.entry("teleport_player", "OPT-IN ACTION (off unless enable-actions=true). Teleport an online player by exact name to block coordinates. Typed args only; no free-form commands."),
+        Map.entry("give_item", "OPT-IN ACTION (off unless enable-actions=true). Give 1..64 of a namespaced item id to an online player; rejects when the inventory cannot hold the stack."),
+        Map.entry("send_message", "OPT-IN ACTION (off unless enable-actions=true). Send a private chat message (<=256 chars) to one online player; not a broadcast."),
+        Map.entry("set_time", "OPT-IN ACTION (off unless enable-actions=true). Set world time: day|noon|night|midnight or an explicit tick value 0..24000."),
+        Map.entry("set_weather", "OPT-IN ACTION (off unless enable-actions=true). Set world weather clear|rain|thunder with an optional duration_s (1..3600) before clear is restored (best-effort)."),
+        Map.entry("play_sound", "OPT-IN ACTION (off unless enable-actions=true). Play a namespaced sound id for one online player (player) or at block coords (pos); exactly one of player|pos.")
     );
 
     private final HttpServer server;
@@ -136,7 +142,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
             case "tools/list":
                 return jsonRpcResult(id, toolsList());
             case "tools/call": {
-                ToolRouter.Result r = router.handle(params.path("name").asText(""), params.path("arguments"));
+                ToolRouter.Result r = router.handle(params.path("name").asText(""), params.path("arguments"), "embedded");
                 ObjectNode result = MAPPER.createObjectNode();
                 ArrayNode content = result.putArray("content");
                 ObjectNode text = content.addObject();

@@ -77,4 +77,31 @@ describe("layer1", () => {
     const okText = validateCall("spawn_display", { session_id: s.id, kind: "text", pos: [1,64,1], text: "Hello" }, { sessions, queue, now: 1, config });
     expect(okText).toMatchObject({ ok: true });
   });
+
+  it("action tools need no session but enforce typed ranges", () => {
+    const { sessions, queue, config } = setup();
+    const ctx = { sessions, queue, now: 1, config };
+    expect(validateCall("teleport_player", { player: "Steve", pos: [10, 64, -10] }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("teleport_player", { player: "", pos: [10, 64, -10] }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("teleport_player", { player: "Steve", pos: [10, 64] }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("give_item", { player: "Steve", item: "minecraft:diamond", count: 1 }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("give_item", { player: "Steve", item: "minecraft:diamond", count: 0 }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("give_item", { player: "Steve", item: "minecraft:diamond", count: 65 }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("give_item", { player: "Steve", item: "diamond", count: 1 }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("send_message", { player: "Steve", message: "hi" }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("send_message", { player: "Steve", message: "x".repeat(257) }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("set_time", { time: "noon" }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("set_time", { time: 18000 }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("set_time", { time: 24001 }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("set_time", { time: -1 }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("set_time", { time: "dusk" }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("set_weather", { weather: "rain", duration_s: 60 }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("set_weather", { weather: "rain", duration_s: 3601 }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("set_weather", { weather: "snow" }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("play_sound", { sound: "minecraft:ui.button.click", player: "Steve" }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("play_sound", { sound: "minecraft:ui.button.click", pos: [0, 64, 0] }, ctx)).toMatchObject({ ok: true });
+    expect(validateCall("play_sound", { sound: "minecraft:ui.button.click" }, ctx)).toMatchObject({ ok: false, code: "schema" });
+    expect(validateCall("play_sound", { sound: "minecraft:ui.button.click", player: "Steve", pos: [0, 64, 0] }, ctx))
+      .toMatchObject({ ok: false, code: "schema" });
+  });
 });

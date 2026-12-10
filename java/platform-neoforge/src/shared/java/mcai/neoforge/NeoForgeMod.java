@@ -101,6 +101,8 @@ public final class NeoForgeMod {
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         router.setRegistryProvider(this::registryIds);
+        router.setActions(new NeoForgeActions(() -> server), config.enableActions());
+        router.setActionAudit(LOG::info);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         if (config.embeddedEnabled()) {
             try {
@@ -300,6 +302,8 @@ public final class NeoForgeMod {
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
         client.setRegistryResponder(this::registryIds);
+        client.setActionsResponder(new NeoForgeActions(() -> server), config.enableActions());
+        client.setActionAudit(LOG::info);
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();

@@ -4,4 +4,6 @@ export default {
   brokerUrl: "ws://127.0.0.1:9010",
   token: "",
   adapterId: "bedrock-1",
+  // Opt-in live actions (teleport/give/message); off by default.
+  enableActions: false,
 };

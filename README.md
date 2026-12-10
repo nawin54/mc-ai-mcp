@@ -6,21 +6,23 @@ MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor
 Qoder, any MCP host) call **30 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.12.0** — one Paper-family plugin jar plus legacy Paper
+Current release: **v0.12.1** — one Paper-family plugin jar plus legacy Paper
 1.16.5/1.18.2/1.20.1, exact-version Fabric and NeoForge jars (legacy islands +
 every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
-(offline structure delivery). v0.12.0 adds decoration entities (`spawn_armor_stand`,
-`spawn_display`, `spawn_item_frame`, `summon_mob`) and block-state overrides on
-`set_block` / `fill_box` / `replace_blocks` plus the `wall_run`/`floor_slab` sugar ops, the `plan_layout` dry-run planner and `fill_box.holes`, and the `scan_region`/`get_block`/`verify_plan` deep reads (30 tools). Every release file
-carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.12.0.jar`).
+(offline structure delivery). v0.12.1 is the performance wave on top of the
+v0.12.0 decoration entities: `apply_ops` batched writes (up to 256 ops per
+call), `wall_run`/`floor_slab` sugar ops with `fill_box.holes`, the
+`plan_layout` server-side planner, `scan_region`/`get_block`/`verify_plan` deep
+reads, and `search_registry` (30 tools). Every release file carries `v` before
+the version (`mc-ai-mcp-<loader>-<mc>-v0.12.1.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-v0.12.0.jar` from
+1. Drop `mc-ai-mcp-paper-v0.12.1.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -46,12 +48,12 @@ because Bedrock scripts cannot listen on a port.
 The MCP server and tool set are the same; only the adapter jar changes.
 
 1. Pick the jar for your exact game version into `mods/`.
-   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-0.6.1.jar` for every MC 1.21.x
+   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.12.1.jar` for every MC 1.21.x
    patch (1.21.1 through 1.21.11; each needs Fabric API), or
-   `mc-ai-mcp-fabric-26.X-v0.6.1.jar` for MC 26.1–26.3 (loader-only).
-   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-0.6.1.jar` for MC 1.21.1,
+   `mc-ai-mcp-fabric-26.X-v0.12.1.jar` for MC 26.1–26.3 (loader-only).
+   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.12.1.jar` for MC 1.21.1,
    1.21.3, 1.21.4, 1.21.5, 1.21.8, 1.21.10, or 1.21.11 (NeoForge never shipped
-   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.6.1.jar` for
+   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.12.1.jar` for
    MC 26.1–26.3. Only the 26.X files are series jars (marked by `v`); everything
    else is an exact-version build.
 2. Start once to generate `config/mc-ai-mcp/config.properties`, set

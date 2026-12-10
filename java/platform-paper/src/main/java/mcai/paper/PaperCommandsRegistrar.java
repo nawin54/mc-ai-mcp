@@ -60,7 +60,23 @@ public final class PaperCommandsRegistrar {
                             .then(Commands.argument("flavor", StringArgumentType.word())
                                 .suggests(FLAVORS)
                                 .executes(ctx -> run(plugin, ctx,
-                                    new String[] { "config", "json", StringArgumentType.getString(ctx, "flavor") })))))
+                                    new String[] { "config", "json", StringArgumentType.getString(ctx, "flavor") }))))
+                        .then(Commands.literal("deny")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "config", "deny", "list" }))
+                            .then(Commands.literal("list")
+                                .executes(ctx -> run(plugin, ctx, new String[] { "config", "deny", "list" })))
+                            .then(Commands.literal("add")
+                                .then(Commands.argument("id", StringArgumentType.greedyString())
+                                    .executes(ctx -> run(plugin, ctx,
+                                        new String[] { "config", "deny", "add", StringArgumentType.getString(ctx, "id") }))))
+                            .then(Commands.literal("remove")
+                                .then(Commands.argument("id", StringArgumentType.greedyString())
+                                    .suggests((ctx, b) -> {
+                                        for (String id : plugin.deniedBlocks()) b.suggest(id);
+                                        return b.buildFuture();
+                                    })
+                                    .executes(ctx -> run(plugin, ctx,
+                                        new String[] { "config", "deny", "remove", StringArgumentType.getString(ctx, "id") }))))))
                     .then(Commands.literal("ai")
                         .then(Commands.argument("key", StringArgumentType.word())
                             .suggests(AI_KEYS)

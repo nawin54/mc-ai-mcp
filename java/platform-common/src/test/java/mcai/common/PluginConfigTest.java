@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class PluginConfigTest {
@@ -71,5 +72,31 @@ class PluginConfigTest {
         assertTrue(PluginConfig.directAiEnabled(v)); // ADR-011 opt-in exception
         PluginConfig.Values envWins = PluginConfig.load(Map.of("MC_AI_AI_BASE_URL", "http://env-llm/v1"), p);
         assertEquals("http://env-llm/v1", envWins.aiBaseUrl());
+    }
+
+    @Test
+    void deniedBlocksDefaultToTheThreeGriefProneIds() {
+        PluginConfig.Values v = PluginConfig.load(Map.of(), file());
+        assertEquals(Set.of("minecraft:bedrock", "minecraft:barrier", "minecraft:command_block"),
+            v.deniedBlocks());
+    }
+
+    @Test
+    void deniedBlocksFromFileAndEnvOverride() {
+        Properties p = file();
+        p.setProperty("denied-blocks", "minecraft:bedrock,minecraft:tnt");
+        assertEquals(Set.of("minecraft:bedrock", "minecraft:tnt"),
+            PluginConfig.load(Map.of(), p).deniedBlocks());
+        assertEquals(Set.of("minecraft:sponge"),
+            PluginConfig.load(Map.of("MC_AI_DENIED_BLOCKS", "minecraft:sponge"), p).deniedBlocks(),
+            "env must win over the file");
+    }
+
+    @Test
+    void emptyDeniedBlocksDisablesTheList() {
+        Properties p = file();
+        p.setProperty("denied-blocks", "");
+        assertTrue(PluginConfig.load(Map.of(), p).deniedBlocks().isEmpty());
+        assertTrue(PluginConfig.load(Map.of("MC_AI_DENIED_BLOCKS", " "), file()).deniedBlocks().isEmpty());
     }
 }

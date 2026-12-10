@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import mcai.core.DeniedBlocks;
 import mcai.core.TemplateCodec;
 
 /**
@@ -37,6 +38,8 @@ public final class OpExecutor {
     private final TemplateStore templates;
     private final int entityMax;
     private final Map<String, List<EntityRec>> entities = new HashMap<>();
+    /** Adapter-side deny-list; enforced again at apply even when layer 1 already rejected. */
+    private volatile Set<String> denied = DeniedBlocks.DEFAULT;
 
     public OpExecutor(WorldOps world, SnapshotRing snapshots, TemplateStore templates) {
         this(world, snapshots, templates, DEFAULT_ENTITY_MAX);
@@ -47,6 +50,11 @@ public final class OpExecutor {
         this.snapshots = snapshots;
         this.templates = templates;
         this.entityMax = entityMax;
+    }
+
+    /** Live deny-list swap (config reload / /aibuild config deny); null restores the default. */
+    public void setDeniedBlocks(Set<String> ids) {
+        this.denied = ids == null ? DeniedBlocks.DEFAULT : Set.copyOf(ids);
     }
 
     /** Live spawned-entity count for one session (0 when unknown). */
@@ -111,6 +119,8 @@ public final class OpExecutor {
     }
 
     private Outcome fillBox(long seq, JsonNode p) {
+        String deniedId = deniedId(p.path("block").asText(""));
+        if (deniedId != null) return Outcome.rejected("denied_block:" + deniedId);
         JsonNode min = p.path("box").path("min");
         JsonNode max = p.path("box").path("max");
         int minX = min.get(0).asInt();
@@ -180,6 +190,8 @@ public final class OpExecutor {
 
     /** Mask replacement: only blocks whose type id is in {@code from} become {@code to}. */
     private Outcome replaceBlocks(long seq, JsonNode p) {
+        String deniedId = deniedId(p.path("to").asText(""));
+        if (deniedId != null) return Outcome.rejected("denied_block:" + deniedId);
         JsonNode min = p.path("box").path("min");
         JsonNode max = p.path("box").path("max");
         int minX = min.get(0).asInt();
@@ -222,6 +234,8 @@ public final class OpExecutor {
     }
 
     private Outcome setBlock(long seq, JsonNode p) {
+        String deniedId = deniedId(p.path("block").asText(""));
+        if (deniedId != null) return Outcome.rejected("denied_block:" + deniedId);
         JsonNode pos = p.path("pos");
         int x = pos.get(0).asInt();
         int y = pos.get(1).asInt();
@@ -308,6 +322,10 @@ public final class OpExecutor {
     private Outcome pasteTemplate(long seq, JsonNode p) {
         if (!templates.exists(p.path("template").asText())) return Outcome.rejected("unknown_template");
         TemplateCodec.TemplateDef def = templates.load(p.path("template").asText());
+        for (JsonNode op : def.ops()) {
+            String deniedId = deniedId(op.path("block").asText(""));
+            if (deniedId != null) return Outcome.rejected("denied_block:" + deniedId);
+        }
         JsonNode anchor = p.path("anchor");
         int ax = anchor.get(0).asInt();
         int ay = anchor.get(1).asInt();
@@ -395,6 +413,11 @@ public final class OpExecutor {
 
     private static Outcome warn(WorldOps.BlockWrite write) {
         return write.ignoredStates() > 0 ? Outcome.applied("states_ignored:" + write.ignoredStates()) : Outcome.applied();
+    }
+
+    /** Normalized denied id, or null when the block may be placed. */
+    private String deniedId(String blockId) {
+        return DeniedBlocks.blocked(denied, blockId) ? blockId.toLowerCase(java.util.Locale.ROOT) : null;
     }
 
     /** Payload states map (stringified) or null when absent/empty. */

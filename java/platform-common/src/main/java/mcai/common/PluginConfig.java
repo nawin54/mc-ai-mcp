@@ -2,6 +2,8 @@ package mcai.common;
 
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import mcai.core.DeniedBlocks;
 
 /**
  * Config precedence: env > file. The adapter token is env-only and is never
@@ -12,7 +14,8 @@ public final class PluginConfig {
                          int opsPerTick, long msPerTick, int fineEditMaxCalls, int lockTtlMinutes,
                          boolean embeddedEnabled, String embeddedHost, int embeddedPort,
                          String aiMode, String aiBaseUrl, String aiApiKey, String aiModel,
-                         String aiEffort, String aiVision, boolean aiApproval, boolean enableActions) {}
+                         String aiEffort, String aiVision, boolean aiApproval, boolean enableActions,
+                         Set<String> deniedBlocks) {}
 
     private PluginConfig() {}
 
@@ -39,9 +42,13 @@ public final class PluginConfig {
         boolean aiApproval = boolOf(env, "MC_AI_AI_APPROVAL", file, "ai-approval", true);
         // Opt-in live actions (teleport/give/message/time/weather/sound); default OFF.
         boolean enableActions = boolOf(env, "MC_AI_ENABLE_ACTIONS", file, "enable-actions", false);
+        // Blocks that build ops must never place (default bedrock/barrier/command_block).
+        String deniedRaw = env.get(DeniedBlocks.ENV_KEY);
+        if (deniedRaw == null) deniedRaw = file.getProperty(DeniedBlocks.CONFIG_KEY);
+        Set<String> deniedBlocks = DeniedBlocks.parse(deniedRaw);
         return new Values(connectorUrl, adapterToken, adapterId, opsPerTick, msPerTick, fineEdit, lockTtl,
             embedded, embeddedHost, embeddedPort, aiMode, aiBaseUrl, aiApiKey, aiModel, aiEffort, aiVision,
-            aiApproval, enableActions);
+            aiApproval, enableActions, deniedBlocks);
     }
 
     public static boolean usable(Values values) {

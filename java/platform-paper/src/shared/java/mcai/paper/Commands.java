@@ -28,7 +28,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
         if (args.length == 2) {
             return switch (args[0].toLowerCase()) {
                 case "setup" -> filter(args[1], "rotate");
-                case "config" -> filter(args[1], "reload", "json");
+                case "config" -> filter(args[1], "reload", "json", "deny");
                 case "ai" -> filter(args[1], "mode", "base_url", "api_key", "model", "effort", "vision", "approval");
                 case "plan" -> filter(args[1], "accept", "cancel", "demo");
                 default -> List.of();
@@ -37,6 +37,9 @@ public final class Commands implements CommandExecutor, TabCompleter {
         if (args.length == 3) {
             if ("config".equalsIgnoreCase(args[0]) && "json".equalsIgnoreCase(args[1])) {
                 return filter(args[2], "http", "cursor", "vscode", "claude", "windows-bat", "codex");
+            }
+            if ("config".equalsIgnoreCase(args[0]) && "deny".equalsIgnoreCase(args[1])) {
+                return filter(args[2], "list", "add", "remove");
             }
             if ("ai".equalsIgnoreCase(args[0])) {
                 return switch (args[1].toLowerCase()) {
@@ -47,6 +50,10 @@ public final class Commands implements CommandExecutor, TabCompleter {
                     default -> List.of();
                 };
             }
+        }
+        if (args.length == 4 && "config".equalsIgnoreCase(args[0]) && "deny".equalsIgnoreCase(args[1])
+            && "remove".equalsIgnoreCase(args[2])) {
+            return filter(args[3], plugin.deniedBlocks().toArray(String[]::new));
         }
         return List.of();
     }
@@ -91,8 +98,10 @@ public final class Commands implements CommandExecutor, TabCompleter {
                     sender.sendMessage("mc-ai-mcp: config reloaded");
                 } else if (args.length >= 2 && "json".equalsIgnoreCase(args[1])) {
                     configJson(sender, args.length >= 3 ? args[2] : "http");
+                } else if (args.length >= 2 && "deny".equalsIgnoreCase(args[1])) {
+                    denyConfig(sender, args);
                 } else {
-                    sender.sendMessage("usage: /aibuild config <reload|json [flavor]>");
+                    sender.sendMessage("usage: /aibuild config <reload|json [flavor]|deny <list|add <id>|remove <id>>>");
                 }
             }
             case "test" -> testEndpoint(sender);
@@ -108,7 +117,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
             case "plan" -> planControl(sender, args);
             case "queue", "session", "undo" ->
                 sender.sendMessage("mc-ai-mcp: " + sub + " is controlled MCP-side in v1 (server: queue_control/session_end/undo_last tools)");
-            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <accept|cancel|demo>|status|version>");
+            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config <reload|json [flavor]|deny <list|add <id>|remove <id>>>|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <accept|cancel|demo>|status|version>");
         }
         return true;
     }
@@ -160,6 +169,25 @@ public final class Commands implements CommandExecutor, TabCompleter {
             sender.sendMessage(McpJsonSnippets.build(flavor, plugin.embeddedBaseUrl(), "", McpJsonSnippets.Opts.masked()));
         } catch (IllegalArgumentException e) {
             sender.sendMessage("mc-ai-mcp: flavors = " + String.join(", ", McpJsonSnippets.flavors()));
+        }
+    }
+
+    /** /aibuild config deny list|add <id>|remove <id> — persisted to config.properties. */
+    private void denyConfig(CommandSender sender, String[] args) {
+        String action = args.length >= 3 ? args[2].toLowerCase() : "list";
+        String id = args.length >= 4 ? args[3].toLowerCase() : null;
+        try {
+            mcai.core.DeniedBlocks.CommandResult r = mcai.core.DeniedBlocks.command(plugin.deniedBlocks(), action, id);
+            if (r.changed()) {
+                String err = plugin.saveDeniedBlocks(r.blocks());
+                if (err != null) {
+                    sender.sendMessage(err);
+                    return;
+                }
+            }
+            sender.sendMessage("mc-ai-mcp: " + r.message());
+        } catch (IllegalArgumentException e) {
+            sender.sendMessage("mc-ai-mcp: " + e.getMessage());
         }
     }
 

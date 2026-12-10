@@ -6,4 +6,8 @@ export default {
   adapterId: "bedrock-1",
   // Opt-in live actions (teleport/give/message); off by default.
   enableActions: false,
+  // Blocks that must never be placed. Pack property mcai:denied_blocks overrides
+  // this; set it to "none" (or []) to disable the list.
+  deniedBlocks: ["minecraft:bedrock", "minecraft:barrier", "minecraft:command_block"],
 };
+

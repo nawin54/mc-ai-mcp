@@ -13,7 +13,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import mcai.core.DeniedBlocks;
 import org.junit.jupiter.api.Test;
 
 class ToolRouterTest {
@@ -1030,5 +1032,50 @@ class ToolRouterTest {
         ToolRouter.Result err = h.err("teleport_player", "{\"player\":\"Ghost\",\"pos\":[0,64,0]}");
         assertEquals("unknown_player", err.code());
         assertTrue(err.error().contains("not online"));
+    }
+
+    @Test
+    void deniedBlocksRejectWorldOpsBeforeEnqueue() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP); // router default = 3 blocked ids
+        String sid = h.start("deny", 0);
+
+        ToolRouter.Result sb = h.err("set_block",
+            "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0],\"block\":\"minecraft:command_block\"}");
+        assertFalse(sb.ok());
+        assertEquals("denied_block", sb.code());
+        assertTrue(sb.error().contains("minecraft:command_block"));
+
+        assertEquals("denied_block", h.err("fill_box",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},"
+                + "\"block\":\"minecraft:barrier\"}").code());
+        assertEquals("denied_block", h.err("replace_blocks",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,0]},"
+                + "\"from\":\"minecraft:stone\",\"to\":\"minecraft:bedrock\"}").code());
+        assertEquals("denied_block", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[3,64,0],\"axis\":\"x\",\"height\":3,"
+                + "\"material\":\"minecraft:bedrock\"}").code());
+
+        h.ok("set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[2,64,2],\"block\":\"minecraft:stone\"}");
+
+        h.router.setDeniedBlocks(Set.of("minecraft:sponge"));
+        assertTrue(h.err("set_block",
+            "{\"session_id\":\"" + sid + "\",\"pos\":[3,64,3],\"block\":\"minecraft:command_block\"}").ok(),
+            "a custom list replaces the defaults");
+        assertEquals("denied_block", h.err("set_block",
+            "{\"session_id\":\"" + sid + "\",\"pos\":[4,64,4],\"block\":\"minecraft:sponge\"}").code());
+    }
+
+    @Test
+    void applyOpsStopsAtTheFirstDeniedBlock() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("deny-batch", 0);
+        JsonNode out = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"set_block\",\"pos\":[0,64,0],\"block\":\"minecraft:stone\"},"
+            + "{\"op\":\"set_block\",\"pos\":[1,64,0],\"block\":\"minecraft:command_block\"},"
+            + "{\"op\":\"set_block\",\"pos\":[2,64,0],\"block\":\"minecraft:dirt\"}]}");
+        assertEquals(1, out.path("executed").asInt());
+        assertEquals(1, out.path("error_index").asInt());
+        assertEquals("denied_block", out.path("code").asText());
+        assertEquals(1, out.path("remaining").asInt());
     }
 }

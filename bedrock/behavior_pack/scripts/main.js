@@ -33,6 +33,17 @@ const cfg = {
 };
 // Opt-in actions: pack property mcai:enable_actions overrides config.js; default off.
 const ENABLE_ACTIONS = String(readVar("mcai:enable_actions", String(userConfig.enableActions ?? false))).toLowerCase() === "true";
+// Deny-list: blocks that must never be placed. Pack property mcai:denied_blocks
+// overrides config.js; the literal "none" disables the list.
+const DENIED_RAW = readVar("mcai:denied_blocks",
+  Array.isArray(userConfig.deniedBlocks) ? userConfig.deniedBlocks.join(",") : String(userConfig.deniedBlocks ?? ""));
+const DENIED = new Set(String(DENIED_RAW).split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "none"));
+
+function denyCheck(id) {
+  if (typeof id === "string" && DENIED.has(id.toLowerCase())) {
+    throw new Error("denied_block:" + id.toLowerCase());
+  }
+}
 
 let ws = null;
 let paused = false;
@@ -429,6 +440,7 @@ function applyOp(op) {
   const d = dim();
   const p = op.payload ?? {};
   if (op.type === "set_block") {
+    denyCheck(p.block);
     const prev = d.getBlock({ x: p.x, y: p.y, z: p.z });
     if (prev) pushSnap(op.sessionId, [{ x: p.x, y: p.y, z: p.z, block: prev.typeId }]);
     const perm = resolvePerm(p.block, p.states);
@@ -439,6 +451,7 @@ function applyOp(op) {
     return true;
   }
   if (op.type === "fill_box" || op.type === "clear_foundation") {
+    if (op.type === "fill_box") denyCheck(p.block);
     const [x0, y0, z0] = p.box?.min ?? [];
     const [x1, y1, z1] = p.box?.max ?? [];
     if ([x0, y0, z0, x1, y1, z1].some((v) => typeof v !== "number")) throw new Error("bad box");
@@ -460,6 +473,7 @@ function applyOp(op) {
     return true;
   }
   if (op.type === "replace_blocks") {
+    denyCheck(p.to);
     const [x0, y0, z0] = p.box?.min ?? [];
     const [x1, y1, z1] = p.box?.max ?? [];
     if ([x0, y0, z0, x1, y1, z1].some((v) => typeof v !== "number")) throw new Error("bad box");
@@ -486,6 +500,7 @@ function applyOp(op) {
     if (typeof name !== "string" || !Array.isArray(anchor) || anchor.length !== 3) throw new Error("bad_paste");
     const tpl = resolveTemplate(name);
     if (!tpl) throw new Error("unknown_template:" + name);
+    for (const e of tpl.ops) denyCheck(e[3]);
     const [ax, ay, az] = anchor;
     const snap = [];
     for (const e of tpl.ops) {

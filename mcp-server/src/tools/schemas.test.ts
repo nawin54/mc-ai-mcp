@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 26 tools", () => { expect(TOOLS).toHaveLength(26); });
+  it("exposes exactly 27 tools", () => { expect(TOOLS).toHaveLength(27); });
   it("apply_ops batches only world ops", async () => {
     const t = getTool("apply_ops");
     expect(t.mutating).toBe(true);

@@ -12,7 +12,7 @@
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
 offline) — v0.12.0 เพิ่มเครื่องมือตกแต่งเอนทิตี (`spawn_armor_stand`,
 `spawn_display`, `spawn_item_frame`, `summon_mob`) และ block-state override
-บน `set_block` / `fill_box` / `replace_blocks` (26 tools) — ไฟล์ทุกตัวใส่ `v`
+บน `set_block` / `fill_box` / `replace_blocks` และ `plan_layout` (planner ฝั่ง server, dry-run + apply) (27 tools) — ไฟล์ทุกตัวใส่ `v`
 หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.12.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)

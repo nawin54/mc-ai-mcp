@@ -3,6 +3,7 @@ import type { Ctx } from "../validation/layer1.js";
 import { chunkPayload } from "./chunks.js";
 import { renderHeightPng } from "./png.js";
 import { compileSugar } from "./sugar.js";
+import { computePlan } from "./planLayout.js";
 
 const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
 
@@ -135,6 +136,28 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       last = op.seq;
     }
     return { ticket_id: `${r.value.session_id}:${first}`, seq: first, seq_end: last, placements: r.value.placements.length };
+  }
+  if (name === "plan_layout") {
+    const plan = computePlan(r.value);
+    if (!plan.ok || !r.value.apply) return plan;
+    const sid: string = r.value.session_id;
+    const s = ctx.sessions.get(sid);
+    let first = 0;
+    let last = 0;
+    for (const entry of plan.ops as any[]) {
+      const { op, ...args } = entry;
+      const inner = validateCall(op, { ...args, session_id: sid }, ctx);
+      if (!inner.ok) throw Object.assign(new Error(inner.error), { code: inner.code });
+      const opName = isSugar(op) ? "fill_box" : op;
+      const opValue = isSugar(op) ? sugarPayload(op, { ...inner.value, session_id: sid }) : inner.value;
+      for (const payload of chunkPayload(opName, opValue)) {
+        const queued = ctx.queue.enqueue(sid, opName, payload);
+        if (!first) first = queued.seq;
+        last = queued.seq;
+      }
+    }
+    ctx.hub?.dispatchPending?.(sid, s.adapterId);
+    return { ...plan, applied: { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: plan.ops.length } };
   }
   const opName = isSugar(name) ? "fill_box" : name;
   const opValue = isSugar(name) ? sugarPayload(name, r.value) : r.value;

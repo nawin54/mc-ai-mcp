@@ -1,0 +1,269 @@
+/**
+ * Server-side layout planner (P3): deterministic hotel-style ops without
+ * execution. Semantics are kept 1:1 with the Java PlanLayout
+ * (mcai.core.control.PlanLayout) — fit rules, op order and estimates must
+ * match exactly so both servers return the same plan for the same params.
+ */
+export type Vec3 = [number, number, number];
+export type PlanBox = { min: Vec3; max: Vec3 };
+
+export type PlanOpening = { offset: number; width: number; height: number; type: "window" | "door" };
+
+export type PlanParams = {
+  origin: Vec3;
+  footprint: { dx: number; dz: number };
+  floors: number;
+  floor_height: number;
+  materials: { wall: string; floor: string; column?: string; window?: string };
+  corridor_width: number;
+  room: { dx: number; dz: number };
+  window_spacing?: number;
+  door?: { w: number; h: number };
+  stair_core?: { dx: number; dz: number; position: "nw" | "ne" | "sw" | "se" };
+  roof?: boolean;
+};
+
+export type PlanOp =
+  | { op: "floor_slab"; box: PlanBox; material: string }
+  | { op: "wall_run"; from: Vec3; to: Vec3; axis: "x" | "z"; height: number; material: string; openings?: PlanOpening[] }
+  | { op: "fill_box"; box: PlanBox; block: string };
+
+export type PlanSummary = {
+  floors: number;
+  floor_height: number;
+  columns_per_row: number;
+  rooms_per_floor: number;
+  total_rooms: number;
+  rooms_skipped_for_stair: number;
+  corridor_width: number;
+  height: number;
+  ops_count: number;
+  blocks_estimate: number;
+};
+
+export type PlanResult =
+  | { ok: true; ops: PlanOp[]; summary: PlanSummary }
+  | { ok: false; code: "fit"; error: string; suggestions?: Record<string, number | string> };
+
+const WINDOW_MAX_OPENINGS = 32;
+const WINDOW_W = 1;
+const WINDOW_H = 2;
+const OPS_MAX = 256;
+
+const vol = (b: PlanBox): number =>
+  (b.max[0] - b.min[0] + 1) * (b.max[1] - b.min[1] + 1) * (b.max[2] - b.min[2] + 1);
+
+const slab = (box: PlanBox, material: string): PlanOp => ({ op: "floor_slab", box, material });
+
+const wall = (from: Vec3, to: Vec3, axis: "x" | "z", height: number, material: string, openings?: PlanOpening[]): PlanOp =>
+  ({ op: "wall_run", from, to, axis, height, material, ...(openings && openings.length ? { openings } : {}) });
+
+/** Even window offsets along a wall of `length`, skipping the door span when given. */
+function windows(length: number, spacing: number, doorStart = -1, doorW = 0): PlanOpening[] {
+  const out: PlanOpening[] = [];
+  for (let o = 1; o <= length - 2; o += spacing) {
+    if (doorW > 0 && o >= doorStart && o <= doorStart + doorW - 1) continue;
+    out.push({ offset: o, width: WINDOW_W, height: WINDOW_H, type: "window" });
+  }
+  return out;
+}
+
+function openingsVolume(openings?: PlanOpening[]): number {
+  return (openings ?? []).reduce((n, o) => n + o.width * o.height, 0);
+}
+
+function wallVolume(length: number, height: number, openings?: PlanOpening[]): number {
+  return length * height - openingsVolume(openings);
+}
+
+type StairRect = { x0: number; x1: number; z0: number; z1: number; northRow: boolean; west: boolean };
+
+function stairRect(p: PlanParams, ix0: number, ix1: number, iz0: number, iz1: number): StairRect | null {
+  const sc = p.stair_core;
+  if (!sc) return null;
+  const northRow = sc.position[0] === "n";
+  const west = sc.position[1] === "w";
+  const x0 = west ? ix0 : ix1 - sc.dx + 1;
+  const z0 = northRow ? iz0 : iz1 - sc.dz + 1;
+  return { x0, x1: x0 + sc.dx - 1, z0, z1: z0 + sc.dz - 1, northRow, west };
+}
+
+function overlaps(r: StairRect, x0: number, x1: number, z0: number, z1: number): boolean {
+  return !(x1 < r.x0 || r.x1 < x0 || z1 < r.z0 || r.z1 < z0);
+}
+
+const fail = (error: string, suggestions?: Record<string, number | string>): PlanResult =>
+  ({ ok: false, code: "fit", error, ...(suggestions ? { suggestions } : {}) });
+
+export function computePlan(p: PlanParams): PlanResult {
+  const spacing = p.window_spacing ?? 3;
+  const doorW = p.door?.w ?? 1;
+  const doorH = p.door?.h ?? 2;
+  const mWall = p.materials.wall;
+  const mFloor = p.materials.floor;
+  const mCol = p.materials.column ?? mWall;
+  const mWin = p.materials.window ?? "minecraft:glass";
+  const [ox, oy, oz] = p.origin;
+  const { dx, dz } = p.footprint;
+  const F = p.floors;
+  const FH = p.floor_height;
+  const CW = p.corridor_width;
+  const rdx = p.room.dx;
+  const rdz = p.room.dz;
+  const roof = p.roof === true;
+
+  const ix = dx - 2;
+  const iz = dz - 2;
+  if (ix < 3 || iz < 3) {
+    return fail(`footprint ${dx}x${dz} leaves interior ${ix}x${iz}; need at least 5x5`, { footprint_dx: 5, footprint_dz: 5 });
+  }
+  if (FH < 3) return fail(`floor_height ${FH} must be >= 3 (door/window rows)`, { floor_height: 3 });
+  if (doorH > FH) return fail(`door height ${doorH} exceeds floor_height ${FH}`, { floor_height: doorH });
+  if (doorW > rdx) return fail(`door width ${doorW} wider than room.dx ${rdx}`, { room_dx: doorW });
+
+  const needZ = CW + 2 * rdz;
+  if (iz !== needZ) {
+    const sug: Record<string, number> = { footprint_dz: needZ + 2 };
+    const altRoom = (iz - CW) / 2;
+    if (Number.isInteger(altRoom) && altRoom >= 2) sug.room_dz = altRoom;
+    return fail(
+      `interior depth ${iz} must equal corridor_width ${CW} + 2*room.dz ${rdz} = ${needZ}` +
+        ` (suggest footprint.dz=${needZ + 2}${sug.room_dz ? ` or room.dz=${sug.room_dz}` : ""})`,
+      sug,
+    );
+  }
+
+  const cols = Math.floor(ix / rdx);
+  if (cols < 1) {
+    return fail(`interior width ${ix} fits no room of ${rdx}`, { room_dx: ix, footprint_dx: rdx + 2 });
+  }
+  if (cols > WINDOW_MAX_OPENINGS) {
+    return fail(`interior width ${ix} fits ${cols} rooms; corridor walls allow <= ${WINDOW_MAX_OPENINGS} doors`,
+      { room_dx: Math.ceil(ix / WINDOW_MAX_OPENINGS) });
+  }
+
+  const doorStart = Math.floor((dx - doorW) / 2);
+  const frontWinUpper = windows(dx, spacing);
+  const frontWinGround = windows(dx, spacing, doorStart, doorW);
+  const sideWin = windows(dz, spacing);
+  for (const [name, len, wins] of [["front", dx, frontWinUpper], ["side", dz, sideWin]] as const) {
+    if (wins.length > WINDOW_MAX_OPENINGS) {
+      return fail(`${name} wall windows ${wins.length} exceed ${WINDOW_MAX_OPENINGS}`,
+        { window_spacing: Math.ceil((len - 2) / WINDOW_MAX_OPENINGS) });
+    }
+  }
+
+  const ix0 = ox + 1;
+  const ix1 = ox + dx - 2;
+  const iz0 = oz + 1;
+  const iz1 = oz + dz - 2;
+  const cz0 = oz + 1 + rdz;
+  const cz1 = cz0 + CW - 1;
+
+  const sc = p.stair_core;
+  if (sc) {
+    if (sc.dx > ix) return fail(`stair_core.dx ${sc.dx} exceeds interior width ${ix}`, { stair_dx: ix });
+    if (sc.dz > iz) return fail(`stair_core.dz ${sc.dz} exceeds interior depth ${iz}`, { stair_dz: iz });
+    if (sc.dz > rdz) {
+      return fail(`stair_core.dz ${sc.dz} must fit inside one room row (room.dz ${rdz})`, { stair_dz: rdz });
+    }
+  }
+  const sr = stairRect(p, ix0, ix1, iz0, iz1);
+
+  let skipped = 0;
+  const roomExists: boolean[][] = []; // [row][col], row 0 = north
+  for (let row = 0; row < 2; row++) {
+    const zLo = row === 0 ? iz0 : cz1 + 1;
+    const zHi = row === 0 ? cz0 - 1 : iz1;
+    roomExists[row] = [];
+    for (let i = 0; i < cols; i++) {
+      const xLo = ix0 + i * rdx;
+      const xHi = xLo + rdx - 1;
+      const hit = sr !== null && overlaps(sr, xLo, xHi, zLo, zHi);
+      roomExists[row][i] = !hit;
+      if (hit) skipped++;
+    }
+  }
+  const roomsPerFloor = 2 * cols - skipped;
+  if (roomsPerFloor < 1) return fail("stair_core removes every room slot", { stair_dx: 2, stair_dz: 2 });
+
+  const opsPerFloor = 1 + 4 + 2 + 2 * (cols - 1) + (sr ? 2 : 0) + 4;
+  const opsCount = F * opsPerFloor + (roof ? 1 : 0);
+  if (opsCount > OPS_MAX) {
+    return fail(`plan needs ${opsCount} ops > apply_ops limit ${OPS_MAX}`, { floors: Math.floor((OPS_MAX - (roof ? 1 : 0)) / opsPerFloor) });
+  }
+
+  const ops: PlanOp[] = [];
+  let blocks = 0;
+  const add = (op: PlanOp, n: number) => { ops.push(op); blocks += n; };
+
+  for (let f = 0; f < F; f++) {
+    const y = oy + f * FH;
+    add(slab({ min: [ox, y, oz], max: [ox + dx - 1, y, oz + dz - 1] }, mFloor), dx * dz);
+
+    const frontOpenings: PlanOpening[] = f === 0
+      ? [...frontWinGround, { offset: doorStart, width: doorW, height: doorH, type: "door" as const }]
+          .sort((a, b) => a.offset - b.offset)
+      : frontWinUpper;
+    add(wall([ox, y, oz], [ox + dx - 1, y, oz], "x", FH, mWall, frontOpenings), wallVolume(dx, FH, frontOpenings));
+    add(wall([ox, y, oz + dz - 1], [ox + dx - 1, y, oz + dz - 1], "x", FH, mWall, frontWinUpper), wallVolume(dx, FH, frontWinUpper));
+    add(wall([ox, y, oz], [ox, y, oz + dz - 1], "z", FH, mWall, sideWin), wallVolume(dz, FH, sideWin));
+    add(wall([ox + dx - 1, y, oz], [ox + dx - 1, y, oz + dz - 1], "z", FH, mWall, sideWin), wallVolume(dz, FH, sideWin));
+
+    const corridorDoors: PlanOpening[] = [];
+    for (let i = 0; i < cols; i++) {
+      corridorDoors.push({ offset: i * rdx + Math.floor((rdx - doorW) / 2), width: doorW, height: doorH, type: "door" });
+    }
+    add(wall([ix0, y, cz0 - 1], [ix1, y, cz0 - 1], "x", FH, mWall, corridorDoors), wallVolume(ix, FH, corridorDoors));
+    add(wall([ix0, y, cz1 + 1], [ix1, y, cz1 + 1], "x", FH, mWall, corridorDoors), wallVolume(ix, FH, corridorDoors));
+
+    for (let row = 0; row < 2; row++) {
+      const zLo = row === 0 ? iz0 : cz1 + 1;
+      const zHi = row === 0 ? cz0 - 1 : iz1;
+      for (let b = 1; b < cols; b++) {
+        const x = ix0 + b * rdx;
+        const inStair = sr !== null && sr.northRow === (row === 0) && x >= sr.x0 && x <= sr.x1;
+        if (inStair) continue;
+        add(wall([x, y, zLo], [x, y, zHi], "z", FH, mWall), wallVolume(zHi - zLo + 1, FH));
+      }
+    }
+
+    if (sr) {
+      const faceZ = sr.northRow ? cz0 - 1 : cz1 + 1; // corridor-side wall of the row holding the stair
+      const sideX = sr.west ? sr.x1 + 1 : sr.x0 - 1;
+      add(wall([sideX, y, sr.z0], [sideX, y, sr.z1], "z", FH, mWall), wallVolume(sr.z1 - sr.z0 + 1, FH));
+      const faceAt = sr.northRow ? sr.z1 + 1 : sr.z0 - 1;
+      if (faceAt !== faceZ) {
+        const stairDoor: PlanOpening[] = [{ offset: Math.floor((sc!.dx - 1) / 2), width: 1, height: doorH, type: "door" }];
+        add(wall([sr.x0, y, faceAt], [sr.x1, y, faceAt], "x", FH, mWall, stairDoor), wallVolume(sc!.dx, FH, stairDoor));
+      }
+    }
+
+    for (const [cx, czz] of [[ox, oz], [ox + dx - 1, oz], [ox, oz + dz - 1], [ox + dx - 1, oz + dz - 1]] as const) {
+      add({ op: "fill_box", box: { min: [cx, y, czz], max: [cx, y + FH - 1, czz] }, block: mCol }, FH);
+    }
+  }
+
+  if (roof) {
+    const y = oy + F * FH;
+    add(slab({ min: [ox, y, oz], max: [ox + dx - 1, y, oz + dz - 1] }, mFloor), dx * dz);
+  }
+
+  return {
+    ok: true,
+    ops,
+    summary: {
+      floors: F,
+      floor_height: FH,
+      columns_per_row: cols,
+      rooms_per_floor: roomsPerFloor,
+      total_rooms: roomsPerFloor * F,
+      rooms_skipped_for_stair: skipped,
+      corridor_width: CW,
+      height: F * FH + (roof ? 1 : 0),
+      ops_count: ops.length,
+      blocks_estimate: blocks,
+    },
+  };
+}
+

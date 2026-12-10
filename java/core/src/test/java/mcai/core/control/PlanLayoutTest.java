@@ -1,0 +1,127 @@
+package mcai.core.control;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+
+/** plan_layout parity with the TS computePlan: golden hotel, fit-check, apply path. */
+class PlanLayoutTest {
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    // TEST_3 golden hotel: 43x23 footprint, 5 floors x 5, corridor 3, stair 5x5.
+    private static final String HOTEL = "{\"origin\":[0,100,0],\"footprint\":{\"dx\":43,\"dz\":23},"
+        + "\"floors\":5,\"floor_height\":5,"
+        + "\"materials\":{\"wall\":\"minecraft:white_concrete\",\"floor\":\"minecraft:smooth_stone\","
+        + "\"column\":\"minecraft:quartz_block\",\"window\":\"minecraft:glass\"},"
+        + "\"corridor_width\":3,\"room\":{\"dx\":10,\"dz\":9},\"window_spacing\":3,"
+        + "\"stair_core\":{\"dx\":5,\"dz\":5,\"position\":\"nw\"},\"roof\":true}";
+
+    private static final class Harness {
+        final SessionRegistry sessions = new SessionRegistry(256, 128, 256, 60_000);
+        final OpJournal journal = new OpJournal();
+        final AtomicInteger applied = new AtomicInteger();
+        final AtomicInteger kicks = new AtomicInteger();
+        final ToolRouter router;
+
+        Harness() {
+            ToolRouter.Applier applier = (sid, op, s) -> {
+                journal.ack(sid, op.seq(), "applied", null);
+                applied.incrementAndGet();
+            };
+            ToolRouter.HeightmapProvider hm = s -> List.of("zz", "zz");
+            router = new ToolRouter(sessions, journal, applier, sid -> kicks.incrementAndGet(), hm, () -> 0L, 3, 262_144);
+        }
+
+        JsonNode ok(String tool, String json) throws Exception {
+            ToolRouter.Result r = router.handle(tool, MAPPER.readTree(json));
+            if (!r.ok()) throw new AssertionError(tool + " failed: " + r.error() + " [" + r.code() + "]");
+            return r.body();
+        }
+
+        ToolRouter.Result result(String tool, String json) throws Exception {
+            return router.handle(tool, MAPPER.readTree(json));
+        }
+    }
+
+    @Test
+    void goldenHotelPlanMatchesTsCounts() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(HOTEL));
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        JsonNode s = plan.path("summary");
+        assertEquals(7, s.path("rooms_per_floor").asInt(), "8 slots - 1 replaced by the stair core");
+        assertEquals(35, s.path("total_rooms").asInt());
+        assertEquals(4, s.path("columns_per_row").asInt());
+        assertEquals(96, s.path("ops_count").asInt());
+        assertEquals(26, s.path("height").asInt());
+        assertEquals(12_472, s.path("blocks_estimate").asInt());
+        JsonNode ops = plan.path("ops");
+        assertEquals(96, ops.size());
+        assertEquals("floor_slab", ops.get(0).path("op").asText());
+        assertEquals("floor_slab", ops.get(ops.size() - 1).path("op").asText(), "roof slab closes the plan");
+        assertEquals("wall_run", ops.get(1).path("op").asText());
+    }
+
+    @Test
+    void withoutStairAndRoofRoomsAndOpsChange() throws Exception {
+        String json = HOTEL.replace("\"stair_core\":{\"dx\":5,\"dz\":5,\"position\":\"nw\"},", "")
+            .replace("\"roof\":true", "\"roof\":false");
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(json));
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        assertEquals(8, plan.path("summary").path("rooms_per_floor").asInt());
+        assertEquals(85, plan.path("summary").path("ops_count").asInt());
+    }
+
+    @Test
+    void depthMismatchSuggestsNumbers() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(HOTEL.replace("\"dz\":9", "\"dz\":4")));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("fit", plan.path("code").asText());
+        assertEquals(9, plan.path("suggestions").path("room_dz").asInt());
+        assertEquals(13, plan.path("suggestions").path("footprint_dz").asInt());
+        assertTrue(plan.path("error").asText().contains("interior depth 21"));
+    }
+
+    @Test
+    void dryRunNeedsNoSessionAndJournalsNothing() throws Exception {
+        Harness h = new Harness();
+        JsonNode plan = h.ok("plan_layout", HOTEL);
+        assertTrue(plan.path("ok").asBoolean());
+        assertEquals(96, plan.path("ops").size());
+        assertEquals(0, h.journal.all("none").size());
+    }
+
+    @Test
+    void applyJournalsEveryOpThroughTheApplyOpsPath() throws Exception {
+        Harness h = new Harness();
+        String sid = h.ok("session_start", "{\"name\":\"hotel\",\"origin\":[0,100,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":43,\"dy\":26,\"dz\":23}}").path("id").asText();
+        JsonNode plan = h.ok("plan_layout", HOTEL.replace("{\"origin\"", "{\"session_id\":\"" + sid + "\",\"apply\":true,\"origin\""));
+        assertTrue(plan.path("ok").asBoolean());
+        JsonNode applied = plan.path("applied");
+        assertEquals(96, applied.path("executed").asInt());
+        assertEquals(applied.path("seq").asLong() + 95, applied.path("seq_end").asLong());
+        assertEquals(96, h.journal.depth(sid), "one journal entry per planned op");
+        assertEquals(1, h.kicks.get(), "the batch must kick the drainer exactly once");
+        h.router.drain(sid);
+        assertEquals(96, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+    }
+
+    @Test
+    void applyRejectsSessionTooSmall() throws Exception {
+        Harness h = new Harness();
+        String sid = h.ok("session_start", "{\"name\":\"small\",\"origin\":[0,100,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":16,\"dy\":8,\"dz\":16}}").path("id").asText();
+        ToolRouter.Result r = h.result("plan_layout",
+            HOTEL.replace("{\"origin\"", "{\"session_id\":\"" + sid + "\",\"apply\":true,\"origin\""));
+        assertFalse(r.ok());
+        assertEquals("out_of_extent", r.code());
+        assertEquals(0, h.journal.depth(sid));
+    }
+}

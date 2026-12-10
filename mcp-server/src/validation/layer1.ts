@@ -44,6 +44,21 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
 
   if (tool === "session_start" || tool === "list_templates" || tool === "get_status" || tool === "search_registry") return { ok: true, value: v };
 
+  if (tool === "plan_layout") {
+    if (!v.apply) return { ok: true, value: v };
+    if (typeof v.session_id !== "string") return { ok: false, error: "apply requires session_id", code: "schema" };
+    let ps: Session;
+    try { ps = ctx.sessions.get(v.session_id); } catch { return { ok: false, error: "session is not active", code: "session_inactive" }; }
+    if (ps.state !== "active") return { ok: false, error: "session is not active", code: "session_inactive" };
+    const top = v.origin[1] + v.floors * v.floor_height - 1 + (v.roof ? 1 : 0);
+    const bb = {
+      min: v.origin as [number, number, number],
+      max: [v.origin[0] + v.footprint.dx - 1, top, v.origin[2] + v.footprint.dz - 1] as [number, number, number],
+    };
+    if (!ctx.sessions.contains(ps, bb)) return { ok: false, error: "layout outside session extent", code: "out_of_extent" };
+    return { ok: true, value: v };
+  }
+
   let s: Session;
   try { s = ctx.sessions.get(v.session_id); } catch { return { ok: false, error: "session is not active", code: "session_inactive" }; }
   if (s.state !== "active") return { ok: false, error: "session is not active", code: "session_inactive" };

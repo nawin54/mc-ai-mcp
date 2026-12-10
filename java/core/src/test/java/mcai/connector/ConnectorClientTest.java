@@ -283,4 +283,74 @@ class ConnectorClientTest {
         assertTrue(replies.get("r3").path("pass").asBoolean());
         assertEquals(1, replies.get("r3").path("checked").asInt());
     }
+
+    @Test
+    void mapRequestsAreAnsweredFromTheMapResponder() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send("{\"v\":1,\"kind\":\"request_find_blocks\",\"sessionId\":\"s1\",\"requestId\":\"m1\","
+                    + "\"box\":{\"min\":[0,0,0],\"max\":[1,0,1]},\"blocks\":[\"minecraft:stone\"]}");
+                webSocket.send("{\"v\":1,\"kind\":\"request_get_entities\",\"sessionId\":\"s1\",\"requestId\":\"m2\","
+                    + "\"box\":{\"min\":[0,0,0],\"max\":[3,3,3]}}");
+                webSocket.send("{\"v\":1,\"kind\":\"request_get_biome\",\"sessionId\":\"s1\",\"requestId\":\"m3\","
+                    + "\"box\":{\"min\":[0,0,0],\"max\":[1,0,1]}}");
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                frames.add(text);
+            }
+        }));
+        server.start();
+
+        Map<String, String> world = new HashMap<>();
+        world.put("0,0,0", "minecraft:stone");
+        world.put("1,0,1", "minecraft:oak_stairs[facing=east]");
+        DeepRead.Source src = (x, y, z) -> world.get(x + "," + y + "," + z);
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0, 60_000, 100, 1_000);
+        client.setMapResponder(new Providers.MapRead() {
+            @Override
+            public ObjectNode findBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                         List<String> ids) {
+                return DeepRead.find(src, minX, minY, minZ, maxX, maxY, maxZ, ids);
+            }
+
+            @Override
+            public ObjectNode entities(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                return DeepRead.entitiesReply(List.of(
+                    new DeepRead.EntityRow("minecraft:cow", "u-1", minX, minY, minZ)), 1);
+            }
+
+            @Override
+            public ObjectNode biome(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                return DeepRead.biomeReply(Map.of("minecraft:plains", 4));
+            }
+        });
+        client.start();
+
+        ObjectMapper mapper = new ObjectMapper();
+        Map<String, JsonNode> replies = new HashMap<>();
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (replies.size() < 3 && System.currentTimeMillis() < deadline) {
+            String frame = frames.poll(500, TimeUnit.MILLISECONDS);
+            if (frame == null) continue;
+            JsonNode node = mapper.readTree(frame);
+            String requestId = node.path("requestId").asText("");
+            if (!requestId.isEmpty()) replies.put(requestId, node);
+        }
+        assertEquals(3, replies.size(), "expected three map replies");
+        assertEquals("find_blocks_result", replies.get("m1").path("kind").asText());
+        assertEquals(1, replies.get("m1").path("total").asInt());
+        assertEquals("minecraft:stone", replies.get("m1").path("positions").get(0).path("id").asText());
+        assertEquals("get_entities_result", replies.get("m2").path("kind").asText());
+        assertEquals("minecraft:cow", replies.get("m2").path("entities").get(0).path("type").asText());
+        assertEquals("u-1", replies.get("m2").path("entities").get(0).path("uuid").asText());
+        assertEquals("get_biome_result", replies.get("m3").path("kind").asText());
+        assertEquals("minecraft:plains", replies.get("m3").path("biome").asText());
+        assertEquals(4, replies.get("m3").path("sampled").asInt());
+    }
 }

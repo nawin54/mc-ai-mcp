@@ -360,6 +360,78 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "out_of_extent" });
   });
 
+  it("find_blocks forwards box/blocks and caps the reply; read_map gates it", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_map: true } }),
+      requestFindBlocks: async (...args: any[]) => {
+        calls.push(args);
+        return { positions: [{ pos: [0,64,0], id: "minecraft:stone" }], total: 3, truncated: true };
+      },
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("find_blocks", { session_id: s.id,
+      box: { min: [0,64,0], max: [7,67,7] }, blocks: ["minecraft:stone"] }, ctx);
+    expect(calls[0][2]).toEqual({ min: [0,64,0], max: [7,67,7] });
+    expect(calls[0][3]).toEqual(["minecraft:stone"]);
+    expect(r).toMatchObject({ positions: [{ pos: [0,64,0], id: "minecraft:stone" }], total: 3, truncated: true });
+    await expect(handleTool("find_blocks", { session_id: s.id,
+      box: { min: [90,64,0], max: [91,67,1] }, blocks: ["minecraft:stone"] }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "bedrock-1", online: true, capabilities: { read_map: false } }),
+      requestFindBlocks: async () => ({ positions: [], total: 0, truncated: false }),
+    };
+    const sb = ctx.sessions.start({ name: "b", adapterId: "bedrock-1", origin: [32,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    await expect(handleTool("find_blocks", { session_id: sb.id,
+      box: { min: [32,64,0], max: [39,67,7] }, blocks: ["minecraft:stone"] }, ctx))
+      .rejects.toMatchObject({ code: "adapter_unsupported" });
+  });
+
+  it("get_entities defaults box to the session extent and filters when given", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_entities: true } }),
+      requestGetEntities: async (...args: any[]) => {
+        calls.push(args);
+        return { entities: [{ type: "minecraft:cow", uuid: "u-1", pos: [1,64,1] }], total: 1, truncated: false };
+      },
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("get_entities", { session_id: s.id }, ctx);
+    expect(calls[0][2]).toEqual({ min: [0,64,0], max: [7,67,7] });
+    expect(r.entities[0]).toMatchObject({ type: "minecraft:cow", uuid: "u-1", pos: [1,64,1] });
+    await handleTool("get_entities", { session_id: s.id, box: { min: [0,64,0], max: [3,64,3] } }, ctx);
+    expect(calls[1][2]).toEqual({ min: [0,64,0], max: [3,64,3] });
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "bedrock-1", online: true, capabilities: { read_entities: false } }),
+      requestGetEntities: async () => ({ entities: [], total: 0, truncated: false }),
+    };
+    const sb = ctx.sessions.start({ name: "b", adapterId: "bedrock-1", origin: [32,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    await expect(handleTool("get_entities", { session_id: sb.id }, ctx)).rejects.toMatchObject({ code: "adapter_unsupported" });
+  });
+
+  it("get_biome forwards the box and wraps dominant biome counts", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_map: true } }),
+      requestGetBiome: async (...args: any[]) => {
+        calls.push(args);
+        return { biome: "minecraft:plains", counts: [{ id: "minecraft:plains", count: 64 }], sampled: 64 };
+      },
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("get_biome", { session_id: s.id, box: { min: [0,64,0], max: [7,67,7] } }, ctx);
+    expect(calls[0][2]).toEqual({ min: [0,64,0], max: [7,67,7] });
+    expect(r).toMatchObject({ biome: "minecraft:plains", sampled: 64 });
+    expect(r.counts[0]).toEqual({ id: "minecraft:plains", count: 64 });
+    await expect(handleTool("get_biome", { session_id: s.id, box: { min: [90,64,0], max: [91,67,1] } }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+
   it("entity tools enqueue ops and pass states through", async () => {
     const { ctx, sessions, queue } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

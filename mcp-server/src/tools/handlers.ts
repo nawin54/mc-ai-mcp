@@ -60,13 +60,17 @@ function cap2kb(out: any): any {
   return trimmed;
 }
 
-function requireDeep(ctx: Ctx, adapterId: string, tool: string): void {
+function requireCap(ctx: Ctx, adapterId: string, cap: "read_deep" | "read_map" | "read_entities", tool: string): void {
   const m: any = ctx.hub?.metrics?.(adapterId);
   const caps = Array.isArray(m) ? m[0]?.capabilities : m?.capabilities;
-  if (caps && caps.read_deep === false) {
+  if (caps && caps[cap] === false) {
     throw Object.assign(new Error(`adapter does not support ${tool}`), { code: "adapter_unsupported" });
   }
 }
+
+const extentBox = (s: { origin: [number, number, number]; extent: { dx: number; dy: number; dz: number } }) =>
+  ({ min: s.origin as [number, number, number],
+     max: [s.origin[0] + s.extent.dx - 1, s.origin[1] + s.extent.dy - 1, s.origin[2] + s.extent.dz - 1] as [number, number, number] });
 
 /** Compiles a sugar op to its fill_box payload; layer1 already validated, so failures are defensive. */
 function sugarPayload(name: string, value: any): any {
@@ -88,6 +92,8 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       block_states: !!m?.capabilities?.block_states,
       registry_search: !!m?.capabilities?.registry_search,
       read_deep: !!m?.capabilities?.read_deep,
+      read_map: !!m?.capabilities?.read_map,
+      read_entities: !!m?.capabilities?.read_entities,
     } };
   }
   if (name === "session_end") {
@@ -138,7 +144,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (name === "scan_region") {
     const s = ctx.sessions.get(r.value.session_id);
     if (!ctx.hub?.requestScanRegion) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
-    requireDeep(ctx, s.adapterId, "scan_region");
+    requireCap(ctx, s.adapterId, "read_deep", "scan_region");
     const detail: string = r.value.detail ?? "both";
     const scan = await ctx.hub.requestScanRegion(s.adapterId, s.id, r.value.box,
       { palette: detail !== "height", height: detail !== "palette" });
@@ -152,7 +158,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (name === "verify_plan") {
     const s = ctx.sessions.get(r.value.session_id);
     if (!ctx.hub?.requestVerifyPlan) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
-    requireDeep(ctx, s.adapterId, "verify_plan");
+    requireCap(ctx, s.adapterId, "read_deep", "verify_plan");
     const cells = [...expectedCells(r.value.expected).values()];
     const lo: [number, number, number] = [Infinity, Infinity, Infinity];
     const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -178,6 +184,27 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     if (res.mismatched_total > res.mismatches.length) out.mismatched_total = res.mismatched_total;
     if (skipped) out.skipped_outside_box = skipped;
     return cap2kb(out);
+  }
+  if (name === "find_blocks") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestFindBlocks) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireCap(ctx, s.adapterId, "read_map", "find_blocks");
+    const res = await ctx.hub.requestFindBlocks(s.adapterId, s.id, r.value.box, r.value.blocks);
+    return { positions: res.positions, total: res.total, truncated: res.truncated };
+  }
+  if (name === "get_entities") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestGetEntities) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireCap(ctx, s.adapterId, "read_entities", "get_entities");
+    const res = await ctx.hub.requestGetEntities(s.adapterId, s.id, r.value.box ?? extentBox(s));
+    return { entities: res.entities, total: res.total, truncated: res.truncated };
+  }
+  if (name === "get_biome") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestGetBiome) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireCap(ctx, s.adapterId, "read_map", "get_biome");
+    const res = await ctx.hub.requestGetBiome(s.adapterId, s.id, r.value.box);
+    return { biome: res.biome, counts: res.counts, sampled: res.sampled };
   }
   if (name === "get_world_state") {
     const s = ctx.sessions.get(r.value.session_id);

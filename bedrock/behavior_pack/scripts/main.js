@@ -128,7 +128,48 @@ function onMessage(text) {
       requestId: msg.requestId,
       error: "unsupported (read_deep=false on Bedrock)",
     });
+  } else if (msg.kind === "request_find_blocks" || msg.kind === "request_get_biome") {
+    // read_map=false on Bedrock: whole-box block walks are too slow for the script tick.
+    send({
+      v: 1,
+      kind: msg.kind === "request_find_blocks" ? "find_blocks_result" : "get_biome_result",
+      requestId: msg.requestId,
+      error: "unsupported (read_map=false on Bedrock)",
+    });
+  } else if (msg.kind === "request_get_entities") {
+    sendEntities(msg);
   }
+}
+
+/** Best-effort entity list via Dimension.getEntities (read_entities=true); empty on older APIs. */
+function sendEntities(msg) {
+  const b = msg.box && typeof msg.box === "object" ? msg.box : null;
+  let entities = [];
+  let total = 0;
+  try {
+    if (b) {
+      const min = b.min ?? [0, 0, 0];
+      const max = b.max ?? [16, 320, 16];
+      const center = { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 };
+      const radius = Math.max(
+        1,
+        Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2,
+      );
+      const near = dim().getEntities ? dim().getEntities({ location: center, maxDistance: radius }) : [];
+      for (const e of near) {
+        const p = e.location ?? { x: 0, y: 0, z: 0 };
+        const bx = Math.floor(p.x);
+        const by = Math.floor(p.y);
+        const bz = Math.floor(p.z);
+        if (bx < min[0] || bx > max[0] || by < min[1] || by > max[1] || bz < min[2] || bz > max[2]) continue;
+        total++;
+        if (entities.length < 256) entities.push({ type: e.typeId, uuid: String(e.id ?? ""), pos: [bx, by, bz] });
+      }
+    }
+  } catch (e) {
+    console.warn(TAG, "get_entities failed", e?.message ?? e);
+  }
+  send({ v: 1, kind: "get_entities_result", requestId: msg.requestId, entities, total, truncated: total > entities.length });
 }
 
 function readBlock(pos) {
@@ -429,7 +470,7 @@ function heartbeat() {
     v: 1, kind: "heartbeat",
     watermarks,
     mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
-    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false },
+    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false, read_map: false, read_entities: true },
   });
 }
 

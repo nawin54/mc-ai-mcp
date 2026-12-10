@@ -23,6 +23,12 @@ export type AdapterHubLike = {
   requestGetBlock?(adapterId: string, sessionId: string, pos: [number, number, number], timeoutMs?: number): Promise<any>;
   requestVerifyPlan?(adapterId: string, sessionId: string, cells: Array<{ pos: [number, number, number]; block: string }>,
     timeoutMs?: number): Promise<any>;
+  requestFindBlocks?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
+    blocks: string[], timeoutMs?: number): Promise<any>;
+  requestGetEntities?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
+    timeoutMs?: number): Promise<any>;
+  requestGetBiome?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
+    timeoutMs?: number): Promise<any>;
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
@@ -102,6 +108,15 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
     if (!ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
     const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
     if (n > 1_048_576) return { ok: false, error: "scan box too large; split the region", code: "op_too_large" };
+  }
+  if (tool === "find_blocks" || tool === "get_biome") {
+    const b = v.box;
+    if (!ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
+    const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
+    if (n > 1_048_576) return { ok: false, error: `${tool} box too large; split the region`, code: "op_too_large" };
+  }
+  if (tool === "get_entities" && v.box && !ctx.sessions.contains(s, v.box)) {
+    return { ok: false, error: "box outside session extent", code: "out_of_extent" };
   }
   if (tool === "get_block") {
     if (!ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {

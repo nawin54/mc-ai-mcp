@@ -444,6 +444,65 @@ describe("15-tool contract suite", () => {
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 20000);
 
+  it("find_blocks/get_entities/get_biome read the adapter world", async () => {
+    const sid = await newSession("map");
+    const x = originOf(sid);
+    await call("apply_ops", { session_id: sid, ops: [
+      { op: "wall_run", from: [x, 0, 0], to: [x + 7, 0, 0], axis: "x", height: 2, material: "minecraft:stone_bricks" },
+      { op: "fill_box", box: { min: [x, 0, 1], max: [x + 1, 0, 1] }, block: "minecraft:stone" },
+    ] });
+    await poll0(sid);
+    const find = await call("find_blocks", { session_id: sid,
+      box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, blocks: ["minecraft:stone_bricks"] });
+    expect(find.total).toBe(16);
+    expect(find.positions).toHaveLength(16);
+    expect(find.truncated).toBe(false);
+    expect(find.positions.some((p: any) =>
+      p.pos[0] === x && p.pos[1] === 0 && p.pos[2] === 0 && p.id === "minecraft:stone_bricks")).toBe(true);
+    const stone = await call("find_blocks", { session_id: sid,
+      box: { min: [x, 0, 0], max: [x + 7, 3, 7] }, blocks: ["minecraft:stone", "minecraft:stone_bricks"] });
+    expect(stone.total).toBe(18);
+    await expectErr("find_blocks", { session_id: sid,
+      box: { min: [x + 50, 0, 0], max: [x + 51, 0, 1] }, blocks: ["minecraft:stone"] }, "out_of_extent");
+    const bx = originX;
+    originX += 32;
+    const big = await call("session_start", { name: "big-find", origin: [bx, 0, 0], rotation: 0, extent: { dx: 20, dy: 4, dz: 20 } });
+    expect(big.capabilities.read_map).toBe(true);
+    await call("apply_ops", { session_id: big.id, ops: [
+      { op: "fill_box", box: { min: [bx, 0, 0], max: [bx + 19, 0, 9] }, block: "minecraft:dirt" },
+      { op: "fill_box", box: { min: [bx, 0, 10], max: [bx + 19, 0, 19] }, block: "minecraft:dirt" },
+    ] });
+    await poll0(big.id);
+    const capped = await call("find_blocks", { session_id: big.id,
+      box: { min: [bx, 0, 0], max: [bx + 19, 3, 19] }, blocks: ["minecraft:dirt"] });
+    expect(capped.total).toBe(400);
+    expect(capped.positions).toHaveLength(256);
+    expect(capped.truncated).toBe(true);
+    await call("session_end", { session_id: big.id, keep_blocks: true });
+    await call("summon_mob", { session_id: sid, type: "minecraft:cow", pos: [x + 2, 0, 2] });
+    await call("spawn_armor_stand", { session_id: sid, pos: [x + 3, 0, 2] });
+    await poll0(sid);
+    const ents = await call("get_entities", { session_id: sid });
+    expect(ents.total).toBe(2);
+    const types = ents.entities.map((e: any) => e.type).sort();
+    expect(types).toEqual(["minecraft:armor_stand", "minecraft:cow"]);
+    for (const e of ents.entities) {
+      expect(typeof e.uuid).toBe("string");
+      expect(e.uuid.length).toBeGreaterThan(0);
+      expect(e.pos).toHaveLength(3);
+    }
+    const filtered = await call("get_entities", { session_id: sid, box: { min: [x + 2, 0, 2], max: [x + 2, 0, 2] } });
+    expect(filtered.total).toBe(1);
+    expect(filtered.entities[0].type).toBe("minecraft:cow");
+    await expectErr("get_entities", { session_id: sid, box: { min: [x + 50, 0, 0], max: [x + 51, 0, 1] } }, "out_of_extent");
+    const biome = await call("get_biome", { session_id: sid, box: { min: [x, 0, 0], max: [x + 7, 3, 7] } });
+    expect(biome.biome).toBe("minecraft:plains");
+    expect(biome.counts[0].id).toBe("minecraft:plains");
+    expect(biome.sampled).toBe(64);
+    await expectErr("get_biome", { session_id: sid, box: { min: [x + 50, 0, 0], max: [x + 51, 0, 1] } }, "out_of_extent");
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 30000);
+
   it("entity decoration: spawn, track, undo kills, session_end despawns", async () => {
     const sid = await newSession("entities");
     const x = originOf(sid);

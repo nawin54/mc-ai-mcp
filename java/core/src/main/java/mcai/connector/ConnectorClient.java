@@ -53,6 +53,7 @@ public final class ConnectorClient implements AutoCloseable {
     private volatile mcai.core.control.Providers.World worldResponder;
     private volatile mcai.core.control.Providers.Registry registryResponder;
     private volatile mcai.core.control.Providers.Deep deepResponder;
+    private volatile mcai.core.control.Providers.MapRead mapResponder;
 
     public void setPlayersResponder(mcai.core.control.Providers.Players responder) {
         this.playersResponder = responder;
@@ -69,6 +70,11 @@ public final class ConnectorClient implements AutoCloseable {
     /** Wires deep block readback; broker heartbeats then advertise read_deep. */
     public void setDeepResponder(mcai.core.control.Providers.Deep responder) {
         this.deepResponder = responder;
+    }
+
+    /** Wires box map reads; broker heartbeats then advertise read_map/read_entities. */
+    public void setMapResponder(mcai.core.control.Providers.MapRead responder) {
+        this.mapResponder = responder;
     }
 
     public void setControlHandler(ControlHandler handler) {
@@ -199,6 +205,8 @@ public final class ConnectorClient implements AutoCloseable {
         caps.put("block_states", blockStates);
         caps.put("registry_search", registrySearch);
         caps.put("read_deep", deepResponder != null);
+        caps.put("read_map", mapResponder != null);
+        caps.put("read_entities", mapResponder != null);
         send(msg.toString());
     }
 
@@ -370,6 +378,63 @@ public final class ConnectorClient implements AutoCloseable {
                     reply.set("mismatches", result.path("mismatches"));
                     reply.put("truncated", result.path("truncated").asBoolean());
                     reply.put("mismatched_total", result.path("mismatched_total").asInt());
+                }
+                send(reply.toString());
+            } else if ("request_find_blocks".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "find_blocks_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.MapRead responder = mapResponder;
+                JsonNode b = msg.path("box");
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                } else {
+                    java.util.List<String> ids = new ArrayList<>();
+                    msg.path("blocks").forEach(node -> ids.add(node.asText()));
+                    ObjectNode result = responder.findBlocks(
+                        b.path("min").get(0).asInt(), b.path("min").get(1).asInt(), b.path("min").get(2).asInt(),
+                        b.path("max").get(0).asInt(), b.path("max").get(1).asInt(), b.path("max").get(2).asInt(),
+                        ids);
+                    reply.set("positions", result.path("positions"));
+                    reply.put("total", result.path("total").asInt());
+                    reply.put("truncated", result.path("truncated").asBoolean());
+                }
+                send(reply.toString());
+            } else if ("request_get_entities".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "get_entities_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.MapRead responder = mapResponder;
+                JsonNode b = msg.path("box");
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                } else {
+                    ObjectNode result = responder.entities(
+                        b.path("min").get(0).asInt(), b.path("min").get(1).asInt(), b.path("min").get(2).asInt(),
+                        b.path("max").get(0).asInt(), b.path("max").get(1).asInt(), b.path("max").get(2).asInt());
+                    reply.set("entities", result.path("entities"));
+                    reply.put("total", result.path("total").asInt());
+                    reply.put("truncated", result.path("truncated").asBoolean());
+                }
+                send(reply.toString());
+            } else if ("request_get_biome".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "get_biome_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.MapRead responder = mapResponder;
+                JsonNode b = msg.path("box");
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                } else {
+                    ObjectNode result = responder.biome(
+                        b.path("min").get(0).asInt(), b.path("min").get(1).asInt(), b.path("min").get(2).asInt(),
+                        b.path("max").get(0).asInt(), b.path("max").get(1).asInt(), b.path("max").get(2).asInt());
+                    reply.set("biome", result.path("biome"));
+                    reply.set("counts", result.path("counts"));
+                    reply.put("sampled", result.path("sampled").asInt());
                 }
                 send(reply.toString());
             }

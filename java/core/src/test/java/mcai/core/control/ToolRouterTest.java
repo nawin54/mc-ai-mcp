@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -50,12 +51,50 @@ class ToolRouterTest {
         }
 
         final Map<String, String> blocks = new HashMap<>();
+        final List<DeepRead.EntityRow> entityRows = new ArrayList<>();
+        final Map<String, String> biomeAt = new HashMap<>();
 
         void put(int x, int y, int z, String block) {
             blocks.put(x + "," + y + "," + z, block);
         }
 
+        void wireMap() {
+            DeepRead.Source src = (x, y, z) -> blocks.get(x + "," + y + "," + z);
+            router.setMapReader(new Providers.MapRead() {
+                @Override
+                public ObjectNode findBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                             List<String> ids) {
+                    return DeepRead.find(src, minX, minY, minZ, maxX, maxY, maxZ, ids);
+                }
+
+                @Override
+                public ObjectNode entities(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                    List<DeepRead.EntityRow> rows = new ArrayList<>();
+                    int total = 0;
+                    for (DeepRead.EntityRow row : entityRows) {
+                        if (row.x() < minX || row.x() > maxX || row.y() < minY || row.y() > maxY
+                            || row.z() < minZ || row.z() > maxZ) continue;
+                        total++;
+                        if (rows.size() < DeepRead.ENTITY_LIMIT) rows.add(row);
+                    }
+                    return DeepRead.entitiesReply(rows, total);
+                }
+
+                @Override
+                public ObjectNode biome(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                    Map<String, Integer> counts = new HashMap<>();
+                    for (int x = minX; x <= maxX; x++) {
+                        for (int z = minZ; z <= maxZ; z++) {
+                            counts.merge(biomeAt.getOrDefault(x + "," + z, "minecraft:plains"), 1, Integer::sum);
+                        }
+                    }
+                    return DeepRead.biomeReply(counts);
+                }
+            });
+        }
+
         void wireDeep() {
+            wireMap();
             DeepRead.Source src = (x, y, z) -> blocks.get(x + "," + y + "," + z);
             router.setDeepReader(new Providers.Deep() {
                 @Override
@@ -753,6 +792,106 @@ class ToolRouterTest {
         assertEquals("adapter_unsupported", h.err("verify_plan", "{\"session_id\":\"" + sid + "\",\"expected\":{\"cells\":["
             + "{\"pos\":[0,64,0],\"block\":\"minecraft:stone\"}]}}").code());
         assertEquals("adapter_unsupported", h.err("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0]}").code());
+        assertEquals("adapter_unsupported", h.err("find_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},\"blocks\":[\"minecraft:stone\"]}").code());
+        assertEquals("adapter_unsupported", h.err("get_entities", "{\"session_id\":\"" + sid + "\"}").code());
+        assertEquals("adapter_unsupported", h.err("get_biome", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]}}").code());
+    }
+
+    @Test
+    void findBlocksPositionsTotalsAndGuards() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.start("find", 0);
+        h.put(0, 64, 0, "minecraft:stone");
+        h.put(1, 64, 0, "minecraft:stone");
+        h.put(0, 65, 0, "minecraft:stone_bricks[facing=east]");
+        JsonNode find = h.ok("find_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},"
+            + "\"blocks\":[\"minecraft:stone\",\"minecraft:stone_bricks\"]}");
+        assertEquals(3, find.path("total").asInt());
+        assertEquals(3, find.path("positions").size());
+        assertFalse(find.path("truncated").asBoolean());
+        assertEquals("minecraft:stone", find.path("positions").get(0).path("id").asText());
+        assertEquals(0, find.path("positions").get(0).path("pos").get(0).asInt());
+        assertEquals("minecraft:stone_bricks", find.path("positions").get(1).path("id").asText(),
+            "x-major walk: (0,65,0) bricks before (1,64,0) stone");
+        assertEquals("schema", h.err("find_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},\"blocks\":[]}").code());
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 17; i++) {
+            if (i > 0) many.append(',');
+            many.append("\"minecraft:stone\"");
+        }
+        assertEquals("schema", h.err("find_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},\"blocks\":[" + many + "]}").code());
+        assertEquals("out_of_extent", h.err("find_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[90,64,0],\"max\":[91,67,1]},\"blocks\":[\"minecraft:stone\"]}").code());
+    }
+
+    @Test
+    void findBlocksCapsPositionsAt256() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.ok("session_start", "{\"name\":\"cap\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":8,\"dz\":8}}").path("id").asText();
+        for (int i = 0; i < 300; i++) h.put(i % 8, 64 + i / 64, (i / 8) % 8, "minecraft:dirt");
+        JsonNode capped = h.ok("find_blocks", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[7,71,7]},\"blocks\":[\"minecraft:dirt\"]}");
+        assertEquals(300, capped.path("total").asInt());
+        assertEquals(256, capped.path("positions").size());
+        assertTrue(capped.path("truncated").asBoolean());
+    }
+
+    @Test
+    void getEntitiesFiltersBoxAndDefaultsToExtent() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.start("ents", 0);
+        h.entityRows.add(new DeepRead.EntityRow("minecraft:cow", "u-1", 1, 64, 1));
+        h.entityRows.add(new DeepRead.EntityRow("minecraft:armor_stand", "u-2", 2, 64, 2));
+        h.entityRows.add(new DeepRead.EntityRow("minecraft:pig", "u-3", 50, 64, 50));
+        JsonNode all = h.ok("get_entities", "{\"session_id\":\"" + sid + "\"}");
+        assertEquals(2, all.path("total").asInt(), "entities outside the session extent are excluded");
+        assertEquals(2, all.path("entities").size());
+        assertEquals("minecraft:cow", all.path("entities").get(0).path("type").asText());
+        assertEquals("u-1", all.path("entities").get(0).path("uuid").asText());
+        assertEquals(1, all.path("entities").get(0).path("pos").get(0).asInt());
+        JsonNode boxed = h.ok("get_entities", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[1,64,1],\"max\":[1,64,1]}}");
+        assertEquals(1, boxed.path("total").asInt());
+        assertEquals("minecraft:cow", boxed.path("entities").get(0).path("type").asText());
+        assertEquals("out_of_extent", h.err("get_entities", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[99,64,0],\"max\":[99,64,0]}}").code());
+    }
+
+    @Test
+    void getBiomeDominantAndTopCounts() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.start("biome", 0);
+        for (int x = 0; x < 8; x++) {
+            for (int z = 0; z < 8; z++) {
+                h.biomeAt.put(x + "," + z, (x * 8 + z) < 40 ? "minecraft:river" : "minecraft:plains");
+            }
+        }
+        JsonNode biome = h.ok("get_biome", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[7,67,7]}}");
+        assertEquals("minecraft:river", biome.path("biome").asText());
+        assertEquals(2, biome.path("counts").size());
+        assertEquals("minecraft:river", biome.path("counts").get(0).path("id").asText());
+        assertEquals(40, biome.path("counts").get(0).path("count").asInt());
+        assertEquals("minecraft:plains", biome.path("counts").get(1).path("id").asText());
+        assertEquals(24, biome.path("counts").get(1).path("count").asInt());
+        assertEquals(64, biome.path("sampled").asInt());
+        assertEquals("schema", h.err("get_biome", "{\"session_id\":\"" + sid + "\"}").code());
+        assertEquals("out_of_extent", h.err("get_biome", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[90,64,0],\"max\":[91,67,1]}}").code());
+        JsonNode caps = h.ok("session_start", "{\"name\":\"mapcaps\",\"origin\":[32,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":4,\"dy\":4,\"dz\":4}}");
+        assertTrue(caps.path("capabilities").path("read_map").asBoolean());
+        assertTrue(caps.path("capabilities").path("read_entities").asBoolean());
     }
 
     @Test

@@ -16,7 +16,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 30-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 33-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,
@@ -61,6 +61,7 @@ public final class ToolRouter {
     private volatile boolean registrySearch;
     private volatile Providers.Registry registryProvider = kind -> List.of();
     private volatile Providers.Deep deepReader;
+    private volatile Providers.MapRead mapReader;
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
@@ -126,6 +127,11 @@ public final class ToolRouter {
         this.deepReader = reader;
     }
 
+    /** Wires box map reads; enables read_map/read_entities (find_blocks/get_entities/get_biome). */
+    public void setMapReader(Providers.MapRead reader) {
+        this.mapReader = reader;
+    }
+
     private Result composeZone(JsonNode a) {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
@@ -180,6 +186,9 @@ public final class ToolRouter {
                 case "scan_region" -> scanRegion(args);
                 case "get_block" -> getBlock(args);
                 case "verify_plan" -> verifyPlan(args);
+                case "find_blocks" -> findBlocks(args);
+                case "get_entities" -> getEntities(args);
+                case "get_biome" -> getBiome(args);
                 case "capture_view" -> getHeightmap(args, true);
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
@@ -222,6 +231,8 @@ public final class ToolRouter {
             caps.put("block_states", blockStates);
             caps.put("registry_search", registrySearch);
             caps.put("read_deep", deepReader != null);
+            caps.put("read_map", mapReader != null);
+            caps.put("read_entities", mapReader != null);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {
@@ -337,6 +348,59 @@ public final class ToolRouter {
         if (block == null) out.putNull("block");
         else out.set("block", block);
         return Result.ok(out);
+    }
+
+    private Result findBlocks(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Bounds b = boundsOf(a);
+        if (b == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+        if (!sessions.contains(s, b)) return Result.err("out_of_extent", "box outside session extent");
+        if (b.volume() > SCAN_MAX_CELLS) return Result.err("op_too_large", "find_blocks box too large; split the region");
+        JsonNode blocks = a.path("blocks");
+        if (!blocks.isArray() || blocks.isEmpty() || blocks.size() > 16) {
+            return Result.err("schema", "blocks must be an array of 1..16 block ids");
+        }
+        List<String> ids = new ArrayList<>();
+        for (JsonNode id : blocks) {
+            String text = id.asText("");
+            if (text.isEmpty()) return Result.err("schema", "blocks must be an array of 1..16 block ids");
+            ids.add(text);
+        }
+        Providers.MapRead reader = mapReader;
+        if (reader == null) return Result.err("adapter_unsupported", "adapter does not support find_blocks");
+        return Result.ok(reader.findBlocks(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ(), ids));
+    }
+
+    private Result getEntities(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Bounds b;
+        if (a.has("box") && !a.get("box").isNull()) {
+            b = boundsOf(a);
+            if (b == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+            if (!sessions.contains(s, b)) return Result.err("out_of_extent", "box outside session extent");
+        } else {
+            b = s.extent();
+        }
+        Providers.MapRead reader = mapReader;
+        if (reader == null) return Result.err("adapter_unsupported", "adapter does not support get_entities");
+        return Result.ok(reader.entities(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ()));
+    }
+
+    private Result getBiome(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Bounds b = boundsOf(a);
+        if (b == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+        if (!sessions.contains(s, b)) return Result.err("out_of_extent", "box outside session extent");
+        if (b.volume() > SCAN_MAX_CELLS) return Result.err("op_too_large", "get_biome box too large; split the region");
+        Providers.MapRead reader = mapReader;
+        if (reader == null) return Result.err("adapter_unsupported", "adapter does not support get_biome");
+        return Result.ok(reader.biome(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ()));
     }
 
     private record CompiledCells(ArrayNode cells, int skipped, Bounds bbox, String error, String code) {}

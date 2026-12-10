@@ -40,6 +40,7 @@ public final class PaperPlugin extends JavaPlugin {
     private OpJournal journal;
     private ToolRouter router;
     private Providers.Deep deep;
+    private Providers.MapRead mapReader;
     private final FramePump pump = new FramePump();
     /** Paper-only API probed once; Spigot falls back to our own EWMA tick timer. */
     private static final java.lang.reflect.Method AVG_TICK_METHOD = probeAvgTick();
@@ -66,6 +67,7 @@ public final class PaperPlugin extends JavaPlugin {
         executor = new OpExecutor(writer, new SnapshotRing(8),
             new TemplateStore(getDataFolder().toPath().resolve("templates")));
         deep = buildDeepReader();
+        mapReader = buildMapReader();
 
         if (config.embeddedEnabled()) {
             try {
@@ -137,6 +139,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         router.setRegistryProvider(this::registryIds);
         if (deep != null) router.setDeepReader(deep);
+        if (mapReader != null) router.setMapReader(mapReader);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -222,6 +225,7 @@ public final class PaperPlugin extends JavaPlugin {
         client.setWorldResponder(this::worldNow);
         client.setRegistryResponder(this::registryIds);
         if (deep != null) client.setDeepResponder(deep);
+        if (mapReader != null) client.setMapResponder(mapReader);
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();
@@ -254,6 +258,23 @@ public final class PaperPlugin extends JavaPlugin {
         };
     }
 
+    /**
+     * Biome key via reflection: org.bukkit.block.Biome is a class in the 1.21.1
+     * compile API but an interface on 1.21.3+ servers (class -> interface breaks
+     * direct getKey() calls with IncompatibleClassChangeError).
+     */
+    private static String biomeKey(org.bukkit.World world, int x, int y, int z) {
+        Object biome = world.getBiome(x, y, z);
+        try {
+            Object key = biome.getClass().getMethod("getKey").invoke(biome);
+            if (key != null) return key.toString();
+        } catch (ReflectiveOperationException ignored) {
+            // fall through to the enum-name form
+        }
+        String name = String.valueOf(biome);
+        return name.contains(":") ? name : "minecraft:" + name.toLowerCase(java.util.Locale.ROOT);
+    }
+
     private ObjectNode onMainThread(java.util.concurrent.Callable<ObjectNode> work) {
         try {
             Future<ObjectNode> f = getServer().getScheduler().callSyncMethod(this, work);
@@ -261,6 +282,66 @@ public final class PaperPlugin extends JavaPlugin {
         } catch (Exception e) {
             throw new IllegalStateException("deep read unavailable");
         }
+    }
+
+    /** Box map reads (find_blocks/get_entities/get_biome) marshalled to the main thread. */
+    private Providers.MapRead buildMapReader() {
+        if (FOLIA) return null;
+        org.bukkit.World world = getServer().getWorlds().get(0);
+        DeepRead.Source src = writer::blockStringAt;
+        return new Providers.MapRead() {
+            @Override
+            public ObjectNode findBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                         java.util.List<String> ids) {
+                return onMainThread(() -> DeepRead.find(src, minX, minY, minZ, maxX, maxY, maxZ, ids));
+            }
+
+            @Override
+            public ObjectNode entities(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                return onMainThread(() -> {
+                    // Entity lists only cover loaded chunks; without players the server
+                    // unloads the build area within seconds. Load the box chunks first
+                    // (block reads via getBlockAt already do the same).
+                    for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+                        for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                            if (!world.isChunkLoaded(cx, cz)) world.getChunkAt(cx, cz);
+                        }
+                    }
+                    java.util.List<DeepRead.EntityRow> rows = new java.util.ArrayList<>();
+                    int total = 0;
+                    for (org.bukkit.entity.Entity e : world.getEntities()) {
+                        if (e instanceof org.bukkit.entity.Player) continue;
+                        org.bukkit.Location loc = e.getLocation();
+                        int bx = loc.getBlockX();
+                        int by = loc.getBlockY();
+                        int bz = loc.getBlockZ();
+                        if (bx < minX || bx > maxX || by < minY || by > maxY || bz < minZ || bz > maxZ) continue;
+                        total++;
+                        if (rows.size() < DeepRead.ENTITY_LIMIT) {
+                            rows.add(new DeepRead.EntityRow(e.getType().getKey().toString(),
+                                e.getUniqueId().toString(), bx, by, bz));
+                        }
+                    }
+                    return DeepRead.entitiesReply(rows, total);
+                });
+            }
+
+            @Override
+            public ObjectNode biome(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                return onMainThread(() -> {
+                    java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+                    int y = Math.max(world.getMinHeight(),
+                        Math.min(world.getMaxHeight() - 1, minY + (maxY - minY) / 2));
+                    for (int x = minX; x <= maxX; x++) {
+                        for (int z = minZ; z <= maxZ; z++) {
+                            String id = biomeKey(world, x, y, z);
+                            counts.merge(id, 1, Integer::sum);
+                        }
+                    }
+                    return DeepRead.biomeReply(counts);
+                });
+            }
+        };
     }
 
     @Override

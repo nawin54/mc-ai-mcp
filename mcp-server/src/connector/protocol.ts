@@ -8,6 +8,10 @@ export type AdapterCapabilities = {
   registry_search?: boolean;
   /** scan_region/verify_plan deep reads supported by this adapter. */
   read_deep?: boolean;
+  /** find_blocks/get_biome box map reads supported by this adapter. */
+  read_map?: boolean;
+  /** get_entities world entity listing supported by this adapter. */
+  read_entities?: boolean;
 };
 export type RegisterMsg = { v: 1; kind: "register"; token: string; adapterId: string };
 export type HeartbeatMsg = {
@@ -55,8 +59,25 @@ export type VerifyPlanResultMsg = {
 };
 export type ExpectedCell = { pos: [number, number, number]; block: string };
 
+export type FindPosition = { pos: [number, number, number]; id: string };
+export type FindBlocksResultMsg = {
+  v: 1; kind: "find_blocks_result"; requestId: string;
+  positions?: FindPosition[]; total?: number; truncated?: boolean; error?: string;
+};
+export type EntityInfo = { type: string; uuid: string; pos: [number, number, number] };
+export type GetEntitiesResultMsg = {
+  v: 1; kind: "get_entities_result"; requestId: string;
+  entities?: EntityInfo[]; total?: number; truncated?: boolean; error?: string;
+};
+export type BiomeCount = { id: string; count: number };
+export type GetBiomeResultMsg = {
+  v: 1; kind: "get_biome_result"; requestId: string;
+  biome?: string | null; counts?: BiomeCount[]; sampled?: number; error?: string;
+};
+
 export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg | PlayersResultMsg | WorldResultMsg | RegistryResultMsg
-  | ScanRegionResultMsg | GetBlockResultMsg | VerifyPlanResultMsg;
+  | ScanRegionResultMsg | GetBlockResultMsg | VerifyPlanResultMsg
+  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg;
 
 export type OutMsg =
   | { v: 1; kind: "dispatch"; sessionId: string; ops: Op[] }
@@ -67,4 +88,7 @@ export type OutMsg =
   | { v: 1; kind: "request_registry"; requestId: string; registry_kind: RegistryKind; query?: string; limit?: number; page?: number }
   | { v: 1; kind: "request_scan_region"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] }; palette: boolean; height: boolean }
   | { v: 1; kind: "request_get_block"; sessionId: string; requestId: string; pos: [number, number, number] }
-  | { v: 1; kind: "request_verify_plan"; sessionId: string; requestId: string; cells: ExpectedCell[] };
+  | { v: 1; kind: "request_verify_plan"; sessionId: string; requestId: string; cells: ExpectedCell[] }
+  | { v: 1; kind: "request_find_blocks"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] }; blocks: string[] }
+  | { v: 1; kind: "request_get_entities"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
+  | { v: 1; kind: "request_get_biome"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } };

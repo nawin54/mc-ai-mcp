@@ -35,4 +35,19 @@ public interface Providers {
         /** Verify [{pos:[x,y,z], block:"minecraft:x"}] cells; returns {checked, pass, mismatches, truncated, mismatched_total}. */
         ObjectNode verify(JsonNode cells);
     }
+
+    /**
+     * Box map reads backing find_blocks/get_entities/get_biome. Same threading
+     * contract as {@link Deep}: implementations marshal to the world thread.
+     */
+    interface MapRead {
+        /** Matching positions: {positions:[{pos,id}] up to 256, total, truncated}. */
+        ObjectNode findBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, List<String> ids);
+
+        /** Non-player entities in the box: {entities:[{type,uuid,pos}] up to 256, total, truncated}. */
+        ObjectNode entities(int minX, int minY, int minZ, int maxX, int maxY, int maxZ);
+
+        /** Dominant biome plus top-3 counts, sampled per column: {biome, counts, sampled}. */
+        ObjectNode biome(int minX, int minY, int minZ, int maxX, int maxY, int maxZ);
+    }
 }

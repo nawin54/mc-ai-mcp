@@ -31,9 +31,10 @@ public final class NeoForgeActions implements Providers.Actions {
     }
 
     private ServerPlayer player(String name) {
-        ServerPlayer p = srv().getPlayerList().getPlayer(name);
-        if (p == null) throw new ActionError("unknown_player", "player not online: " + name);
-        return p;
+        Object pm = srv().getPlayerList();
+        Object p = Reflect.call(pm, new String[]{"getPlayerByName", "getPlayer"}, name);
+        if (!(p instanceof ServerPlayer sp)) throw new ActionError("unknown_player", "player not online: " + name);
+        return sp;
     }
 
     private <T> T onServerThread(Callable<T> work) {

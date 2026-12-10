@@ -142,7 +142,7 @@ public final class McpHttpEndpoint implements AutoCloseable {
             case "tools/list":
                 return jsonRpcResult(id, toolsList());
             case "tools/call": {
-                ToolRouter.Result r = router.handle(params.path("name").asText(""), params.path("arguments"));
+                ToolRouter.Result r = router.handle(params.path("name").asText(""), params.path("arguments"), "embedded");
                 ObjectNode result = MAPPER.createObjectNode();
                 ArrayNode content = result.putArray("content");
                 ObjectNode text = content.addObject();

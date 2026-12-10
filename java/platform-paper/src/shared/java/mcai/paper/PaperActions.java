@@ -61,9 +61,21 @@ public final class PaperActions implements Providers.Actions {
     }
 
     private static Sound toBukkitSound(String id) {
+        String path = id.contains(":") ? id.substring(id.indexOf(':') + 1) : id;
         try {
-            return Sound.valueOf(pathOf(id));
-        } catch (IllegalArgumentException e) {
+            return Sound.valueOf(path.toUpperCase(Locale.ROOT).replace('.', '_').replace('/', '_'));
+        } catch (IllegalArgumentException | LinkageError e) {
+            // Paper 1.21.3+ may turn Sound into a registry-backed interface
+            // (NoSuchMethodError / IncompatibleClassChangeError are LinkageErrors).
+            try {
+                Class<?> keyClass = Class.forName("org.bukkit.NamespacedKey");
+                Object key = keyClass.getMethod("fromString", String.class).invoke(null, id);
+                Object registry = Class.forName("org.bukkit.Registry").getField("SOUND_EVENT").get(null);
+                Object sound = registry.getClass().getMethod("get", keyClass).invoke(registry, key);
+                if (sound instanceof Sound s) return s;
+            } catch (ReflectiveOperationException ignored) {
+                // fall through to the error below
+            }
             throw new ActionError("invalid_sound", "unknown sound: " + id);
         }
     }

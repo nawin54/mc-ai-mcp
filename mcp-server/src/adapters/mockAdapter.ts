@@ -91,7 +91,7 @@ export class MockAdapter {
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true },
     }));
   }
 
@@ -156,6 +156,21 @@ export class MockAdapter {
     if (msg.kind === "request_verify_plan") {
       const m: any = msg;
       this.ws?.send(JSON.stringify({ v: 1, kind: "verify_plan_result", requestId: m.requestId, ...this.verifyPlan(m.cells ?? []) }));
+      return;
+    }
+    if (msg.kind === "request_find_blocks") {
+      const m: any = msg;
+      this.ws?.send(JSON.stringify({ v: 1, kind: "find_blocks_result", requestId: m.requestId, ...this.findBlocks(m.box ?? {}, m.blocks ?? []) }));
+      return;
+    }
+    if (msg.kind === "request_get_entities") {
+      const m: any = msg;
+      this.ws?.send(JSON.stringify({ v: 1, kind: "get_entities_result", requestId: m.requestId, ...this.listEntities(m.sessionId, m.box ?? {}) }));
+      return;
+    }
+    if (msg.kind === "request_get_biome") {
+      const m: any = msg;
+      this.ws?.send(JSON.stringify({ v: 1, kind: "get_biome_result", requestId: m.requestId, ...this.biomeCounts(m.box ?? {}) }));
       return;
     }
     if (msg.kind === "control") {
@@ -243,6 +258,61 @@ export class MockAdapter {
       }
     }
     return { pass: mismatchedTotal === 0, checked: cells.length, mismatches, truncated: mismatchedTotal > mismatches.length, mismatched_total: mismatchedTotal };
+  }
+
+  private findBlocks(box: { min?: number[]; max?: number[] }, blocks: string[]): any {
+    const min = box.min ?? [0, 0, 0];
+    const max = box.max ?? [0, 0, 0];
+    const wanted = new Set(blocks.map((b) => typeOf(String(b))));
+    const positions: any[] = [];
+    let total = 0;
+    for (let x = min[0]; x <= max[0]; x++)
+      for (let y = min[1]; y <= max[1]; y++)
+        for (let z = min[2]; z <= max[2]; z++) {
+          const raw = this.world.get(key(x, y, z));
+          if (!raw) continue;
+          const id = typeOf(raw);
+          if (!wanted.has(id)) continue;
+          total++;
+          if (positions.length < 256) positions.push({ pos: [x, y, z], id });
+        }
+    return { positions, total, truncated: total > positions.length };
+  }
+
+  private listEntities(sessionId: string, box: { min?: number[]; max?: number[] }): any {
+    const min = box.min ?? [0, 0, 0];
+    const max = box.max ?? [0, 0, 0];
+    const inside = (p: Vec3) => p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1] && p[2] >= min[2] && p[2] <= max[2];
+    const entities: any[] = [];
+    let total = 0;
+    for (const e of this.entities.get(sessionId) ?? []) {
+      if (!inside(e.pos)) continue;
+      total++;
+      if (entities.length < 256) entities.push({ type: e.type, uuid: e.ref, pos: e.pos });
+    }
+    return { entities, total, truncated: total > entities.length };
+  }
+
+  /** Mock biome: a column is river when its top block is water, else plains. */
+  private biomeCounts(box: { min?: number[]; max?: number[] }): any {
+    const min = box.min ?? [0, 0, 0];
+    const max = box.max ?? [0, 0, 0];
+    const counts = new Map<string, number>();
+    for (let x = min[0]; x <= max[0]; x++)
+      for (let z = min[2]; z <= max[2]; z++) {
+        let biome = "minecraft:plains";
+        for (let y = max[1]; y >= min[1]; y--) {
+          const raw = this.world.get(key(x, y, z));
+          if (!raw) continue;
+          if (typeOf(raw).includes("water")) biome = "minecraft:river";
+          break;
+        }
+        counts.set(biome, (counts.get(biome) ?? 0) + 1);
+      }
+    const entries = [...counts.entries()]
+      .map(([id, count]) => ({ id, count }))
+      .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+    return { biome: entries[0]?.id ?? null, counts: entries.slice(0, 3), sampled: entries.reduce((n, e) => n + e.count, 0) };
   }
 
   private regionOf(ops: Op[]): Box {
@@ -359,7 +429,11 @@ export class MockAdapter {
         for (let y = b.min[1] - depth; y <= b.max[1]; y++)
           for (let z = b.min[2]; z <= b.max[2]; z++) this.set(x, y, z, "minecraft:air");
     } else if (op.type === "spawn_armor_stand" || op.type === "spawn_display" || op.type === "spawn_item_frame" || op.type === "summon_mob") {
-      this.spawnEntity(sid, op.seq, op.type, p.pos);
+      const type = op.type === "summon_mob" ? (p.type ?? "minecraft:pig")
+        : op.type === "spawn_armor_stand" ? "minecraft:armor_stand"
+        : op.type === "spawn_item_frame" ? "minecraft:item_frame"
+        : `minecraft:${p.kind ?? "item"}_display`;
+      this.spawnEntity(sid, op.seq, type, p.pos);
     } else if (op.type === "session_end") {
       if (p.keep_blocks === false) this.entities.delete(sid);
       this.undoStacks.delete(sid);

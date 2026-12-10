@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 30 tools", () => { expect(TOOLS).toHaveLength(30); });
+  it("exposes exactly 33 tools", () => { expect(TOOLS).toHaveLength(33); });
   it("scan_region/get_block/verify_plan schemas validate plans", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const scan = getTool("scan_region");
@@ -22,6 +22,26 @@ describe("tool contracts", () => {
     expect((verify.input as any).safeParse({ session_id: sid, expected: { cells: [{ pos: [0,0,0], block: "stone" }] } }).success).toBe(false);
     expect((verify.input as any).safeParse({ session_id: sid, expected: { ops: [
       { op: "clone_region", src: { min: [0,0,0], max: [1,0,1] }, dst: [2,0,2] }] } }).success).toBe(false);
+  });
+  it("find_blocks/get_entities/get_biome schemas validate read-only map queries", () => {
+    const sid = "00000000-0000-4000-8000-000000000000";
+    const find = getTool("find_blocks");
+    expect(find.mutating).toBe(false);
+    expect((find.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] },
+      blocks: ["minecraft:stone", "minecraft:stone_bricks"] }).success).toBe(true);
+    expect((find.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] }, blocks: [] }).success).toBe(false);
+    expect((find.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] },
+      blocks: Array.from({ length: 17 }, () => "minecraft:stone") }).success).toBe(false);
+    expect((find.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] },
+      blocks: ["stone"] }).success).toBe(false);
+    const entities = getTool("get_entities");
+    expect(entities.mutating).toBe(false);
+    expect((entities.input as any).safeParse({ session_id: sid }).success).toBe(true);
+    expect((entities.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] } }).success).toBe(true);
+    const biome = getTool("get_biome");
+    expect(biome.mutating).toBe(false);
+    expect((biome.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] } }).success).toBe(true);
+    expect((biome.input as any).safeParse({ session_id: sid }).success).toBe(false);
   });
   it("apply_ops batches only world ops", async () => {
     const t = getTool("apply_ops");

@@ -168,6 +168,15 @@ TOOLS.push(
         z.array(z.discriminatedUnion("op", verifyVariants as any)).min(1).max(256),
       ]),
       box: box.optional() }) },
+  { name: "find_blocks", mutating: false,
+    description: "Read-only search: every position of 1..16 block ids inside a box of the session extent, returned as {positions:[{pos,id}], total, truncated} with at most 256 positions (total counts all matches). Text-only; use instead of step-by-step get_block sweeps.",
+    input: z.object({ session_id: sessionId, box, blocks: z.array(BLOCK_ID).min(1).max(16) }) },
+  { name: "get_entities", mutating: false,
+    description: "Read-only list of non-player entities (type, uuid, pos) inside the session extent, or inside box when given (max 256 rows; total/truncated flags). Use to check spawned decorations or mobs without screenshots.",
+    input: z.object({ session_id: sessionId, box: box.optional() }) },
+  { name: "get_biome", mutating: false,
+    description: "Read-only dominant biome of a box inside the session extent plus the top-3 biome counts, sampled per column at the box mid-Y. Returns {biome, counts:[{id,count}], sampled}.",
+    input: z.object({ session_id: sessionId, box }) },
 );
 
 export function getTool(name: string): ToolDef {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, AdapterCapabilities, BlockInfo, ExpectedCell, GetBlockResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -19,6 +19,10 @@ export type VerifyOutcome = {
   truncated: boolean;
   mismatched_total: number;
 };
+
+export type FindOutcome = { positions: FindPosition[]; total: number; truncated: boolean };
+export type EntitiesOutcome = { entities: EntityInfo[]; total: number; truncated: boolean };
+export type BiomeOutcome = { biome: string | null; counts: BiomeCount[]; sampled: number };
 
 type AdapterState = {
   ws: WebSocket;
@@ -42,6 +46,9 @@ export class AdapterHub {
   private pendingScans = new Map<string, { resolve: (result: ScanResult) => void; reject: (e: Error) => void }>();
   private pendingBlocks = new Map<string, { resolve: (block: BlockInfo | null) => void; reject: (e: Error) => void }>();
   private pendingVerifies = new Map<string, { resolve: (r: VerifyOutcome) => void; reject: (e: Error) => void }>();
+  private pendingFinds = new Map<string, { resolve: (r: FindOutcome) => void; reject: (e: Error) => void }>();
+  private pendingEntities = new Map<string, { resolve: (r: EntitiesOutcome) => void; reject: (e: Error) => void }>();
+  private pendingBiomes = new Map<string, { resolve: (r: BiomeOutcome) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
 
@@ -180,6 +187,54 @@ export class AdapterHub {
           mismatched_total: mismatchedTotal,
         });
       }
+      return;
+    }
+    if (msg.kind === "find_blocks_result") {
+      const res = msg as FindBlocksResultMsg;
+      const pending = this.pendingFinds.get(res.requestId);
+      if (pending) {
+        this.pendingFinds.delete(res.requestId);
+        if (res.error) {
+          pending.reject(Object.assign(new Error(res.error), { code: "adapter_unsupported" }));
+          return;
+        }
+        const positions = Array.isArray(res.positions) ? res.positions.slice(0, 256) : [];
+        const total = typeof res.total === "number" ? res.total : positions.length;
+        pending.resolve({ positions, total, truncated: !!res.truncated || total > positions.length });
+      }
+      return;
+    }
+    if (msg.kind === "get_entities_result") {
+      const res = msg as GetEntitiesResultMsg;
+      const pending = this.pendingEntities.get(res.requestId);
+      if (pending) {
+        this.pendingEntities.delete(res.requestId);
+        if (res.error) {
+          pending.reject(Object.assign(new Error(res.error), { code: "adapter_unsupported" }));
+          return;
+        }
+        const entities = Array.isArray(res.entities) ? res.entities.slice(0, 256) : [];
+        const total = typeof res.total === "number" ? res.total : entities.length;
+        pending.resolve({ entities, total, truncated: !!res.truncated || total > entities.length });
+      }
+      return;
+    }
+    if (msg.kind === "get_biome_result") {
+      const res = msg as GetBiomeResultMsg;
+      const pending = this.pendingBiomes.get(res.requestId);
+      if (pending) {
+        this.pendingBiomes.delete(res.requestId);
+        if (res.error) {
+          pending.reject(Object.assign(new Error(res.error), { code: "adapter_unsupported" }));
+          return;
+        }
+        const counts = Array.isArray(res.counts) ? res.counts.slice(0, 3) : [];
+        pending.resolve({
+          biome: typeof res.biome === "string" ? res.biome : null,
+          counts,
+          sampled: typeof res.sampled === "number" ? res.sampled : counts.reduce((n, c) => n + c.count, 0),
+        });
+      }
     }
   }
 
@@ -316,6 +371,60 @@ export class AdapterHub {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       this.send(st, { v: 1, kind: "request_verify_plan", sessionId, requestId, cells });
+    });
+  }
+
+  requestFindBlocks(adapterId: string, sessionId: string, box: { min: [number, number, number]; max: [number, number, number] },
+                    blocks: string[], timeoutMs = 10000): Promise<FindOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<FindOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingFinds.delete(requestId);
+        reject(new Error("find_blocks request timed out"));
+      }, timeoutMs);
+      this.pendingFinds.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_find_blocks", sessionId, requestId, box, blocks });
+    });
+  }
+
+  requestGetEntities(adapterId: string, sessionId: string, box: { min: [number, number, number]; max: [number, number, number] },
+                     timeoutMs = 5000): Promise<EntitiesOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<EntitiesOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingEntities.delete(requestId);
+        reject(new Error("get_entities request timed out"));
+      }, timeoutMs);
+      this.pendingEntities.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_get_entities", sessionId, requestId, box });
+    });
+  }
+
+  requestGetBiome(adapterId: string, sessionId: string, box: { min: [number, number, number]; max: [number, number, number] },
+                  timeoutMs = 10000): Promise<BiomeOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<BiomeOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingBiomes.delete(requestId);
+        reject(new Error("get_biome request timed out"));
+      }, timeoutMs);
+      this.pendingBiomes.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_get_biome", sessionId, requestId, box });
     });
   }
 

@@ -15,7 +15,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 26-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 27-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,
@@ -171,6 +171,7 @@ public final class ToolRouter {
                 case "list_templates" -> listTemplates();
                 case "compose_zone" -> composeZone(args);
                 case "apply_ops" -> applyOps(args);
+                case "plan_layout" -> planLayout(args);
                 case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last",
                      "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
                      "wall_run", "floor_slab"
@@ -494,6 +495,35 @@ public final class ToolRouter {
         out.put("remaining", 0);
         out.put("seq", first);
         out.put("seq_end", last);
+        return Result.ok(out);
+    }
+
+    /**
+     * plan_layout: compute a deterministic hotel plan server-side (dry run by
+     * default). apply=true pre-checks the session extent and journals the
+     * returned ops through the same path as apply_ops.
+     */
+    private Result planLayout(JsonNode a) {
+        ObjectNode plan = PlanLayout.build(a);
+        if (!plan.path("ok").asBoolean()) return Result.ok(plan);
+        if (!a.path("apply").asBoolean(false)) return Result.ok(plan);
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        JsonNode origin = a.path("origin");
+        JsonNode fp = a.path("footprint");
+        int height = a.path("floors").asInt(0) * a.path("floor_height").asInt(0)
+            + (a.path("roof").asBoolean(false) ? 1 : 0);
+        Bounds bb = new Bounds(origin.get(0).asInt(), origin.get(1).asInt(), origin.get(2).asInt(),
+            fp.path("dx").asInt(), height, fp.path("dz").asInt());
+        if (!sessions.contains(s, bb)) return Result.err("out_of_extent", "layout outside session extent");
+        ObjectNode batch = MAPPER.createObjectNode();
+        batch.put("session_id", s.id());
+        batch.set("ops", plan.get("ops"));
+        Result applied = applyOps(batch);
+        if (!applied.ok()) return applied;
+        ObjectNode out = plan.deepCopy();
+        out.set("applied", applied.body());
         return Result.ok(out);
     }
 

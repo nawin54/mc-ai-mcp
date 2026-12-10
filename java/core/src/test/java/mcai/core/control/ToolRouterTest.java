@@ -444,6 +444,193 @@ class ToolRouterTest {
     }
 
     @Test
+    void wallRunCompilesToOneFillBoxWithWindowAndDoorHoles() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"w\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":16,\"dy\":8,\"dz\":8}}").path("id").asText();
+        h.ok("wall_run", "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[9,64,0],\"axis\":\"x\","
+            + "\"height\":4,\"material\":\"minecraft:stone_bricks\",\"openings\":["
+            + "{\"offset\":2,\"width\":2,\"height\":2,\"type\":\"window\"},"
+            + "{\"offset\":6,\"width\":1,\"height\":2,\"type\":\"door\"}]}");
+        assertEquals(1, h.journal.depth(sid), "sugar must compile to exactly one base op");
+        OpJournal.JOp op = h.journal.queued(sid).get(0);
+        assertEquals("fill_box", op.type());
+        JsonNode p = op.payload();
+        assertEquals("minecraft:stone_bricks", p.path("block").asText());
+        assertEquals(0, p.path("box").path("min").get(0).asInt());
+        assertEquals(64, p.path("box").path("min").get(1).asInt());
+        assertEquals(0, p.path("box").path("min").get(2).asInt());
+        assertEquals(9, p.path("box").path("max").get(0).asInt());
+        assertEquals(67, p.path("box").path("max").get(1).asInt());
+        assertEquals(0, p.path("box").path("max").get(2).asInt(), "wall is one block thick");
+        JsonNode holes = p.path("holes");
+        assertEquals(2, holes.size());
+        assertEquals(2, holes.get(0).path("min").get(0).asInt());
+        assertEquals(65, holes.get(0).path("min").get(1).asInt(), "window starts one row above the base");
+        assertEquals(3, holes.get(0).path("max").get(0).asInt());
+        assertEquals(66, holes.get(0).path("max").get(1).asInt());
+        assertEquals(6, holes.get(1).path("min").get(0).asInt());
+        assertEquals(64, holes.get(1).path("min").get(1).asInt(), "door starts at the base row");
+        assertEquals(6, holes.get(1).path("max").get(0).asInt());
+        assertEquals(65, holes.get(1).path("max").get(1).asInt());
+        h.router.drain(sid);
+        assertEquals(1, h.applied.get());
+    }
+
+    @Test
+    void wallRunOnZAxisCompilesAndOffsetsCountFromFrom() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("z", 0);
+        h.ok("wall_run", "{\"session_id\":\"" + sid + "\",\"from\":[2,64,1],\"to\":[2,64,5],\"axis\":\"z\","
+            + "\"height\":3,\"material\":\"minecraft:stone_bricks\",\"openings\":["
+            + "{\"offset\":1,\"width\":1,\"height\":2,\"type\":\"door\"}]}");
+        JsonNode p = h.journal.queued(sid).get(0).payload();
+        assertEquals(2, p.path("box").path("min").get(0).asInt());
+        assertEquals(1, p.path("box").path("min").get(2).asInt());
+        assertEquals(2, p.path("box").path("max").get(0).asInt());
+        assertEquals(5, p.path("box").path("max").get(2).asInt());
+        assertEquals(66, p.path("box").path("max").get(1).asInt());
+        JsonNode hole = p.path("holes").get(0);
+        assertEquals(2, hole.path("min").get(0).asInt());
+        assertEquals(64, hole.path("min").get(1).asInt());
+        assertEquals(2, hole.path("min").get(2).asInt());
+        assertEquals(2, hole.path("max").get(2).asInt());
+        assertEquals(65, hole.path("max").get(1).asInt());
+    }
+
+    @Test
+    void wallRunValidationRejectsBadGeometry() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"w\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":16,\"dy\":8,\"dz\":8}}").path("id").asText();
+        assertEquals("schema", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"axis\":\"x\","
+                + "\"height\":4,\"material\":\"minecraft:stone_bricks\"}").code(), "missing to is rejected");
+        assertEquals("schema", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[9,64,2],\"axis\":\"x\","
+                + "\"height\":4,\"material\":\"minecraft:stone\"}").code(), "to off-axis rejected");
+        assertEquals("schema", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[9,65,0],\"axis\":\"x\","
+                + "\"height\":4,\"material\":\"minecraft:stone\"}").code(), "base y mismatch rejected");
+        assertEquals("schema", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[9,64,0],\"axis\":\"x\","
+                + "\"height\":4,\"material\":\"minecraft:stone\",\"openings\":["
+                + "{\"offset\":8,\"width\":3,\"height\":1,\"type\":\"door\"}]}").code(), "opening past the end rejected");
+        assertEquals("schema", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[9,64,0],\"axis\":\"x\","
+                + "\"height\":4,\"material\":\"minecraft:stone\",\"openings\":["
+                + "{\"offset\":0,\"width\":1,\"height\":4,\"type\":\"window\"}]}").code(), "window taller than the wall rejected");
+        assertEquals("schema", h.err("wall_run",
+            "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[9,64,0],\"axis\":\"x\","
+                + "\"height\":4,\"material\":\"minecraft:stone\",\"openings\":["
+                + "{\"offset\":0,\"width\":1,\"height\":5,\"type\":\"door\"}]}").code(), "door taller than the wall rejected");
+        assertEquals(0, h.journal.depth(sid), "rejected sugar ops never enqueue");
+    }
+
+    @Test
+    void floorSlabCompilesTopAtMinYThicknessDownward() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("f", 0);
+        h.ok("floor_slab", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[1,66,1],\"max\":[4,68,4]},"
+            + "\"material\":\"minecraft:smooth_stone\",\"thickness\":3}");
+        assertEquals(1, h.journal.depth(sid));
+        JsonNode p = h.journal.queued(sid).get(0).payload();
+        assertEquals("fill_box", h.journal.queued(sid).get(0).type());
+        assertEquals(1, p.path("box").path("min").get(0).asInt());
+        assertEquals(64, p.path("box").path("min").get(1).asInt(), "top layer at box.min.y, thickness downward");
+        assertEquals(1, p.path("box").path("min").get(2).asInt());
+        assertEquals(4, p.path("box").path("max").get(0).asInt());
+        assertEquals(66, p.path("box").path("max").get(1).asInt());
+        assertEquals(4, p.path("box").path("max").get(2).asInt());
+        assertFalse(p.has("holes"));
+        assertEquals("schema", h.err("floor_slab",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[1,66,1],\"max\":[4,68,4]},"
+                + "\"material\":\"minecraft:stone\",\"thickness\":17}").code(), "thickness 17 rejected");
+        assertEquals("schema", h.err("floor_slab",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[4,66,4],\"max\":[1,68,1]},"
+                + "\"material\":\"minecraft:stone\"}").code(), "inverted box rejected");
+        long depth = h.journal.depth(sid);
+        assertEquals(1, depth);
+    }
+
+    @Test
+    void fillBoxHolesAreValidatedAndCarried() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("h", 0);
+        h.ok("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[3,64,3]},"
+            + "\"block\":\"minecraft:stone\",\"holes\":[{\"min\":[1,64,1],\"max\":[2,64,2]}]}");
+        assertEquals(1, h.journal.depth(sid));
+        assertTrue(h.journal.queued(sid).get(0).payload().path("holes").isArray());
+        assertEquals("schema", h.err("fill_box",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[3,64,3]},"
+                + "\"block\":\"minecraft:stone\",\"holes\":[{\"min\":[3,64,3],\"max\":[4,64,4]}]}").code(),
+            "hole outside the fill box rejected");
+        assertEquals("schema", h.err("fill_box",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[3,64,3]},"
+                + "\"block\":\"minecraft:stone\",\"holes\":[]}").code(), "empty holes array rejected");
+        assertEquals("schema", h.err("fill_box",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[3,64,3]},"
+                + "\"block\":\"minecraft:stone\",\"holes\":[{\"min\":[2,64,2],\"max\":[1,64,1]}]}").code(),
+            "inverted hole rejected");
+    }
+
+    @Test
+    void sugarChunksClipHolesPerChunk() throws Exception {
+        Harness h = new Harness(2, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.ok("session_start", "{\"name\":\"wbig\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":64,\"dz\":64}}").path("id").asText();
+        JsonNode body = h.ok("wall_run", "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[63,64,0],"
+            + "\"axis\":\"x\",\"height\":40,\"material\":\"minecraft:stone_bricks\",\"openings\":["
+            + "{\"offset\":48,\"width\":6,\"height\":2,\"type\":\"window\"}]}");
+        assertEquals(2, body.path("chunks").asInt(), "64x40 wall splits into 2 bounded chunks");
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals(2, ops.size());
+        JsonNode firstHole = ops.get(0).payload().path("holes").get(0);
+        JsonNode lastHole = ops.get(1).payload().path("holes").get(0);
+        assertTrue(ops.get(0).payload().path("holes").isArray());
+        assertTrue(ops.get(1).payload().path("holes").isArray());
+        assertEquals(48, firstHole.path("min").get(0).asInt());
+        assertEquals(50, firstHole.path("max").get(0).asInt(), "hole clipped to the first chunk");
+        assertEquals(51, lastHole.path("min").get(0).asInt(), "hole clipped to the second chunk");
+        assertEquals(53, lastHole.path("max").get(0).asInt());
+        assertEquals(65, firstHole.path("min").get(1).asInt());
+        assertEquals(66, lastHole.path("max").get(1).asInt());
+        for (OpJournal.JOp op : ops) {
+            assertEquals("fill_box", op.type());
+            JsonNode b = op.payload().path("box");
+            long vol = (long) (b.path("max").get(0).asInt() - b.path("min").get(0).asInt() + 1)
+                * (b.path("max").get(1).asInt() - b.path("min").get(1).asInt() + 1)
+                * (b.path("max").get(2).asInt() - b.path("min").get(2).asInt() + 1);
+            assertTrue(vol <= ToolRouter.CHUNK_BLOCKS, "chunk volume " + vol);
+        }
+    }
+
+    @Test
+    void applyOpsAcceptsSugarAndHolesAndStopsAtBadHole() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"batch\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":16,\"dy\":8,\"dz\":16}}").path("id").asText();
+        JsonNode body = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"wall_run\",\"from\":[0,64,0],\"to\":[3,64,0],\"axis\":\"x\",\"height\":3,"
+            + "\"material\":\"minecraft:stone_bricks\",\"openings\":[{\"offset\":1,\"width\":1,\"height\":2,\"type\":\"door\"}]},"
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,4],\"max\":[3,64,7]},\"block\":\"minecraft:stone\","
+            + "\"holes\":[{\"min\":[1,64,5],\"max\":[2,64,6]}]},"
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,8],\"max\":[3,64,9]},\"block\":\"minecraft:stone\","
+            + "\"holes\":[{\"min\":[9,64,9],\"max\":[10,64,10]}]},"
+            + "{\"op\":\"set_block\",\"pos\":[1,64,1],\"block\":\"minecraft:dirt\"}]}");
+        assertEquals(2, body.path("executed").asInt());
+        assertEquals(2, body.path("error_index").asInt());
+        assertEquals("schema", body.path("code").asText());
+        assertEquals(1, body.path("remaining").asInt());
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals(2, ops.size());
+        assertEquals("fill_box", ops.get(0).type());
+        assertEquals("fill_box", ops.get(1).type());
+        assertTrue(ops.get(0).payload().path("holes").isArray(), "wall sugar carries door holes");
+        assertTrue(ops.get(1).payload().path("holes").isArray());
+    }
+
+    @Test
     void sessionEndDispatchesSessionEndOpAndAdvertisesCaps() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

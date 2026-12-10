@@ -116,24 +116,66 @@ public final class OpExecutor {
         int minX = min.get(0).asInt();
         int minY = min.get(1).asInt();
         int minZ = min.get(2).asInt();
-        int dx = max.get(0).asInt() - minX + 1;
-        int dy = max.get(1).asInt() - minY + 1;
-        int dz = max.get(2).asInt() - minZ + 1;
+        int maxX = max.get(0).asInt();
+        int maxY = max.get(1).asInt();
+        int maxZ = max.get(2).asInt();
+        int dx = maxX - minX + 1;
+        int dy = maxY - minY + 1;
+        int dz = maxZ - minZ + 1;
         Map<String, String> states = statesOf(p.path("states"));
         if (states != null && !world.supportsBlockStates()) return Outcome.rejected("block_states_unsupported");
+        List<int[]> holes = holesOf(p);
         byte[] before = world.snapshot(minX, minY, minZ, dx, dy, dz);
-        WorldOps.BlockWrite write = states == null
-            ? WorldOps.BlockWrite.of(world.fillBox(
-                minX, minY, minZ,
-                max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
-                p.path("block").asText()) > 0)
-            : world.fillBoxWithStates(
-                minX, minY, minZ,
-                max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
-                p.path("block").asText(), states);
+        WorldOps.BlockWrite write;
+        if (holes == null) {
+            write = states == null
+                ? WorldOps.BlockWrite.of(world.fillBox(minX, minY, minZ, maxX, maxY, maxZ, p.path("block").asText()) > 0)
+                : world.fillBoxWithStates(minX, minY, minZ, maxX, maxY, maxZ, p.path("block").asText(), states);
+        } else {
+            // Mask fill: same per-block membership test as replace_blocks, skipping hole boxes.
+            String block = p.path("block").asText();
+            int filled = 0;
+            int ignored = 0;
+            for (int x = minX; x <= maxX; x++) {
+                for (int y = minY; y <= maxY; y++) {
+                    for (int z = minZ; z <= maxZ; z++) {
+                        if (inHoles(x, y, z, holes)) continue;
+                        WorldOps.BlockWrite w = states == null
+                            ? WorldOps.BlockWrite.of(world.setBlock(x, y, z, block))
+                            : world.setBlockWithStates(x, y, z, block, states);
+                        if (w.ok()) filled++;
+                        ignored = Math.max(ignored, w.ignoredStates());
+                    }
+                }
+            }
+            if (filled == 0) return Outcome.rejected("empty_fill");
+            write = new WorldOps.BlockWrite(true, ignored);
+        }
         if (!write.ok()) return Outcome.rejected("write_failed");
         snapshots.push(new SnapshotRing.Snap(seq, "fill_box", minX, minY, minZ, before));
         return warn(write);
+    }
+
+    /** Hole boxes as {minX,minY,minZ,maxX,maxY,maxZ}; null when the payload has no holes. */
+    private static List<int[]> holesOf(JsonNode p) {
+        JsonNode node = p.path("holes");
+        if (node.isMissingNode() || node.isNull() || !node.isArray()) return null;
+        List<int[]> out = new ArrayList<>();
+        for (JsonNode h : node) {
+            JsonNode mn = h.path("min");
+            JsonNode mx = h.path("max");
+            if (!mn.isArray() || mn.size() != 3 || !mx.isArray() || mx.size() != 3) continue;
+            out.add(new int[]{mn.get(0).asInt(), mn.get(1).asInt(), mn.get(2).asInt(),
+                mx.get(0).asInt(), mx.get(1).asInt(), mx.get(2).asInt()});
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    private static boolean inHoles(int x, int y, int z, List<int[]> holes) {
+        for (int[] h : holes) {
+            if (x >= h[0] && x <= h[3] && y >= h[1] && y <= h[4] && z >= h[2] && z <= h[5]) return true;
+        }
+        return false;
     }
 
     /** Mask replacement: only blocks whose type id is in {@code from} become {@code to}. */

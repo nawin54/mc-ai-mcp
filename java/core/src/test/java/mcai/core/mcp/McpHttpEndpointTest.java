@@ -66,17 +66,23 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(24, tools.size());
+        assertEquals(26, tools.size());
         boolean hasBulk = false;
         boolean hasApplyOps = false;
+        boolean hasSugar = false;
+        boolean hasSlab = false;
         for (JsonNode t : tools) {
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
                 hasBulk = true;
             }
             if ("apply_ops".equals(t.path("name").asText())) hasApplyOps = true;
+            if ("wall_run".equals(t.path("name").asText())) hasSugar = true;
+            if ("floor_slab".equals(t.path("name").asText())) hasSlab = true;
         }
         assertTrue(hasBulk);
         assertTrue(hasApplyOps);
+        assertTrue(hasSugar);
+        assertTrue(hasSlab);
     }
 
     @Test

@@ -46,10 +46,10 @@ public final class FabricCommands {
                     .executes(ctx -> deny(ctx, "list", null))
                     .then(literal("list").executes(ctx -> deny(ctx, "list", null)))
                     .then(literal("add")
-                        .then(argument("id", StringArgumentType.word())
+                        .then(argument("id", StringArgumentType.greedyString())
                             .executes(ctx -> deny(ctx, "add", StringArgumentType.getString(ctx, "id")))))
                     .then(literal("remove")
-                        .then(argument("id", StringArgumentType.word())
+                        .then(argument("id", StringArgumentType.greedyString())
                             .suggests((c2, b) -> {
                                 for (String id : mod.deniedBlocks()) b.suggest(id);
                                 return b.buildFuture();

@@ -5,11 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Shared deep-read algorithms for scan_region/get_block/verify_plan. The source
@@ -18,6 +21,12 @@ import java.util.Map;
  */
 public final class DeepRead {
     public static final int MISMATCH_LIMIT = 10;
+    /** find_blocks position cap per call. */
+    public static final int FIND_LIMIT = 256;
+    /** get_entities row cap per call. */
+    public static final int ENTITY_LIMIT = 256;
+    /** get_biome reply carries the top-N biome counts. */
+    public static final int BIOME_TOP = 3;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private DeepRead() {}
@@ -26,6 +35,9 @@ public final class DeepRead {
     public interface Source {
         String blockStringAt(int x, int y, int z);
     }
+
+    /** One non-player entity row for get_entities replies. */
+    public record EntityRow(String type, String uuid, int x, int y, int z) {}
 
     public static ObjectNode scan(Source src, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                                   boolean palette, boolean height) {
@@ -135,6 +147,74 @@ public final class DeepRead {
         out.set("mismatches", mismatches);
         out.put("truncated", mismatchedTotal > mismatches.size());
         out.put("mismatched_total", mismatchedTotal);
+        return out;
+    }
+
+    /** Matching positions of the requested ids (exact id, states ignored), capped at FIND_LIMIT. */
+    public static ObjectNode find(Source src, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                  Collection<String> ids) {
+        Set<String> wanted = new HashSet<>();
+        for (String id : ids) wanted.add(idOf(id));
+        ArrayNode positions = MAPPER.createArrayNode();
+        int total = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    String id = idOf(src.blockStringAt(x, y, z));
+                    if (!wanted.contains(id)) continue;
+                    total++;
+                    if (positions.size() < FIND_LIMIT) {
+                        ObjectNode entry = positions.addObject();
+                        ArrayNode pos = entry.putArray("pos");
+                        pos.add(x).add(y).add(z);
+                        entry.put("id", id);
+                    }
+                }
+            }
+        }
+        ObjectNode out = MAPPER.createObjectNode();
+        out.set("positions", positions);
+        out.put("total", total);
+        out.put("truncated", total > positions.size());
+        return out;
+    }
+
+    /** get_entities reply from rows already capped, plus the true match total. */
+    public static ObjectNode entitiesReply(List<EntityRow> rows, int total) {
+        ArrayNode arr = MAPPER.createArrayNode();
+        for (EntityRow row : rows) {
+            ObjectNode e = arr.addObject();
+            e.put("type", row.type());
+            e.put("uuid", row.uuid());
+            ArrayNode pos = e.putArray("pos");
+            pos.add(row.x()).add(row.y()).add(row.z());
+        }
+        ObjectNode out = MAPPER.createObjectNode();
+        out.set("entities", arr);
+        out.put("total", total);
+        out.put("truncated", total > rows.size());
+        return out;
+    }
+
+    /** get_biome reply: dominant biome plus the top-3 counts and the sample size. */
+    public static ObjectNode biomeReply(Map<String, Integer> counts) {
+        List<Map.Entry<String, Integer>> entries = new ArrayList<>(counts.entrySet());
+        entries.sort(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+            .thenComparing(Map.Entry::getKey));
+        ObjectNode out = MAPPER.createObjectNode();
+        if (entries.isEmpty()) out.putNull("biome");
+        else out.put("biome", entries.get(0).getKey());
+        ArrayNode arr = out.putArray("counts");
+        int sampled = 0;
+        for (Map.Entry<String, Integer> e : entries) {
+            sampled += e.getValue();
+            if (arr.size() < BIOME_TOP) {
+                ObjectNode c = arr.addObject();
+                c.put("id", e.getKey());
+                c.put("count", e.getValue());
+            }
+        }
+        out.put("sampled", sampled);
         return out;
     }
 

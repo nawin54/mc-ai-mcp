@@ -55,7 +55,10 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("plan_layout", "SERVER-SIDE PLANNER. Compute every coordinate for a multi-floor hotel block (corridor along X, two room rows, perimeter windows, ground door, corner columns, optional stair core) from compact params. Returns {ok, ops, summary{rooms_per_floor,total_rooms,ops_count,blocks_estimate}} WITHOUT executing; ops are fill_box/wall_run/floor_slab ready for apply_ops. Fit failures return {ok:false, code:'fit', error, suggestions}. apply=true enqueues via apply_ops (requires session_id). Deterministic, no LLM."),
         Map.entry("scan_region", "Read-only compact scan of a box inside the session extent: top-12 palette (id+count), min/max top height, water/lava flags. detail=palette|height|both (default both). Text-only."),
         Map.entry("get_block", "Read one block inside the session extent: namespaced id plus block state properties. block=null for air."),
-        Map.entry("verify_plan", "Read-only PASS/FAIL check of built blocks vs expected ops (set_block/fill_box/wall_run/floor_slab) or cells, optional box. Compares ids (states ignored); returns at most 10 mismatches.")
+        Map.entry("verify_plan", "Read-only PASS/FAIL check of built blocks vs expected ops (set_block/fill_box/wall_run/floor_slab) or cells, optional box. Compares ids (states ignored); returns at most 10 mismatches."),
+        Map.entry("find_blocks", "Read-only search: every position of 1..16 block ids inside a box of the session extent, as {positions:[{pos,id}], total, truncated} with at most 256 positions. Text-only."),
+        Map.entry("get_entities", "Read-only list of non-player entities (type, uuid, pos) inside the session extent or box; at most 256 rows with total/truncated flags."),
+        Map.entry("get_biome", "Read-only dominant biome of a box inside the session extent plus top-3 biome counts, sampled per column at the box mid-Y.")
     );
 
     private final HttpServer server;

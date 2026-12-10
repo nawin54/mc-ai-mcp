@@ -91,7 +91,7 @@ export class MockAdapter {
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true },
     }));
   }
 
@@ -135,11 +135,114 @@ export class MockAdapter {
       }));
       return;
     }
+    if (msg.kind === "request_scan_region") {
+      const m: any = msg;
+      const b = m.box ?? {};
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "scan_region_result", requestId: m.requestId,
+        result: this.scanRegion(b.min, b.max, !!m.palette, !!m.height),
+      }));
+      return;
+    }
+    if (msg.kind === "request_get_block") {
+      const m: any = msg;
+      const p = m.pos ?? [];
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "get_block_result", requestId: m.requestId,
+        block: this.blockInfo(this.world.get(key(p[0], p[1], p[2]))),
+      }));
+      return;
+    }
+    if (msg.kind === "request_verify_plan") {
+      const m: any = msg;
+      this.ws?.send(JSON.stringify({ v: 1, kind: "verify_plan_result", requestId: m.requestId, ...this.verifyPlan(m.cells ?? []) }));
+      return;
+    }
     if (msg.kind === "control") {
       if (msg.action === "pause") this.paused.add(msg.sessionId);
       else if (msg.action === "resume") this.paused.delete(msg.sessionId);
       else if (msg.action === "cancel") this.paused.delete(msg.sessionId);
     }
+  }
+
+  private blockInfo(raw: string | undefined): { id: string; states?: Record<string, string> } | null {
+    if (!raw) return null;
+    const i = raw.indexOf("[");
+    if (i < 0) return { id: raw };
+    const id = raw.slice(0, i);
+    const states: Record<string, string> = {};
+    for (const pair of raw.slice(i + 1, raw.lastIndexOf("]")).split(",")) {
+      const eq = pair.indexOf("=");
+      if (eq > 0) states[pair.slice(0, eq)] = pair.slice(eq + 1);
+    }
+    return { id, states };
+  }
+
+  private scanRegion(min: number[], max: number[], palette: boolean, height: boolean): any {
+    const [x0, y0, z0] = [min[0] | 0, min[1] | 0, min[2] | 0];
+    const [x1, y1, z1] = [max[0] | 0, max[1] | 0, max[2] | 0];
+    const counts = new Map<string, number>();
+    let minY: number | null = null;
+    let maxY: number | null = null;
+    let water = false;
+    let lava = false;
+    const isAir = (id: string) => id === "minecraft:air" || id.endsWith("_air");
+    for (let x = x0; x <= x1; x++)
+      for (let z = z0; z <= z1; z++) {
+        let top: number | null = null;
+        for (let y = y1; y >= y0; y--) {
+          const raw = this.world.get(key(x, y, z));
+          if (!raw) continue;
+          const info = typeOf(raw);
+          if (palette) counts.set(info, (counts.get(info) ?? 0) + 1);
+          if (palette) {
+            if (info.includes("water")) water = true;
+            if (info.includes("lava")) lava = true;
+          }
+          if (top === null && !isAir(info)) {
+            top = y;
+            if (!palette) {
+              if (info.includes("water")) water = true;
+              if (info.includes("lava")) lava = true;
+            }
+          }
+          if (!palette && top !== null) break;
+        }
+        if (top !== null) {
+          minY = minY === null ? top : Math.min(minY, top);
+          maxY = maxY === null ? top : Math.max(maxY, top);
+        }
+      }
+    const out: any = {};
+    if (palette) {
+      out.palette = [...counts.entries()]
+        .map(([id, count]) => ({ id, count }))
+        .sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
+        .slice(0, 12);
+    }
+    if (height) {
+      out.min_y = minY;
+      out.max_y = maxY;
+    }
+    out.water = water;
+    out.lava = lava;
+    out.cells = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    return out;
+  }
+
+  private verifyPlan(cells: Array<{ pos: number[]; block: string }>): any {
+    let mismatchedTotal = 0;
+    const mismatches: any[] = [];
+    for (const c of cells) {
+      const p = c.pos ?? [];
+      const expected = typeOf(String(c.block ?? ""));
+      const actual = typeOf(this.world.get(key(p[0], p[1], p[2])) ?? "minecraft:air");
+      if (expected !== actual) {
+        mismatchedTotal++;
+        if (mismatches.length < 10) mismatches.push({ pos: p, expected, actual });
+      }
+    }
+    return { pass: mismatchedTotal === 0, checked: cells.length, mismatches, truncated: mismatchedTotal > mismatches.length, mismatched_total: mismatchedTotal };
   }
 
   private regionOf(ops: Op[]): Box {

@@ -140,6 +140,35 @@ TOOLS.push({ name: "plan_layout", mutating: true,
     roof: z.boolean().optional(),
     apply: z.boolean().optional() }) });
 
+/** Ops verify_plan can expand into expected cells (replace/clone/template/clear depend on live state). */
+export const VERIFY_OP_TOOLS = ["set_block", "fill_box", "wall_run", "floor_slab"] as const;
+
+const verifyVariants = VERIFY_OP_TOOLS.map((name) => {
+  const def = TOOLS.find((t) => t.name === name)!;
+  const { session_id: _omit, ...args } = (def.input as z.ZodObject<any>).shape;
+  return z.object({ op: z.literal(name), ...args });
+});
+
+const planCell = z.object({ pos, block: BLOCK_ID, states: states.optional() });
+const VERIFY_MAX_CELLS = 262_144;
+
+TOOLS.push(
+  { name: "scan_region", mutating: false,
+    description: "Read-only compact scan of a box inside the session extent: top-12 block palette (id+count), min/max top height and water/lava flags. detail=palette|height|both (default both). Text-only; use instead of screenshots to inspect large builds.",
+    input: z.object({ session_id: sessionId, box, detail: z.enum(["palette","height","both"]).optional() }) },
+  { name: "get_block", mutating: false,
+    description: "Read one block inside the session extent: namespaced id plus its block state properties (e.g. {id:\"minecraft:oak_stairs\",states:{facing:\"east\"}}). Returns block=null for air. Read-only, no image.",
+    input: z.object({ session_id: sessionId, pos }) },
+  { name: "verify_plan", mutating: false,
+    description: "Read-only PASS/FAIL check that blocks inside the session extent match an expected plan: {ops:[set_block|fill_box|wall_run|floor_slab]} (expanded server-side, overlap = last wins) or {cells:[{pos,block}]}, optionally limited to box. Compares block ids (states ignored) and returns at most 10 mismatches (pos/expected/actual); compact reply <=2KB.",
+    input: z.object({ session_id: sessionId,
+      expected: z.union([
+        z.object({ ops: z.array(z.discriminatedUnion("op", verifyVariants as any)).min(1).max(256) }),
+        z.object({ cells: z.array(planCell).min(1).max(VERIFY_MAX_CELLS) }),
+        z.array(z.discriminatedUnion("op", verifyVariants as any)).min(1).max(256),
+      ]),
+      box: box.optional() }) },
+);
 
 export function getTool(name: string): ToolDef {
   const t = TOOLS.find((x) => x.name === name);

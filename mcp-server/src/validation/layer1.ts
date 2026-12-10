@@ -18,6 +18,11 @@ export type AdapterHubLike = {
   requestPlayers(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown[]>;
   requestWorld(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown>;
   requestRegistry?(adapterId: string, req: RegistryRequest, timeoutMs?: number): Promise<RegistryPage>;
+  requestScanRegion?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
+    detail: { palette: boolean; height: boolean }, timeoutMs?: number): Promise<any>;
+  requestGetBlock?(adapterId: string, sessionId: string, pos: [number, number, number], timeoutMs?: number): Promise<any>;
+  requestVerifyPlan?(adapterId: string, sessionId: string, cells: Array<{ pos: [number, number, number]; block: string }>,
+    timeoutMs?: number): Promise<any>;
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
@@ -91,6 +96,20 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
       const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
       if (n > ctx.config.bulkOpsPerCall) return { ok: false, error: "op too large; split the call", code: "op_too_large" };
     }
+  }
+  if (tool === "scan_region") {
+    const b = v.box;
+    if (!ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
+    const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
+    if (n > 1_048_576) return { ok: false, error: "scan box too large; split the region", code: "op_too_large" };
+  }
+  if (tool === "get_block") {
+    if (!ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {
+      return { ok: false, error: "pos outside session extent", code: "out_of_extent" };
+    }
+  }
+  if (tool === "verify_plan" && v.box && !ctx.sessions.contains(s, v.box)) {
+    return { ok: false, error: "box outside session extent", code: "out_of_extent" };
   }
   if (tool === "save_template") {
     const b = v.region;

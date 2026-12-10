@@ -21,7 +21,7 @@ type RunningServer = {
 };
 
 export function createMcpServer(ctx: Parameters<typeof handleTool>[2], auditWho?: () => string): McpServer {
-  const server = new McpServer({ name: "mc-ai-mcp", version: "0.12.1" });
+  const server = new McpServer({ name: "mc-ai-mcp", version: "0.13.0" });
   const toolCtx = auditWho ? { ...ctx, auditWho } : ctx;
   for (const def of TOOLS) {
     server.registerTool(

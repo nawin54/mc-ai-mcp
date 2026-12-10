@@ -3,7 +3,7 @@ plugins {
     id("net.fabricmc.fabric-loom") version "1.19.7"
 }
 
-version = "0.12.1"
+version = "0.13.0"
 
 repositories {
     mavenCentral()

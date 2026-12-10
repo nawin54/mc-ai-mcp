@@ -4,29 +4,55 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import mcai.core.TemplateCodec;
 
 /**
  * Applies queued ops to a world. Snapshots are taken before the first write
  * of each op so undo_last can restore the previous blocks (ring buffer).
+ * Spawned decoration entities are tracked per session so undo_last and
+ * session_end(keep_blocks=false) can despawn them.
  */
 public final class OpExecutor {
     public record Outcome(boolean ok, String reason) {
         public static Outcome applied() { return new Outcome(true, null); }
+        public static Outcome applied(String warn) { return new Outcome(true, warn); }
         public static Outcome rejected(String reason) { return new Outcome(false, reason); }
     }
+
+    /** Default entity budget per session. */
+    public static final int DEFAULT_ENTITY_MAX = 512;
+
+    private record EntityRec(long seq, String ref, String type) {}
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private final WorldOps world;
     private final SnapshotRing snapshots;
     private final TemplateStore templates;
+    private final int entityMax;
+    private final Map<String, List<EntityRec>> entities = new HashMap<>();
 
     public OpExecutor(WorldOps world, SnapshotRing snapshots, TemplateStore templates) {
+        this(world, snapshots, templates, DEFAULT_ENTITY_MAX);
+    }
+
+    public OpExecutor(WorldOps world, SnapshotRing snapshots, TemplateStore templates, int entityMax) {
         this.world = world;
         this.snapshots = snapshots;
         this.templates = templates;
+        this.entityMax = entityMax;
+    }
+
+    /** Live spawned-entity count for one session (0 when unknown). */
+    public int entityCount(String sessionId) {
+        List<EntityRec> list = entities.get(sessionId);
+        return list == null ? 0 : list.size();
     }
 
     /** @param op dispatch frame op: {seq, type, payload:{...tool args}} */
@@ -44,6 +70,8 @@ public final class OpExecutor {
                 case "paste_template" -> pasteTemplate(seq, p);
                 case "clear_foundation" -> clearFoundation(seq, p);
                 case "undo_last" -> undoLast(p);
+                case "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob" -> spawnEntity(seq, type, p);
+                case "session_end" -> sessionEnd(p);
                 default -> Outcome.rejected("unsupported_op");
             };
         } catch (RuntimeException e) {
@@ -60,15 +88,21 @@ public final class OpExecutor {
         int dx = max.get(0).asInt() - minX + 1;
         int dy = max.get(1).asInt() - minY + 1;
         int dz = max.get(2).asInt() - minZ + 1;
+        Map<String, String> states = statesOf(p.path("states"));
+        if (states != null && !world.supportsBlockStates()) return Outcome.rejected("block_states_unsupported");
         byte[] before = world.snapshot(minX, minY, minZ, dx, dy, dz);
-        int placed = world.fillBox(
-            minX, minY, minZ,
-            max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
-            p.path("block").asText());
-        if (placed > 0) {
-            snapshots.push(new SnapshotRing.Snap(seq, "fill_box", minX, minY, minZ, before));
-        }
-        return placed > 0 ? Outcome.applied() : Outcome.rejected("write_failed");
+        WorldOps.BlockWrite write = states == null
+            ? WorldOps.BlockWrite.of(world.fillBox(
+                minX, minY, minZ,
+                max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
+                p.path("block").asText()) > 0)
+            : world.fillBoxWithStates(
+                minX, minY, minZ,
+                max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
+                p.path("block").asText(), states);
+        if (!write.ok()) return Outcome.rejected("write_failed");
+        snapshots.push(new SnapshotRing.Snap(seq, "fill_box", minX, minY, minZ, before));
+        return warn(write);
     }
 
     /** Mask replacement: only blocks whose type id is in {@code from} become {@code to}. */
@@ -89,22 +123,29 @@ public final class OpExecutor {
             from.add(fromNode.asText());
         }
         String to = p.path("to").asText();
+        Map<String, String> toStates = statesOf(p.path("to_states"));
+        if (toStates != null && !world.supportsBlockStates()) return Outcome.rejected("block_states_unsupported");
         byte[] before = world.snapshot(minX, minY, minZ, maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1);
         int matched = 0;
         int changed = 0;
+        int ignored = 0;
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     if (!from.contains(world.blockAt(x, y, z))) continue;
                     matched++;
-                    if (world.setBlock(x, y, z, to)) changed++;
+                    WorldOps.BlockWrite w = toStates == null
+                        ? WorldOps.BlockWrite.of(world.setBlock(x, y, z, to))
+                        : world.setBlockWithStates(x, y, z, to, toStates);
+                    if (w.ok()) changed++;
+                    ignored = Math.max(ignored, w.ignoredStates());
                 }
             }
         }
         if (matched == 0) return Outcome.applied();
         if (changed == 0) return Outcome.rejected("write_failed");
         snapshots.push(new SnapshotRing.Snap(seq, "replace_blocks", minX, minY, minZ, before));
-        return Outcome.applied();
+        return ignored > 0 ? Outcome.applied("states_ignored:" + ignored) : Outcome.applied();
     }
 
     private Outcome setBlock(long seq, JsonNode p) {
@@ -112,10 +153,15 @@ public final class OpExecutor {
         int x = pos.get(0).asInt();
         int y = pos.get(1).asInt();
         int z = pos.get(2).asInt();
+        Map<String, String> states = statesOf(p.path("states"));
+        if (states != null && !world.supportsBlockStates()) return Outcome.rejected("block_states_unsupported");
         byte[] before = world.snapshot(x, y, z, 1, 1, 1);
-        boolean ok = world.setBlock(x, y, z, p.path("block").asText());
-        if (ok) snapshots.push(new SnapshotRing.Snap(seq, "set_block", x, y, z, before));
-        return ok ? Outcome.applied() : Outcome.rejected("write_failed");
+        WorldOps.BlockWrite write = states == null
+            ? WorldOps.BlockWrite.of(world.setBlock(x, y, z, p.path("block").asText()))
+            : world.setBlockWithStates(x, y, z, p.path("block").asText(), states);
+        if (!write.ok()) return Outcome.rejected("write_failed");
+        snapshots.push(new SnapshotRing.Snap(seq, "set_block", x, y, z, before));
+        return warn(write);
     }
 
     private Outcome cloneRegion(long seq, JsonNode p) {
@@ -226,12 +272,66 @@ public final class OpExecutor {
         int count = Math.max(1, Math.min(64, p.path("ops").asInt(1)));
         int reverted = 0;
         for (int i = 0; i < count; i++) {
-            var snap = snapshots.latest();
+            var snap = snapshots.pop();
             if (snap.isEmpty()) break;
             SnapshotRing.Snap s = snap.get();
-            world.restore(s.data(), s.minX(), s.minY(), s.minZ());
+            if (s.region().startsWith("entity")) {
+                String ref = new String(s.data(), StandardCharsets.UTF_8);
+                world.removeEntity(ref);
+                removeEntityRec(ref);
+            } else {
+                world.restore(s.data(), s.minX(), s.minY(), s.minZ());
+            }
             reverted++;
         }
         return reverted > 0 ? Outcome.applied() : Outcome.rejected("nothing_to_undo");
+    }
+
+    private Outcome spawnEntity(long seq, String type, JsonNode p) {
+        String sid = p.path("session_id").asText("");
+        JsonNode pos = p.path("pos");
+        if (!pos.isArray() || pos.size() != 3) return Outcome.rejected("bad_pos");
+        int x = pos.get(0).asInt();
+        int y = pos.get(1).asInt();
+        int z = pos.get(2).asInt();
+        List<EntityRec> list = entities.computeIfAbsent(sid, k -> new ArrayList<>());
+        if (list.size() >= entityMax) return Outcome.rejected("entity_limit");
+        String ref = world.spawnEntity(type, x, y, z, p);
+        if (ref == null) {
+            return Outcome.rejected(type.equals("spawn_display") ? "display_unsupported" : "entity_decor_unsupported");
+        }
+        list.add(new EntityRec(seq, ref, type));
+        snapshots.push(new SnapshotRing.Snap(seq, "entity:" + type, x, y, z, ref.getBytes(StandardCharsets.UTF_8)));
+        return Outcome.applied();
+    }
+
+    private Outcome sessionEnd(JsonNode p) {
+        String sid = p.path("session_id").asText("");
+        List<EntityRec> list = entities.remove(sid);
+        if (list != null && !p.path("keep_blocks").asBoolean(true)) {
+            for (EntityRec rec : list) world.removeEntity(rec.ref());
+        }
+        return Outcome.applied();
+    }
+
+    private void removeEntityRec(String ref) {
+        for (Map.Entry<String, List<EntityRec>> e : entities.entrySet()) {
+            e.getValue().removeIf(rec -> rec.ref().equals(ref));
+        }
+    }
+
+    private static Outcome warn(WorldOps.BlockWrite write) {
+        return write.ignoredStates() > 0 ? Outcome.applied("states_ignored:" + write.ignoredStates()) : Outcome.applied();
+    }
+
+    /** Payload states map (stringified) or null when absent/empty. */
+    private static Map<String, String> statesOf(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull() || !node.isObject() || node.isEmpty()) return null;
+        Map<String, String> out = new HashMap<>();
+        node.fields().forEachRemaining(e -> {
+            JsonNode v = e.getValue();
+            out.put(e.getKey(), v.isTextual() ? v.asText() : v.asText());
+        });
+        return out;
     }
 }

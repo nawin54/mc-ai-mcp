@@ -311,4 +311,39 @@ class ToolRouterTest {
             + "\"box\":{\"min\":[0,64,0],\"max\":[7,67,7]},\"block\":\"minecraft:stone\"}");
         assertEquals("op_too_large", r.code());
     }
+
+    @Test
+    void spawnToolsRouteAndValidate() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode spawn = h.ok("spawn_armor_stand", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],\"pose\":\"sitting\"}");
+        assertTrue(spawn.path("ticket_id").asText().startsWith(sid));
+        assertEquals("out_of_extent", h.err("spawn_armor_stand",
+            "{\"session_id\":\"" + sid + "\",\"pos\":[99,64,1]}").code());
+        assertEquals("schema", h.err("spawn_display",
+            "{\"session_id\":\"" + sid + "\",\"kind\":\"text\",\"pos\":[1,64,1]}").code());
+        assertEquals("schema", h.err("summon_mob",
+            "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1]}").code());
+        h.ok("spawn_display", "{\"session_id\":\"" + sid + "\",\"kind\":\"text\",\"text\":\"hi\",\"pos\":[1,64,1]}");
+        h.ok("spawn_item_frame", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],\"facing\":\"north\"}");
+        h.ok("summon_mob", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],\"type\":\"minecraft:pig\",\"name\":\"Piggy\"}");
+        h.router.drain(sid);
+        assertEquals(4, h.applied.get());
+    }
+
+    @Test
+    void sessionEndDispatchesSessionEndOpAndAdvertisesCaps() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        h.router.setCapabilities(true, true);
+        JsonNode s2 = h.ok("session_start", "{\"name\":\"b\",\"origin\":[32,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertTrue(s2.path("capabilities").path("entity_decor").asBoolean());
+        assertTrue(s2.path("capabilities").path("block_states").asBoolean());
+        h.ok("spawn_armor_stand", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1]}");
+        h.ok("session_end", "{\"session_id\":\"" + sid + "\",\"keep_blocks\":false}");
+        h.router.drain(sid);
+        assertEquals(1, h.applied.get(), "canceled spawn op + one session_end op");
+        assertEquals(0, h.journal.depth(sid));
+    }
 }

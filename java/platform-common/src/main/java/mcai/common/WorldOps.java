@@ -1,6 +1,8 @@
 package mcai.common;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
+import java.util.Map;
 
 /** Minimal world access SPI so op logic is testable without a live Bukkit world. */
 public interface WorldOps {
@@ -15,4 +17,44 @@ public interface WorldOps {
     byte[] snapshot(int minX, int minY, int minZ, int dx, int dy, int dz);
 
     void restore(byte[] snapshot, int minX, int minY, int minZ);
+
+    /** Result of a state-aware write; ignoredStates counts unknown/invalid keys. */
+    record BlockWrite(boolean ok, int ignoredStates) {
+        public static BlockWrite of(boolean ok) { return new BlockWrite(ok, 0); }
+    }
+
+    /** True when this adapter can apply block state overrides (heartbeat block_states). */
+    default boolean supportsBlockStates() {
+        return false;
+    }
+
+    /** Write one block with state overrides; adapters without support fall back to the default state. */
+    default BlockWrite setBlockWithStates(int x, int y, int z, String blockId, Map<String, String> states) {
+        return BlockWrite.of(setBlock(x, y, z, blockId));
+    }
+
+    /** Fill a box with state overrides; adapters without support fall back to the default state. */
+    default BlockWrite fillBoxWithStates(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                         String blockId, Map<String, String> states) {
+        return BlockWrite.of(fillBox(minX, minY, minZ, maxX, maxY, maxZ, blockId) > 0);
+    }
+
+    /**
+     * Spawn a decoration entity. opType is one of spawn_armor_stand, spawn_display,
+     * spawn_item_frame, summon_mob; spec is the op payload. Returns an opaque entity
+     * reference (UUID string) or null when the adapter cannot spawn it.
+     */
+    default String spawnEntity(String opType, int x, int y, int z, JsonNode spec) {
+        return null;
+    }
+
+    /** Remove a previously spawned entity by the opaque reference. */
+    default boolean removeEntity(String ref) {
+        return false;
+    }
+
+    /** True when the adapter supports decoration entities incl. display entities. */
+    default boolean supportsEntityDecor() {
+        return false;
+    }
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlayerInfo, PlayersResultMsg, RegisterMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, AdapterCapabilities, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlayerInfo, PlayersResultMsg, RegisterMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -9,7 +9,7 @@ export type AdapterMetrics = {
   watermarks: Record<string, number>;
   mspt: number;
   tps: number;
-  capabilities: { topdown_png: boolean; native_templates: boolean };
+  capabilities: AdapterCapabilities;
 };
 
 type AdapterState = {
@@ -17,7 +17,7 @@ type AdapterState = {
   watermarks: Record<string, number>;
   mspt: number;
   tps: number;
-  capabilities: { topdown_png: boolean; native_templates: boolean };
+  capabilities: AdapterCapabilities;
   online: boolean;
   sentUpTo: Map<string, number>;
 };

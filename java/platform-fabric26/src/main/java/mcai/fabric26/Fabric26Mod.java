@@ -96,6 +96,7 @@ public final class Fabric26Mod implements ModInitializer {
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
+        router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         new Fabric26Commands(this).register(mc.getCommands().getDispatcher());
         if (config.embeddedEnabled()) {
@@ -264,6 +265,7 @@ public final class Fabric26Mod implements ModInitializer {
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
+        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         client.setControlHandler(this::applyControl);
         client.start();
         LOG.info("mc-ai-mcp broker adapter connected as {}", config.adapterId());

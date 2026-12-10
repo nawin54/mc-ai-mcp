@@ -3,7 +3,7 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **18 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **22 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
 รุ่นที่เผยแพร่ล่าสุด: **v0.11.0** — plugin jar หลักของตระกูล Paper + legacy
@@ -111,7 +111,7 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
 โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
-## MCP tools (18 ตัว)
+## MCP tools (22 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|

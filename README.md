@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **18 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **22 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.11.0** — one Paper-family plugin jar plus legacy Paper
@@ -117,13 +117,15 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (18)
+## MCP tools (22)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | World awareness | `get_players` (online players + positions), `get_world_state` (time, weather) |
 | Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace) |
+| Decoration | `spawn_armor_stand` (pose presets), `spawn_display` (item/block/text, 1.19.4+ servers), `spawn_item_frame`, `summon_mob` — tracked per session for `undo_last` / `session_end`, cap 512 entities/session |
+| Block states | `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states` (e.g. `{facing:"east", half:"top"}`); adapters without `block_states` reject them |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter) |
 
 Bulk rule: `fill_box` / `clone_region` / `paste_template` / `compose_zone`.

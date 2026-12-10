@@ -3,6 +3,21 @@ package mcai.fabric;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.SpawnReason;
+import net.minecraft.entity.decoration.ArmorStandEntity;
+import net.minecraft.entity.decoration.ItemFrameEntity;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.state.property.Property;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.EulerAngle;
 import mcai.common.WorldOps;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -98,6 +113,197 @@ public final class FabricWorldOps implements WorldOps {
             if (xyz.length != 3) continue;
             setBlock(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]),
                 line.substring(eq + 1));
+        }
+    }
+
+    @Override
+    public boolean supportsBlockStates() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsEntityDecor() {
+        return false;
+    }
+
+    @Override
+    public BlockWrite setBlockWithStates(int x, int y, int z, String blockId, Map<String, String> states) {
+        int[] ignored = new int[1];
+        BlockState st = stateWith(blockId, states, ignored);
+        if (st == null) return BlockWrite.of(false);
+        world.setBlockState(new BlockPos(x, y, z), st, 2);
+        return new BlockWrite(true, ignored[0]);
+    }
+
+    @Override
+    public BlockWrite fillBoxWithStates(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                        String blockId, Map<String, String> states) {
+        int[] ignored = new int[1];
+        BlockState st = stateWith(blockId, states, ignored);
+        if (st == null) return BlockWrite.of(false);
+        int placed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    world.setBlockState(new BlockPos(x, y, z), st, 2);
+                    placed++;
+                }
+            }
+        }
+        return new BlockWrite(placed > 0, ignored[0]);
+    }
+
+    private static BlockState stateWith(String blockId, Map<String, String> states, int[] ignored) {
+        BlockState base = state(blockId);
+        if (base == null) return null;
+        if (states == null || states.isEmpty()) return base;
+        BlockState cur = base;
+        int dropped = 0;
+        for (Map.Entry<String, String> e : states.entrySet()) {
+            Property<?> prop = base.getBlock().getStateManager().getProperty(e.getKey().toLowerCase(Locale.ROOT));
+            BlockState next = prop == null ? null : applyState(cur, prop, e.getValue());
+            if (next == null) {
+                dropped++;
+                continue;
+            }
+            cur = next;
+        }
+        if (ignored != null) ignored[0] = dropped;
+        return cur;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static BlockState applyState(BlockState st, Property prop, String value) {
+        Optional<?> parsed = prop.parse(value.toLowerCase(Locale.ROOT));
+        return parsed.isPresent()
+            ? (BlockState) ((net.minecraft.state.State) st).with(prop, (Comparable) parsed.get())
+            : null;
+    }
+
+    @Override
+    public String spawnEntity(String opType, int x, int y, int z, JsonNode spec) {
+        try {
+            return switch (opType) {
+                case "spawn_armor_stand" -> spawnArmorStand(x, y, z, spec);
+                case "spawn_item_frame" -> spawnItemFrame(x, y, z, spec);
+                case "summon_mob" -> summonMob(x, y, z, spec);
+                
+                default -> null;
+            };
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public boolean removeEntity(String ref) {
+        java.util.UUID uuid;
+        try {
+            uuid = java.util.UUID.fromString(ref);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        for (Entity entity : world.iterateEntities()) {
+            if (entity.getUuid().equals(uuid)) {
+                entity.discard();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String spawnArmorStand(int x, int y, int z, JsonNode spec) {
+        ArmorStandEntity stand = EntityType.ARMOR_STAND.create(world);
+        if (stand == null) return null;
+        float yaw = (float) spec.path("rotation").asInt(0);
+        stand.setYaw(yaw);
+        stand.setHeadYaw(yaw);
+        stand.setInvisible(spec.path("invisible").asBoolean(false));
+        // arms flag has no public setter on this version (best-effort)
+        String held = spec.path("held_item").asText("");
+        if (!held.isEmpty()) {
+            Item item = item(held);
+            if (item != null) stand.equipStack(EquipmentSlot.MAINHAND, new ItemStack(item));
+        }
+        applyPosePreset(stand, spec.path("pose").asText("standing"));
+        return stand.getUuidAsString();
+    }
+
+    private static void applyPosePreset(ArmorStandEntity stand, String preset) {
+        switch (preset) {
+            case "sitting" -> {
+                stand.setLeftLegRotation(new EulerAngle((float) Math.toRadians(-90), 0, 0));
+                stand.setRightLegRotation(new EulerAngle((float) Math.toRadians(-90), 0, 0));
+                stand.setLeftArmRotation(new EulerAngle((float) Math.toRadians(-12), 0, 0));
+                stand.setRightArmRotation(new EulerAngle((float) Math.toRadians(-12), 0, 0));
+            }
+            case "salute" -> {
+                stand.setRightArmRotation(new EulerAngle((float) Math.toRadians(-165), 0,
+                    (float) Math.toRadians(-10)));
+                stand.setHeadRotation(new EulerAngle(0, 0, (float) Math.toRadians(10)));
+            }
+            case "sleeping" -> {
+                stand.setHeadRotation(new EulerAngle(0, 0, (float) Math.toRadians(75)));
+                stand.setLeftArmRotation(new EulerAngle(0, 0, (float) Math.toRadians(80)));
+                stand.setRightArmRotation(new EulerAngle(0, 0, (float) Math.toRadians(-80)));
+            }
+            case "reading" -> {
+                stand.setHeadRotation(new EulerAngle((float) Math.toRadians(25), 0, 0));
+                stand.setLeftArmRotation(new EulerAngle((float) Math.toRadians(-70), 0,
+                    (float) Math.toRadians(10)));
+                stand.setRightArmRotation(new EulerAngle((float) Math.toRadians(-70), 0,
+                    (float) Math.toRadians(-10)));
+            }
+            default -> {
+                // "standing": default zero pose
+            }
+        }
+    }
+
+    private String spawnItemFrame(int x, int y, int z, JsonNode spec) {
+        Direction facing = switch (spec.path("facing").asText("north")) {
+            case "south" -> Direction.SOUTH;
+            case "east" -> Direction.EAST;
+            case "west" -> Direction.WEST;
+            case "up" -> Direction.UP;
+            case "down" -> Direction.DOWN;
+            default -> Direction.NORTH;
+        };
+        ItemFrameEntity frame = new ItemFrameEntity(world, new BlockPos(x, y, z), facing);
+        if (!world.spawnEntity(frame)) return null;
+        String itemId = spec.path("item").asText("");
+        if (!itemId.isEmpty()) {
+            Item item = item(itemId);
+            if (item != null) frame.setHeldItemStack(new ItemStack(item), false);
+        }
+        return frame.getUuidAsString();
+    }
+
+    private String summonMob(int x, int y, int z, JsonNode spec) {
+        EntityType<?> type;
+        try {
+            type = Registry.ENTITY_TYPE.get(new Identifier(spec.path("type").asText("")));
+        } catch (RuntimeException e) {
+            return null;
+        }
+        if (type == null) return null;
+        Entity entity = type.create(world);
+        if (entity == null) return null;
+        entity.refreshPositionAndAngles(x + 0.5, y, z + 0.5, 0f, 0f);
+        if (!world.spawnEntity(entity)) return null;
+        String name = spec.path("name").asText("");
+        if (!name.isEmpty()) {
+            entity.setCustomName(new net.minecraft.text.LiteralText(name));
+            entity.setCustomNameVisible(true);
+        }
+        return entity.getUuidAsString();
+    }
+
+    private static Item item(String itemId) {
+        try {
+            return Registry.ITEM.get(new Identifier(itemId));
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

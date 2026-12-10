@@ -86,6 +86,28 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$"
+    },
+    "to_states": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 64
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      }
     }
   },
   "required": [

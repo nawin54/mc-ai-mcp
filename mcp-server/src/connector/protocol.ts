@@ -1,5 +1,11 @@
 import type { Op } from "../queue/opQueue.js";
 
+export type AdapterCapabilities = {
+  topdown_png: boolean;
+  native_templates: boolean;
+  entity_decor?: boolean;
+  block_states?: boolean;
+};
 export type RegisterMsg = { v: 1; kind: "register"; token: string; adapterId: string };
 export type HeartbeatMsg = {
   v: 1;
@@ -7,7 +13,7 @@ export type HeartbeatMsg = {
   watermarks: Record<string, number>;
   mspt: number;
   tps: number;
-  capabilities: { topdown_png: boolean; native_templates: boolean };
+  capabilities: AdapterCapabilities;
 };
 export type AckMsg = {
   v: 1;

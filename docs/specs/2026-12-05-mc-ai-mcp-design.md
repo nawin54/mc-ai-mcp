@@ -164,8 +164,8 @@ Job/op states: `queued → validating → placing → applied | rejected | cance
 
 | Tool | Input → Output | หมายเหตุ |
 |---|---|---|
-| `session_start` | `{name, origin[x,y,z], rotation(0/90/180/270), extent{dx,dy,dz}, fine_edit?}` → `{session_id, capabilities{topdown_png,native_templates}, budget}` | จอง footprint แบบ absolute + particle outline; extent ≤ `budget.max_extent` |
-| `session_end` | `{session_id, keep_blocks: bool, release_lock: bool}` → `{summary}` | `keep_blocks=false` → revert จาก snapshot ทั้ง session |
+| `session_start` | `{name, origin[x,y,z], rotation(0/90/180/270), extent{dx,dy,dz}, fine_edit?}` → `{session_id, capabilities{topdown_png,native_templates,entity_decor,block_states}, budget}` | จอง footprint แบบ absolute + particle outline; extent ≤ `budget.max_extent` |
+| `session_end` | `{session_id, keep_blocks: bool, release_lock: bool}` → `{summary}` | `keep_blocks=false` → revert จาก snapshot + despawn entity ที่ session สร้าง (ถ้า adapter รองรับ) |
 | `get_status` | `{session_id?}` → `{sessions[], adapters[], queue{depth,current}, tps/mspt, capabilities}` | read-only, rate-friendly |
 | `get_heightmap` | `{session_id, region?, scale?(≤128)}` → text grid (compact) | ทุกแพลตฟอร์ม |
 
@@ -173,13 +173,22 @@ Job/op states: `queued → validating → placing → applied | rejected | cance
 
 | Tool | Input → Output | หมายเหตุ |
 |---|---|---|
-| `fill_box` | `{session_id, box, palette_ref}` → ticket | primitive หลักของ bulk |
-| `set_block` | `{session_id, pos, palette_ref}` → ticket | **fine-edit เท่านั้น** — โควตา default 512 calls/session (config); เกิน → rejected |
+| `fill_box` | `{session_id, box, palette_ref, states?}` → ticket | primitive หลักของ bulk; `states` = block-state override (adapter ที่ไม่มี `block_states` → rejected) |
+| `set_block` | `{session_id, pos, palette_ref, states?}` → ticket | **fine-edit เท่านั้น** — โควตา default 512 calls/session (config); เกิน → rejected |
 | `clone_region` | `{session_id, src, dst, mirror?}` → ticket | คัดลอกภายใน extent |
 | `paste_template` | `{session_id, template, anchor, rotation?}` → ticket | วาง module ซ้ำ (เช่น dorm wing ×4) |
 | `save_template` | `{session_id, name, region, export_native?}` → `{template_id, formats[]}` | portable Op IR JSON + `.schem`/`.mcstructure` ตาม capability |
 | `list_templates` | `{}` → `[{name, format, dimensions}]` | read-only (aux — ให้ AI ค้นของที่มี) |
 | `clear_foundation` | `{session_id, region, depth?}` → ticket | เคลียร์/ปรับพื้น **เฉพาะใน extent** (ไม่ใช่ terrain sculpting) |
+
+### 3.2b Decoration entities (v0.12.0)
+
+| Tool | Input → Output | หมายเหตุ |
+|---|---|---|
+| `spawn_armor_stand` | `{session_id, pos, pose?(standing\|sitting\|salute\|sleeping\|reading), small?, invisible?, arms?, held_item?, rotation?}` → ticket | entity ถูก track ต่อ session สำหรับ `undo_last` + `session_end`; cap 512/session → `entity_limit` |
+| `spawn_display` | `{session_id, kind: item\|block\|text, pos, scale?, rotation?, item?/block?/text?, billboard?}` → ticket | ต้องมี capability `entity_decor`; เวอร์ชันที่ไม่มี Display → `display_unsupported` |
+| `spawn_item_frame` | `{session_id, pos, facing?, item?}` → ticket | best-effort (Bedrock spawns an empty frame) |
+| `summon_mob` | `{session_id, type, pos, name?}` → ticket | namespaced entity type เช่น `minecraft:pig`; tracked ต่อ session |
 
 ### 3.3 Safety & Control
 

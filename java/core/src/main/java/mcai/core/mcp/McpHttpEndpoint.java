@@ -42,8 +42,12 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("list_templates", "List saved templates."),
         Map.entry("clear_foundation", "Clear or level ground INSIDE the session extent only."),
         Map.entry("queue_control", "Pause, resume, or cancel the session's placement queue."),
-        Map.entry("undo_last", "Revert the last N applied ops from snapshots."),
-        Map.entry("capture_view", "Vision hook: ir digest / heightmap grid / topdown_png PNG preview.")
+        Map.entry("undo_last", "Revert the last N applied ops from snapshots (also despawns tracked entities)."),
+        Map.entry("capture_view", "Vision hook: ir digest / heightmap grid / topdown_png PNG preview."),
+        Map.entry("spawn_armor_stand", "Decoration: spawn an armor stand (pose preset, small/invisible/arms, held_item, yaw). Tracked per session for undo_last/session_end."),
+        Map.entry("spawn_display", "Decoration: spawn a Java display entity (item|block|text) with scale, yaw and billboard; needs entity_decor capability."),
+        Map.entry("spawn_item_frame", "Decoration: spawn an item frame facing north/south/east/west/up/down with an optional item."),
+        Map.entry("summon_mob", "Decoration: summon a namespaced mob type at pos with an optional custom name. Tracked per session.")
     );
 
     private final HttpServer server;

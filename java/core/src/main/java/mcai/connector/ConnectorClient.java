@@ -64,6 +64,15 @@ public final class ConnectorClient implements AutoCloseable {
         this.controlHandler = handler;
     }
 
+    private volatile boolean entityDecor;
+    private volatile boolean blockStates;
+
+    /** Adapter capability flags advertised in heartbeats (set once the writer is wired). */
+    public void setCapabilities(boolean entityDecor, boolean blockStates) {
+        this.entityDecor = entityDecor;
+        this.blockStates = blockStates;
+    }
+
     private final URI url;
     private final String adapterId;
     private final String token;
@@ -173,6 +182,8 @@ public final class ConnectorClient implements AutoCloseable {
         ObjectNode caps = msg.putObject("capabilities");
         caps.put("topdown_png", true);
         caps.put("native_templates", true);
+        caps.put("entity_decor", entityDecor);
+        caps.put("block_states", blockStates);
         send(msg.toString());
     }
 

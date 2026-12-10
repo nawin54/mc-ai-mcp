@@ -15,7 +15,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 14-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 22-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  */
@@ -53,6 +53,12 @@ public final class ToolRouter {
     private final Map<String, Integer> fineEditUsed = new HashMap<>();
     private final Set<String> templates = new HashSet<>();
     private final Set<String> builtinTemplates = new HashSet<>();
+    private volatile boolean entityDecor;
+    private volatile boolean blockStates;
+
+    /** Decoration tools routed through the journal like other mutating ops. */
+    private static final Set<String> ENTITY_TOOLS = Set.of(
+        "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob");
 
     /** Per-op chunk size for bulk ops; keeps every applied op bounded for TPS. */
     public static final int CHUNK_BLOCKS = 2048;
@@ -85,6 +91,12 @@ public final class ToolRouter {
     public void registerBuiltinTemplate(String name) {
         templates.add(name);
         builtinTemplates.add(name);
+    }
+
+    /** Adapter capability flags advertised by session_start (set by the platform once the writer is wired). */
+    public void setCapabilities(boolean entityDecor, boolean blockStates) {
+        this.entityDecor = entityDecor;
+        this.blockStates = blockStates;
     }
 
     private Result composeZone(JsonNode a) {
@@ -141,7 +153,8 @@ public final class ToolRouter {
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
                 case "compose_zone" -> composeZone(args);
-                case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last"
+                case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last",
+                     "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob"
                     -> mutate(tool, args);
                 default -> Result.err("unknown_tool", "unknown tool");
             };
@@ -171,6 +184,8 @@ public final class ToolRouter {
             ObjectNode caps = out.putObject("capabilities");
             caps.put("topdown_png", true);
             caps.put("native_templates", true);
+            caps.put("entity_decor", entityDecor);
+            caps.put("block_states", blockStates);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {
@@ -182,10 +197,16 @@ public final class ToolRouter {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
         journal.cancelAll(s.id());
+        boolean keepBlocks = a.path("keep_blocks").asBoolean(true);
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("session_id", s.id());
+        payload.put("keep_blocks", keepBlocks);
+        journal.enqueue(s.id(), "session_end", payload);
         sessions.end(s.id());
+        drainer.kick(s.id());
         ObjectNode out = MAPPER.createObjectNode();
         out.put("id", s.id());
-        out.put("reverted", !a.path("keep_blocks").asBoolean(true));
+        out.put("reverted", !keepBlocks);
         return Result.ok(out);
     }
 
@@ -310,6 +331,30 @@ public final class ToolRouter {
         if (tool.equals("paste_template")) {
             String name = a.path("template").asText("");
             if (!templates.contains(name)) return Result.err("unknown_template", "unknown template");
+        }
+        if (ENTITY_TOOLS.contains(tool)) {
+            JsonNode pos = a.path("pos");
+            if (!pos.isArray() || pos.size() != 3) return Result.err("schema", "pos must be [x,y,z]");
+            Bounds point = new Bounds(pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt(), 1, 1, 1);
+            if (!sessions.contains(s, point)) return Result.err("out_of_extent", "pos outside session extent");
+            if (tool.equals("summon_mob") && a.path("type").asText("").isEmpty()) {
+                return Result.err("schema", "type required");
+            }
+            if (tool.equals("spawn_display")) {
+                String kind = a.path("kind").asText("");
+                if (!kind.equals("item") && !kind.equals("block") && !kind.equals("text")) {
+                    return Result.err("schema", "kind must be item|block|text");
+                }
+                if (kind.equals("item") && a.path("item").asText("").isEmpty()) {
+                    return Result.err("schema", "kind=item requires item");
+                }
+                if (kind.equals("block") && a.path("block").asText("").isEmpty()) {
+                    return Result.err("schema", "kind=block requires block");
+                }
+                if (kind.equals("text") && a.path("text").asText("").isEmpty()) {
+                    return Result.err("schema", "kind=text requires text");
+                }
+            }
         }
         if (tool.equals("save_template")) {
             String name = a.path("name").asText("");

@@ -7,6 +7,10 @@ const box = z.object({ min: pos, max: pos }); // inclusive
 const BLOCK = z.string().regex(/^minecraft:[a-z0-9_]+$/);
 const BLOCK_ID = z.string().min(1).regex(/^[a-z0-9_.-]+:[a-z0-9_./-]+$/);
 const sessionId = z.string().uuid();
+// Block state overrides, e.g. {facing:"north", half:"top"}. Values are scalars.
+const states = z.record(z.string().min(1).max(32), z.union([z.string().max(64), z.number(), z.boolean()]))
+  .refine((o) => Object.keys(o).length >= 1 && Object.keys(o).length <= 16, "states must have 1..16 entries");
+const yaw = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
 
 export const TOOLS: ToolDef[] = [
   { name: "session_start", mutating: false,
@@ -25,14 +29,14 @@ export const TOOLS: ToolDef[] = [
     description: "Compact top-down height grid (text) for review. Scale <= 128.",
     input: z.object({ session_id: sessionId, region: box.optional(), scale: z.number().int().min(8).max(128).optional() }) },
   { name: "fill_box", mutating: true,
-    description: "PRIMARY BULK TOOL. Fill an axis-aligned box with a block. Must be inside the session extent. Asynchronous: returns ticket_id.",
-    input: z.object({ session_id: sessionId, box, block: BLOCK, wait: z.boolean().optional() }) },
+    description: "PRIMARY BULK TOOL. Fill an axis-aligned box with a block. Must be inside the session extent. Asynchronous: returns ticket_id. Optional states set block state properties (e.g. {facing:\"north\"}); adapters without block_states reject them.",
+    input: z.object({ session_id: sessionId, box, block: BLOCK, states: states.optional(), wait: z.boolean().optional() }) },
   { name: "replace_blocks", mutating: true,
-    description: "Replace ONLY matching blocks with another block inside the session extent (mask replace); e.g. grass->dirt under paths or palette swaps.",
-    input: z.object({ session_id: sessionId, box, from: z.union([BLOCK_ID, z.array(BLOCK_ID).min(1).max(16)]), to: BLOCK_ID }) },
+    description: "Replace ONLY matching blocks with another block inside the session extent (mask replace); e.g. grass->dirt under paths or palette swaps. Optional to_states applies state properties to the replacement.",
+    input: z.object({ session_id: sessionId, box, from: z.union([BLOCK_ID, z.array(BLOCK_ID).min(1).max(16)]), to: BLOCK_ID, to_states: states.optional() }) },
   { name: "set_block", mutating: true,
-    description: "Fine-edit only: place ONE block. Do not use for bulk builds - use fill_box/clone_region/paste_template. Quota 512 calls/session.",
-    input: z.object({ session_id: sessionId, pos, block: BLOCK }) },
+    description: "Fine-edit only: place ONE block. Do not use for bulk builds - use fill_box/clone_region/paste_template. Quota 512 calls/session. Optional states set block state properties (e.g. {facing:\"east\", half:\"top\"}).",
+    input: z.object({ session_id: sessionId, pos, block: BLOCK, states: states.optional() }) },
   { name: "clone_region", mutating: true,
     description: "PRIMARY BULK TOOL. Copy a region inside the extent to another anchor. Optional mirror on one axis.",
     input: z.object({ session_id: sessionId, src: box, dst: pos, mirror: z.enum(["x","z"]).optional() }) },
@@ -66,6 +70,25 @@ export const TOOLS: ToolDef[] = [
   { name: "capture_view", mutating: false,
     description: "Vision hook. mode=ir returns an applied-vs-queued digest; heightmap returns a grid; topdown_png returns an image (Java Phase 4). Falls back when unsupported.",
     input: z.object({ session_id: sessionId, mode: z.enum(["ir","heightmap","topdown_png"]), region: box.optional() }) },
+  { name: "spawn_armor_stand", mutating: true,
+    description: "Decoration: spawn an armor stand at pos with an optional pose preset, size/visibility/arms flags, held item and 0/90/180/270 yaw. Entities are tracked per session for undo_last and session_end(keep_blocks=false). Entity budget 512/session.",
+    input: z.object({ session_id: sessionId, pos,
+      pose: z.enum(["standing","sitting","salute","sleeping","reading"]).optional(),
+      small: z.boolean().optional(), invisible: z.boolean().optional(), arms: z.boolean().optional(),
+      held_item: BLOCK_ID.optional(), rotation: yaw.optional() }) },
+  { name: "spawn_display", mutating: true,
+    description: "Decoration: spawn a Java display entity (kind item|block|text) at pos with scale, yaw and billboard mode. Java 1.20.2+ only; adapters advertise entity_decor in capabilities/session_start.",
+    input: z.object({ session_id: sessionId, kind: z.enum(["item","block","text"]), pos,
+      scale: z.number().min(0.1).max(8).optional(), rotation: yaw.optional(),
+      item: BLOCK_ID.optional(), block: BLOCK_ID.optional(), text: z.string().min(1).max(256).optional(),
+      billboard: z.enum(["fixed","vertical","horizontal","center"]).optional() }) },
+  { name: "spawn_item_frame", mutating: true,
+    description: "Decoration: spawn an item frame at pos facing north/south/east/west/up/down with an optional item. Best-effort on adapters that support frames (Bedrock spawns an empty frame).",
+    input: z.object({ session_id: sessionId, pos,
+      facing: z.enum(["north","south","east","west","up","down"]).optional(), item: BLOCK_ID.optional() }) },
+  { name: "summon_mob", mutating: true,
+    description: "Decoration: summon a mob by namespaced type (e.g. minecraft:pig) at pos with an optional custom name. Entities are tracked per session for undo_last and session_end(keep_blocks=false).",
+    input: z.object({ session_id: sessionId, type: BLOCK_ID, pos, name: z.string().min(1).max(64).optional() }) },
 ];
 
 export function getTool(name: string): ToolDef {

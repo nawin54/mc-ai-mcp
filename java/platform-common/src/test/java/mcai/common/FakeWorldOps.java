@@ -1,14 +1,19 @@
 package mcai.common;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** In-memory WorldOps for unit tests (no Bukkit runtime needed). */
 final class FakeWorldOps implements WorldOps {
     final Map<String, String> world = new HashMap<>();
+    final Map<String, String> spawned = new LinkedHashMap<>();
+    boolean failDisplay = false;
+    private int entitySeq = 0;
 
     private static String key(int x, int y, int z) {
         return x + "," + y + "," + z;
@@ -70,5 +75,49 @@ final class FakeWorldOps implements WorldOps {
             world.put(key(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2])),
                 line.substring(eq + 1));
         }
+    }
+
+    @Override
+    public boolean supportsBlockStates() {
+        return true;
+    }
+
+    @Override
+    public BlockWrite setBlockWithStates(int x, int y, int z, String blockId, Map<String, String> states) {
+        world.put(key(x, y, z), blockId + states);
+        return new BlockWrite(true, 0);
+    }
+
+    @Override
+    public BlockWrite fillBoxWithStates(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                        String blockId, Map<String, String> states) {
+        int placed = 0;
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    world.put(key(x, y, z), blockId + states);
+                    placed++;
+                }
+            }
+        }
+        return new BlockWrite(placed > 0, 0);
+    }
+
+    @Override
+    public String spawnEntity(String opType, int x, int y, int z, JsonNode spec) {
+        if (failDisplay && "spawn_display".equals(opType)) return null;
+        String ref = "fake-e" + (++entitySeq);
+        spawned.put(ref, opType);
+        return ref;
+    }
+
+    @Override
+    public boolean removeEntity(String ref) {
+        return spawned.remove(ref) != null;
+    }
+
+    @Override
+    public boolean supportsEntityDecor() {
+        return true;
     }
 }

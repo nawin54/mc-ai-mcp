@@ -101,4 +101,54 @@ class OpExecutorTest {
         assertFalse(out.ok());
         assertEquals("unknown_template", out.reason());
     }
+
+    @Test
+    void spawnEntitiesTrackedUndoKillsAndLimitEnforced(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = new OpExecutor(world, new SnapshotRing(8), new TemplateStore(dir), 2);
+        String pos = "\"session_id\":\"s1\",\"pos\":[0,64,0]";
+        assertTrue(ex.apply(op("spawn_armor_stand", "{" + pos + ",\"pose\":\"salute\"}")).ok());
+        assertTrue(ex.apply(op("spawn_item_frame", "{" + pos + ",\"facing\":\"north\"}")).ok());
+        OpExecutor.Outcome over = ex.apply(op("summon_mob", "{" + pos + ",\"type\":\"minecraft:pig\"}"));
+        assertFalse(over.ok());
+        assertEquals("entity_limit", over.reason());
+        assertEquals(2, ex.entityCount("s1"));
+        assertTrue(ex.apply(op("undo_last", "{}")).ok());
+        assertEquals(1, world.spawned.size(), "undo_last kills the newest spawned entity");
+        assertEquals(1, ex.entityCount("s1"));
+    }
+
+    @Test
+    void sessionEndKeepFalseDespawnsTrackedEntities(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        String pos = "\"session_id\":\"s1\",\"pos\":[0,64,0]";
+        assertTrue(ex.apply(op("spawn_armor_stand", "{" + pos + "}")).ok());
+        assertTrue(ex.apply(op("spawn_item_frame", "{" + pos + "}")).ok());
+        assertTrue(ex.apply(op("session_end", "{\"session_id\":\"s1\",\"keep_blocks\":false}")).ok());
+        assertEquals(0, world.spawned.size(), "keep_blocks=false despawns every tracked entity");
+        assertEquals(0, ex.entityCount("s1"));
+    }
+
+    @Test
+    void sessionEndKeepTrueKeepsEntities(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        String pos = "\"session_id\":\"s1\",\"pos\":[0,64,0]";
+        assertTrue(ex.apply(op("spawn_armor_stand", "{" + pos + "}")).ok());
+        assertTrue(ex.apply(op("session_end", "{\"session_id\":\"s1\",\"keep_blocks\":true}")).ok());
+        assertEquals(1, world.spawned.size(), "keep_blocks=true leaves entities in the world");
+        assertEquals(0, ex.entityCount("s1"), "registry is cleared on session end");
+    }
+
+    @Test
+    void spawnDisplayUnsupportedMapsReason(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        world.failDisplay = true;
+        OpExecutor ex = executor(world, dir);
+        OpExecutor.Outcome out = ex.apply(op("spawn_display",
+            "{\"session_id\":\"s1\",\"kind\":\"text\",\"text\":\"hi\",\"pos\":[0,64,0]}"));
+        assertFalse(out.ok());
+        assertEquals("display_unsupported", out.reason());
+    }
 }

@@ -191,6 +191,92 @@ describe("handlers", () => {
     expect(r.seq_end - r.seq).toBe(127);
   });
 
+  it("wall_run compiles to ONE fill_box op with window+door holes", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 8 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("wall_run", { session_id: s.id, from: [0,64,0], to: [9,64,0], axis: "x",
+      height: 4, material: "minecraft:stone_bricks", openings: [
+        { offset: 2, width: 2, height: 2, type: "window" },
+        { offset: 6, width: 1, height: 2, type: "door" }] }, ctx);
+    expect(r.seq).toBe(1);
+    expect(queue.depth(s.id)).toBe(1);
+    const op: any = queue.get(1, s.id);
+    expect(op.type).toBe("fill_box");
+    expect(op.payload.box).toEqual({ min: [0,64,0], max: [9,67,0] });
+    expect(op.payload.holes).toEqual([
+      { min: [2,65,0], max: [3,66,0] },
+      { min: [6,64,0], max: [6,65,0] },
+    ]);
+    await expect(handleTool("wall_run", { session_id: s.id, from: [0,64,0], to: [9,64,2], axis: "x",
+      height: 4, material: "minecraft:stone" }, ctx)).rejects.toMatchObject({ code: "schema" });
+    await expect(handleTool("wall_run", { session_id: s.id, from: [0,64,0], to: [40,64,0], axis: "x",
+      height: 4, material: "minecraft:stone" }, ctx)).rejects.toMatchObject({ code: "out_of_extent" });
+    await expect(handleTool("wall_run", { session_id: s.id, from: [0,64,0], to: [9,64,0], axis: "x",
+      height: 4, material: "minecraft:stone", openings: [{ offset: 8, width: 3, height: 1, type: "door" }] }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+  });
+
+  it("floor_slab compiles to ONE fill_box op (top at box.min.y, thickness downward)", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 8 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("floor_slab", { session_id: s.id, box: { min: [1,66,1], max: [4,68,4] },
+      material: "minecraft:smooth_stone", thickness: 3 }, ctx);
+    expect(r.seq).toBe(1);
+    const op: any = queue.get(1, s.id);
+    expect(op.type).toBe("fill_box");
+    expect(op.payload.box).toEqual({ min: [1,64,1], max: [4,66,4] });
+    expect(op.payload.holes).toBeUndefined();
+    await expect(handleTool("floor_slab", { session_id: s.id, box: { min: [1,66,1], max: [4,68,4] },
+      material: "minecraft:stone", thickness: 17 }, ctx)).rejects.toMatchObject({ code: "schema" });
+  });
+
+  it("fill_box holes are validated in layer1 and carried to the queue", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    await handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [3,64,3] },
+      block: "minecraft:stone", holes: [{ min: [1,64,1], max: [2,64,2] }] }, ctx);
+    const op: any = queue.get(1, s.id);
+    expect(op.payload.holes).toEqual([{ min: [1,64,1], max: [2,64,2] }]);
+    await expect(handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [3,64,3] },
+      block: "minecraft:stone", holes: [{ min: [3,64,3], max: [4,64,4] }] }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+    await expect(handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [3,64,3] },
+      block: "minecraft:stone", holes: [] }, ctx)).rejects.toMatchObject({ code: "schema" });
+  });
+
+  it("apply_ops compiles sugar and accepts holes; bad hole stops the batch", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("apply_ops", { session_id: s.id, ops: [
+      { op: "wall_run", from: [0,64,0], to: [3,64,0], axis: "x", height: 3, material: "minecraft:stone_bricks",
+        openings: [{ offset: 1, width: 1, height: 2, type: "door" }] },
+      { op: "floor_slab", box: { min: [0,66,4], max: [3,66,7] }, material: "minecraft:smooth_stone", thickness: 2 },
+      { op: "fill_box", box: { min: [0,64,8], max: [3,64,9] }, block: "minecraft:stone",
+        holes: [{ min: [9,64,9], max: [10,64,10] }] },
+      { op: "set_block", pos: [1,64,1], block: "minecraft:dirt" },
+    ] }, ctx);
+    expect(r.executed).toBe(2);
+    expect(r.error_index).toBe(2);
+    expect(r.code).toBe("schema");
+    expect(r.remaining).toBe(1);
+    expect(queue.depth(s.id)).toBe(2);
+    expect((queue.get(1, s.id) as any).type).toBe("fill_box");
+    expect((queue.get(1, s.id) as any).payload.holes).toEqual([{ min: [1,64,0], max: [1,65,0] }]);
+    expect((queue.get(2, s.id) as any).type).toBe("fill_box");
+  });
+
+  it("chunked fill_box clips holes per chunk", async () => {
+    const { ctx, sessions, queue } = setup();
+    ctx.config.bulkOpsPerCall = 262144;
+    const s = sessions.start({ name: "big", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 64, dy: 64, dz: 64 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [63,103,0] },
+      block: "minecraft:stone", holes: [{ min: [48,65,0], max: [53,66,0] }] }, ctx);
+    expect(r.chunks).toBe(2);
+    expect(queue.depth(s.id)).toBe(2);
+    expect((queue.get(1, s.id) as any).payload.holes).toEqual([{ min: [48,65,0], max: [50,66,0] }]);
+    expect((queue.get(2, s.id) as any).payload.holes).toEqual([{ min: [51,65,0], max: [53,66,0] }]);
+  });
+
   it("entity tools enqueue ops and pass states through", async () => {
     const { ctx, sessions, queue } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

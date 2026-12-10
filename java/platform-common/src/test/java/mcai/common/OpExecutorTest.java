@@ -33,6 +33,45 @@ class OpExecutorTest {
     }
 
     @Test
+    void fillBoxWithHolesSkipsHolesAndUndoRestores(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        assertTrue(ex.apply(op("fill_box",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[3,1,0]},\"block\":\"minecraft:stone\","
+                + "\"holes\":[{\"min\":[1,0,0],\"max\":[2,1,0]}]}")).ok());
+        assertEquals("minecraft:air", world.blockAt(1, 0, 0), "hole must stay untouched");
+        assertEquals("minecraft:air", world.blockAt(2, 1, 0));
+        assertEquals("minecraft:stone", world.blockAt(0, 0, 0), "blocks outside the hole are filled");
+        assertEquals("minecraft:stone", world.blockAt(3, 1, 0));
+        assertTrue(ex.apply(op("undo_last", "{}")).ok());
+        assertEquals("minecraft:air", world.blockAt(0, 0, 0), "undo restores the full fill box");
+    }
+
+    @Test
+    void fillBoxBoundaryAndOverlappingHolesAreAllowed(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        assertTrue(ex.apply(op("fill_box",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[2,0,2]},\"block\":\"minecraft:stone\","
+                + "\"holes\":[{\"min\":[0,0,0],\"max\":[0,0,0]},"
+                + "{\"min\":[1,0,1],\"max\":[2,0,2]},{\"min\":[2,0,1],\"max\":[2,0,2]}]}")).ok());
+        assertEquals("minecraft:air", world.blockAt(0, 0, 0), "corner hole");
+        assertEquals("minecraft:air", world.blockAt(2, 0, 2), "overlapping holes union");
+        assertEquals("minecraft:stone", world.blockAt(1, 0, 0));
+    }
+
+    @Test
+    void fillBoxCoveredEntirelyByHolesIsRejected(@TempDir Path dir) throws Exception {
+        OpExecutor ex = executor(new FakeWorldOps(), dir);
+        OpExecutor.Outcome out = ex.apply(op("fill_box",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[1,0,1]},\"block\":\"minecraft:stone\","
+                + "\"holes\":[{\"min\":[0,0,0],\"max\":[1,0,1]}]}"));
+        assertFalse(out.ok());
+        assertEquals("empty_fill", out.reason());
+        assertFalse(ex.apply(op("undo_last", "{}")).ok(), "rejected fill must not push a snapshot");
+    }
+
+    @Test
     void clearFoundationRespectsDepth(@TempDir Path dir) throws Exception {
         FakeWorldOps world = new FakeWorldOps();
         OpExecutor ex = executor(world, dir);

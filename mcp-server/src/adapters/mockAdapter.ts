@@ -197,9 +197,15 @@ export class MockAdapter {
     if (op.type === "fill_box") {
       const b: Box = p.box;
       const block = blockWithStates(p.block, p.states);
+      const holes: Box[] = Array.isArray(p.holes) ? p.holes : [];
+      const inHole = (x: number, y: number, z: number) =>
+        holes.some((h) => x >= h.min[0] && x <= h.max[0] && y >= h.min[1] && y <= h.max[1] && z >= h.min[2] && z <= h.max[2]);
       for (let x = b.min[0]; x <= b.max[0]; x++)
         for (let y = b.min[1]; y <= b.max[1]; y++)
-          for (let z = b.min[2]; z <= b.max[2]; z++) this.set(x, y, z, block);
+          for (let z = b.min[2]; z <= b.max[2]; z++) {
+            if (inHole(x, y, z)) continue;
+            this.set(x, y, z, block);
+          }
     } else if (op.type === "replace_blocks") {
       const b: Box = p.box;
       const from = new Set<string>(Array.isArray(p.from) ? p.from : [p.from]);

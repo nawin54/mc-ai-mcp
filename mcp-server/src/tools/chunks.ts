@@ -47,13 +47,27 @@ export function chunkPayload(name: string, value: any): any[] {
   const b: Box = name === "clone_region" ? value.src : value.box;
   if (volume(b) <= CHUNK_BLOCKS) return [value];
   return splitBox(b.min, b.max).map((box) => {
-    const p = { ...value, [name === "clone_region" ? "src" : "box"]: box };
+    const p: any = { ...value, [name === "clone_region" ? "src" : "box"]: box };
     if (name === "clone_region") {
       p.dst = [
         value.dst[0] + (box.min[0] - b.min[0]),
         value.dst[1] + (box.min[1] - b.min[1]),
         value.dst[2] + (box.min[2] - b.min[2]),
       ];
+    }
+    if (name === "fill_box" && Array.isArray(value.holes) && value.holes.length > 0) {
+      const clipped: Box[] = [];
+      for (const h of value.holes) {
+        const min: [number, number, number] = [
+          Math.max(h.min[0], box.min[0]), Math.max(h.min[1], box.min[1]), Math.max(h.min[2], box.min[2]),
+        ];
+        const max: [number, number, number] = [
+          Math.min(h.max[0], box.max[0]), Math.min(h.max[1], box.max[1]), Math.min(h.max[2], box.max[2]),
+        ];
+        if (min[0] <= max[0] && min[1] <= max[1] && min[2] <= max[2]) clipped.push({ min, max });
+      }
+      if (clipped.length > 0) p.holes = clipped;
+      else delete p.holes;
     }
     return p;
   });

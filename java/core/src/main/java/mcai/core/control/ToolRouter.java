@@ -15,9 +15,11 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 24-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 26-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
+ * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,
+ * so adapters only ever execute the base op IR.
  */
 public final class ToolRouter {
     public static final ObjectMapper MAPPER = new ObjectMapper();
@@ -64,7 +66,8 @@ public final class ToolRouter {
 
     /** World ops allowed inside apply_ops (no session/control/spawn tools). */
     private static final Set<String> BATCH_OPS = Set.of(
-        "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation");
+        "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation",
+        "wall_run", "floor_slab");
     private static final int BATCH_MAX_OPS = 256;
 
     /** Per-op chunk size for bulk ops; keeps every applied op bounded for TPS. */
@@ -169,7 +172,8 @@ public final class ToolRouter {
                 case "compose_zone" -> composeZone(args);
                 case "apply_ops" -> applyOps(args);
                 case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last",
-                     "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob"
+                     "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
+                     "wall_run", "floor_slab"
                     -> mutate(tool, args);
                 default -> Result.err("unknown_tool", "unknown tool");
             };
@@ -346,6 +350,13 @@ public final class ToolRouter {
         if (s == null) return Result.err("session_inactive", "session is not active");
         sessions.expireStale(clock.getAsLong());
 
+        if (tool.equals("wall_run") || tool.equals("floor_slab")) {
+            ObjectNode compiled = MAPPER.createObjectNode();
+            String err = compileSugar(tool, a, s.id(), compiled);
+            if (err != null) return Result.err("schema", err);
+            return mutate("fill_box", compiled, kick);
+        }
+
         Bounds box = boundsOf(a);
         if (box != null && !sessions.contains(s, box)) {
             return Result.err("out_of_extent", "box outside session extent");
@@ -358,6 +369,10 @@ public final class ToolRouter {
             if (dst == null || !sessions.contains(s, dst)) {
                 return Result.err("out_of_extent", "dst outside session extent");
             }
+        }
+        if (tool.equals("fill_box")) {
+            String holeErr = validateHoles(a, box);
+            if (holeErr != null) return Result.err("schema", holeErr);
         }
         if (tool.equals("set_block")) {
             int used = fineEditUsed.getOrDefault(s.id(), 0);
@@ -530,7 +545,7 @@ public final class ToolRouter {
         return out;
     }
 
-    /** Builds per-chunk payloads; clone_region dst anchor shifts with each chunk. */
+    /** Builds per-chunk payloads; clone_region dst anchors shift, fill_box holes clip per chunk. */
     private static List<JsonNode> chunkPayloads(String tool, JsonNode a, Bounds b) {
         JsonNode dstNode = a.path("dst");
         String boxKey = tool.equals("clone_region") ? "src" : "box";
@@ -548,6 +563,23 @@ public final class ToolRouter {
                 dst.add(dstNode.get(1).asInt() + (c[1] - b.y()));
                 dst.add(dstNode.get(2).asInt() + (c[2] - b.z()));
             }
+            if (p.has("holes") && p.get("holes").isArray()) {
+                ArrayNode clipped = MAPPER.createArrayNode();
+                for (JsonNode h : p.get("holes")) {
+                    int hx0 = Math.max(h.path("min").get(0).asInt(), c[0]);
+                    int hy0 = Math.max(h.path("min").get(1).asInt(), c[1]);
+                    int hz0 = Math.max(h.path("min").get(2).asInt(), c[2]);
+                    int hx1 = Math.min(h.path("max").get(0).asInt(), c[3]);
+                    int hy1 = Math.min(h.path("max").get(1).asInt(), c[4]);
+                    int hz1 = Math.min(h.path("max").get(2).asInt(), c[5]);
+                    if (hx0 > hx1 || hy0 > hy1 || hz0 > hz1) continue;
+                    ObjectNode n = clipped.addObject();
+                    n.putArray("min").add(hx0).add(hy0).add(hz0);
+                    n.putArray("max").add(hx1).add(hy1).add(hz1);
+                }
+                if (clipped.isEmpty()) p.remove("holes");
+                else p.set("holes", clipped);
+            }
             out.add(p);
         }
         return out;
@@ -564,6 +596,143 @@ public final class ToolRouter {
         for (OpJournal.JOp op : journal.queued(sessionId)) {
             applier.apply(sessionId, op, s);
         }
+    }
+
+    /**
+     * Compiles a sugar op to its fill_box(+holes) payload (layer-1 parity with
+     * the TS sugar compiler). Returns null on success, else a schema message.
+     */
+    private static String compileSugar(String tool, JsonNode a, String sessionId, ObjectNode out) {
+        String err = tool.equals("wall_run") ? compileWallRun(a, sessionId, out)
+            : compileFloorSlab(a, sessionId, out);
+        if (err != null) return err;
+        String block = out.path("block").asText("");
+        if (block.isEmpty()) return "material is required";
+        return null;
+    }
+
+    /**
+     * wall_run semantics: from/to are inclusive base endpoints (same y, one
+     * axis); thickness is one block on the perpendicular coordinate. Door
+     * openings start at the base row; window openings start one row above it.
+     * Opening offsets count from `from` toward `to`.
+     */
+    private static String compileWallRun(JsonNode a, String sessionId, ObjectNode out) {
+        JsonNode from = a.path("from");
+        JsonNode to = a.path("to");
+        if (!from.isArray() || from.size() != 3) return "wall_run from must be [x,y,z]";
+        if (!to.isArray() || to.size() != 3) return "wall_run requires to [x,y,z]";
+        String axis = a.path("axis").asText("");
+        if (!axis.equals("x") && !axis.equals("z")) return "wall_run axis must be x or z";
+        int height = a.path("height").asInt(0);
+        if (height < 1 || height > 64) return "wall_run height must be 1..64";
+        int fy = from.get(1).asInt();
+        if (fy != to.get(1).asInt()) return "wall_run from/to must share the same base y";
+        int ai = axis.equals("x") ? 0 : 2;
+        int pi = axis.equals("x") ? 2 : 0;
+        if (from.get(pi).asInt() != to.get(pi).asInt()) {
+            return "wall_run to must run along the " + axis + " axis";
+        }
+        int aRaw = from.get(ai).asInt();
+        int bRaw = to.get(ai).asInt();
+        int lo = Math.min(aRaw, bRaw);
+        int hi = Math.max(aRaw, bRaw);
+        int length = hi - lo + 1;
+        int perp = from.get(pi).asInt();
+
+        out.put("session_id", sessionId);
+        out.put("block", a.path("material").asText(""));
+        ObjectNode box = out.putObject("box");
+        ArrayNode min = box.putArray("min");
+        ArrayNode max = box.putArray("max");
+        if (axis.equals("x")) {
+            min.add(lo).add(fy).add(perp);
+            max.add(hi).add(fy + height - 1).add(perp);
+        } else {
+            min.add(perp).add(fy).add(lo);
+            max.add(perp).add(fy + height - 1).add(hi);
+        }
+
+        JsonNode openings = a.path("openings");
+        if (openings.isArray() && !openings.isEmpty()) {
+            if (openings.size() > 32) return "wall_run openings must be <= 32";
+            ArrayNode holes = out.putArray("holes");
+            int dir = bRaw >= aRaw ? 1 : -1;
+            for (JsonNode o : openings) {
+                int offset = o.path("offset").asInt(-1);
+                int width = o.path("width").asInt(0);
+                int oh = o.path("height").asInt(0);
+                String type = o.path("type").asText("");
+                if (!type.equals("door") && !type.equals("window")) return "opening type must be window or door";
+                if (offset < 0 || width < 1 || offset + width > length) return "opening outside wall run";
+                if (type.equals("door") && oh > height) return "door is taller than the wall";
+                if (type.equals("window") && oh + 1 > height) return "window is taller than the wall";
+                int s0 = aRaw + dir * offset;
+                int s1 = s0 + dir * (width - 1);
+                int hlo = Math.min(s0, s1);
+                int hhi = Math.max(s0, s1);
+                int y0 = fy + (type.equals("door") ? 0 : 1);
+                int y1 = y0 + oh - 1;
+                ObjectNode hole = holes.addObject();
+                ArrayNode hmin = hole.putArray("min");
+                ArrayNode hmax = hole.putArray("max");
+                if (axis.equals("x")) {
+                    hmin.add(hlo).add(y0).add(perp);
+                    hmax.add(hhi).add(y1).add(perp);
+                } else {
+                    hmin.add(perp).add(y0).add(hlo);
+                    hmax.add(perp).add(y1).add(hhi);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** floor_slab semantics: top layer at box.min.y, thickness extends downward. */
+    private static String compileFloorSlab(JsonNode a, String sessionId, ObjectNode out) {
+        JsonNode b = a.path("box");
+        JsonNode mn = b.path("min");
+        JsonNode mx = b.path("max");
+        if (!mn.isArray() || mn.size() != 3 || !mx.isArray() || mx.size() != 3) {
+            return "floor_slab box must be {min:[x,y,z],max:[x,y,z]}";
+        }
+        for (int i = 0; i < 3; i++) {
+            if (mn.get(i).asInt() > mx.get(i).asInt()) return "floor_slab box is inverted";
+        }
+        int thickness = a.path("thickness").asInt(1);
+        if (thickness < 1 || thickness > 16) return "floor_slab thickness must be 1..16";
+        out.put("session_id", sessionId);
+        out.put("block", a.path("material").asText(""));
+        ObjectNode box = out.putObject("box");
+        ArrayNode min = box.putArray("min");
+        ArrayNode max = box.putArray("max");
+        min.add(mn.get(0).asInt()).add(mn.get(1).asInt() - thickness + 1).add(mn.get(2).asInt());
+        max.add(mx.get(0).asInt()).add(mn.get(1).asInt()).add(mx.get(2).asInt());
+        return null;
+    }
+
+    /** Layer-1 hole guard: 1..16 boxes, each valid and fully inside the fill box. */
+    private static String validateHoles(JsonNode a, Bounds box) {
+        JsonNode holes = a.path("holes");
+        if (holes.isMissingNode() || holes.isNull()) return null;
+        if (!holes.isArray() || holes.size() < 1 || holes.size() > 16) return "holes must be an array of 1..16 boxes";
+        for (int i = 0; i < holes.size(); i++) {
+            JsonNode h = holes.get(i);
+            JsonNode mn = h.path("min");
+            JsonNode mx = h.path("max");
+            if (!mn.isArray() || mn.size() != 3 || !mx.isArray() || mx.size() != 3) {
+                return "holes[" + i + "] must be {min:[x,y,z],max:[x,y,z]}";
+            }
+            for (int d = 0; d < 3; d++) {
+                if (mn.get(d).asInt() > mx.get(d).asInt()) return "holes[" + i + "] is inverted";
+            }
+            if (box != null) {
+                Bounds hb = Bounds.ofCorners(mn.get(0).asInt(), mn.get(1).asInt(), mn.get(2).asInt(),
+                    mx.get(0).asInt(), mx.get(1).asInt(), mx.get(2).asInt());
+                if (!box.contains(hb)) return "holes[" + i + "] outside box";
+            }
+        }
+        return null;
     }
 
     private Bounds boundsOf(JsonNode a) {

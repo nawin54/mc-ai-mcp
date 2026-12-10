@@ -29,8 +29,20 @@ export const TOOLS: ToolDef[] = [
     description: "Compact top-down height grid (text) for review. Scale <= 128.",
     input: z.object({ session_id: sessionId, region: box.optional(), scale: z.number().int().min(8).max(128).optional() }) },
   { name: "fill_box", mutating: true,
-    description: "PRIMARY BULK TOOL. Fill an axis-aligned box with a block. Must be inside the session extent. Asynchronous: returns ticket_id. Optional states set block state properties (e.g. {facing:\"north\"}); adapters without block_states reject them.",
-    input: z.object({ session_id: sessionId, box, block: BLOCK, states: states.optional(), wait: z.boolean().optional() }) },
+    description: "PRIMARY BULK TOOL. Fill an axis-aligned box with a block. Must be inside the session extent. Asynchronous: returns ticket_id. Optional holes (1..16 boxes, each inside the fill box) are skipped, so windows/doors are carved in the same op. Optional states set block state properties (e.g. {facing:\"north\"}); adapters without block_states reject them.",
+    input: z.object({ session_id: sessionId, box, block: BLOCK, states: states.optional(),
+      holes: z.array(box).min(1).max(16).optional(), wait: z.boolean().optional() }) },
+  { name: "wall_run", mutating: true,
+    description: "SUGAR. Straight 1-block-thick wall from/to base endpoints (same y, along axis x or z) with height and material, compiled server-side into ONE fill_box+holes op. Openings carve window/door holes: door starts at the base row, window one row above it; offsets count from `from` toward `to`. Door height <= wall height; window height+1 <= wall height.",
+    input: z.object({ session_id: sessionId, from: pos, to: pos.optional(), axis: z.enum(["x","z"]),
+      height: z.number().int().min(1).max(64), material: BLOCK,
+      openings: z.array(z.object({ offset: z.number().int().min(0).max(4095),
+        width: z.number().int().min(1).max(256), height: z.number().int().min(1).max(64),
+        type: z.enum(["window","door"]) })).max(32).optional() }) },
+  { name: "floor_slab", mutating: true,
+    description: "SUGAR. Thin floor slab compiled server-side into ONE fill_box op: the top layer sits at box.min.y and thickness (1..16, default 1) extends downward; box gives the horizontal footprint and the level.",
+    input: z.object({ session_id: sessionId, box, material: BLOCK,
+      thickness: z.number().int().min(1).max(16).optional() }) },
   { name: "replace_blocks", mutating: true,
     description: "Replace ONLY matching blocks with another block inside the session extent (mask replace); e.g. grass->dirt under paths or palette swaps. Optional to_states applies state properties to the replacement.",
     input: z.object({ session_id: sessionId, box, from: z.union([BLOCK_ID, z.array(BLOCK_ID).min(1).max(16)]), to: BLOCK_ID, to_states: states.optional() }) },
@@ -97,8 +109,8 @@ export const TOOLS: ToolDef[] = [
       page: z.number().int().min(0).max(10000).optional() }) },
 ];
 
-/** World ops allowed inside apply_ops; session/control/spawn tools are excluded. */
-export const BATCH_OP_TOOLS = ["set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"] as const;
+/** World ops allowed inside apply_ops; session/control/spawn tools are excluded. Sugar ops are compiled per entry. */
+export const BATCH_OP_TOOLS = ["set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation", "wall_run", "floor_slab"] as const;
 
 const batchVariants = BATCH_OP_TOOLS.map((name) => {
   const def = TOOLS.find((t) => t.name === name)!;
@@ -107,7 +119,7 @@ const batchVariants = BATCH_OP_TOOLS.map((name) => {
 });
 
 TOOLS.push({ name: "apply_ops", mutating: true,
-  description: "BULK BATCH TOOL. Run 1..256 world ops in ONE call, in order: set_block, fill_box, replace_blocks, clone_region, paste_template, clear_foundation. Each op is journaled separately (undo_last still reverts step by step). At the first invalid or rejected op the batch stops: earlier ops still run and the reply is {executed, error_index, error, remaining}.",
+  description: "BULK BATCH TOOL. Run 1..256 world ops in ONE call, in order: set_block, fill_box (incl. holes), replace_blocks, clone_region, paste_template, clear_foundation, wall_run, floor_slab (sugar compiled to fill_box). Each op is journaled separately (undo_last still reverts step by step). At the first invalid or rejected op the batch stops: earlier ops still run and the reply is {executed, error_index, error, remaining}.",
   input: z.object({ session_id: sessionId,
     ops: z.array(z.discriminatedUnion("op", batchVariants as any)).min(1).max(256) }) });
 

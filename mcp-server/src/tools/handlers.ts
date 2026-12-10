@@ -90,6 +90,30 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   }
   if (name === "list_templates") return { templates: [...TEMPLATES.keys()], builtin: BUILTIN_TEMPLATES };
   if (name === "save_template") registerTemplate(r.value.name);
+  if (name === "apply_ops") {
+    const sid: string = r.value.session_id;
+    const s = ctx.sessions.get(sid);
+    const ops: any[] = r.value.ops;
+    let first = 0;
+    let last = 0;
+    for (let i = 0; i < ops.length; i++) {
+      const { op, ...args } = ops[i];
+      const inner = validateCall(op, { ...args, session_id: sid }, ctx);
+      if (!inner.ok) {
+        return {
+          executed: i, error_index: i, error: inner.error, code: inner.code, remaining: ops.length - i - 1,
+          ...(first ? { seq: first, seq_end: last } : {}),
+        };
+      }
+      for (const payload of chunkPayload(op, inner.value)) {
+        const queued = ctx.queue.enqueue(sid, op, payload);
+        if (!first) first = queued.seq;
+        last = queued.seq;
+      }
+    }
+    ctx.hub?.dispatchPending?.(sid, s.adapterId);
+    return { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: ops.length, remaining: 0 };
+  }
   if (name === "compose_zone") {
     let first = 0;
     let last = 0;

@@ -97,6 +97,20 @@ export const TOOLS: ToolDef[] = [
       page: z.number().int().min(0).max(10000).optional() }) },
 ];
 
+/** World ops allowed inside apply_ops; session/control/spawn tools are excluded. */
+export const BATCH_OP_TOOLS = ["set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"] as const;
+
+const batchVariants = BATCH_OP_TOOLS.map((name) => {
+  const def = TOOLS.find((t) => t.name === name)!;
+  const { session_id: _omit, ...args } = (def.input as z.ZodObject<any>).shape;
+  return z.object({ op: z.literal(name), ...args });
+});
+
+TOOLS.push({ name: "apply_ops", mutating: true,
+  description: "BULK BATCH TOOL. Run 1..256 world ops in ONE call, in order: set_block, fill_box, replace_blocks, clone_region, paste_template, clear_foundation. Each op is journaled separately (undo_last still reverts step by step). At the first invalid or rejected op the batch stops: earlier ops still run and the reply is {executed, error_index, error, remaining}.",
+  input: z.object({ session_id: sessionId,
+    ops: z.array(z.discriminatedUnion("op", batchVariants as any)).min(1).max(256) }) });
+
 export function getTool(name: string): ToolDef {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) throw new Error(`unknown tool: ${name}`);

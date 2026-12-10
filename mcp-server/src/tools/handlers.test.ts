@@ -134,6 +134,63 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "hub_unavailable" });
   });
 
+  it("apply_ops enqueues one journal op per inner op in order", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("apply_ops", { session_id: s.id, ops: [
+      { op: "fill_box", box: { min: [0,64,0], max: [3,64,3] }, block: "minecraft:stone" },
+      { op: "set_block", pos: [5,64,5], block: "minecraft:dirt" },
+      { op: "fill_box", box: { min: [0,64,8], max: [1,64,9] }, block: "minecraft:glass" },
+    ] }, ctx);
+    expect(r.executed).toBe(3);
+    expect(r.remaining).toBe(0);
+    expect(r.seq).toBe(1);
+    expect(r.seq_end).toBe(3);
+    expect(queue.depth(s.id)).toBe(3);
+    expect(queue.get(1, s.id)?.type).toBe("fill_box");
+    expect(queue.get(2, s.id)?.type).toBe("set_block");
+    expect(queue.get(3, s.id)?.type).toBe("fill_box");
+  });
+
+  it("apply_ops stops at the first invalid op and keeps earlier ops", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("apply_ops", { session_id: s.id, ops: [
+      { op: "fill_box", box: { min: [0,64,0], max: [1,64,1] }, block: "minecraft:stone" },
+      { op: "fill_box", box: { min: [99,64,0], max: [100,64,1] }, block: "minecraft:stone" },
+      { op: "set_block", pos: [2,64,2], block: "minecraft:dirt" },
+    ] }, ctx);
+    expect(r.executed).toBe(1);
+    expect(r.error_index).toBe(1);
+    expect(r.code).toBe("out_of_extent");
+    expect(r.remaining).toBe(1);
+    expect(queue.depth(s.id)).toBe(1);
+  });
+
+  it("apply_ops rejects oversized batches, foreign ops and inactive sessions", async () => {
+    const { ctx, sessions } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const many = Array.from({ length: 257 }, () => ({ op: "set_block", pos: [0,64,0], block: "minecraft:dirt" }));
+    await expect(handleTool("apply_ops", { session_id: s.id, ops: many }, ctx)).rejects.toMatchObject({ code: "schema" });
+    await expect(handleTool("apply_ops", { session_id: s.id, ops: [{ op: "session_end", keep_blocks: true }] }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+    await expect(handleTool("apply_ops", { session_id: "5f0c0f0a-0000-4000-8000-000000000000", ops: [
+      { op: "set_block", pos: [0,64,0], block: "minecraft:dirt" }] }, ctx))
+      .rejects.toMatchObject({ code: "session_inactive" });
+  });
+
+  it("apply_ops counts a chunked inner op as one executed op", async () => {
+    const { ctx, sessions, queue } = setup();
+    ctx.config.bulkOpsPerCall = 262144;
+    const s = sessions.start({ name: "big", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 64, dy: 64, dz: 64 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("apply_ops", { session_id: s.id, ops: [
+      { op: "fill_box", box: { min: [0,64,0], max: [63,127,63] }, block: "minecraft:stone" },
+    ] }, ctx);
+    expect(r.executed).toBe(1);
+    expect(queue.depth(s.id)).toBe(128);
+    expect(r.seq_end - r.seq).toBe(127);
+  });
+
   it("entity tools enqueue ops and pass states through", async () => {
     const { ctx, sessions, queue } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

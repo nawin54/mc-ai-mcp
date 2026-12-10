@@ -265,6 +265,49 @@ describe("15-tool contract suite", () => {
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);
 
+  it("apply_ops runs a batch in one dispatch frame; undo_last reverts only the last op", async () => {
+    const sid = await newSession("batch");
+    const x = originOf(sid);
+    const before = adapter.world.size;
+    const batch = await call("apply_ops", { session_id: sid, ops: [
+      { op: "fill_box", box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" },
+      { op: "set_block", pos: [x, 0, 4], block: "minecraft:glass" },
+      { op: "fill_box", box: { min: [x + 2, 0, 0], max: [x + 3, 0, 0] }, block: "minecraft:dirt" },
+    ] });
+    expect(batch.executed).toBe(3);
+    expect(batch.remaining).toBe(0);
+    expect(batch.ticket_id).toBeTruthy();
+    await poll0(sid);
+    await waitFor(() => adapter.dispatchLog[adapter.dispatchLog.length - 1] === 3);
+    expect(adapter.world.size).toBe(before + 4 + 1 + 2);
+    expect(adapter.world.get(`${x},0,4`)).toBe("minecraft:glass");
+    await call("undo_last", { session_id: sid, ops: 1 });
+    await poll0(sid);
+    expect(adapter.world.get(`${x + 2},0,0`)).toBeUndefined();
+    expect(adapter.world.get(`${x},0,4`)).toBe("minecraft:glass");
+    expect(adapter.world.size).toBe(before + 4 + 1);
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
+  it("apply_ops stops at the first invalid op and keeps the valid prefix", async () => {
+    const sid = await newSession("batchstop");
+    const x = originOf(sid);
+    const before = adapter.world.size;
+    const r = await call("apply_ops", { session_id: sid, ops: [
+      { op: "fill_box", box: { min: [x, 0, 0], max: [x + 1, 0, 1] }, block: "minecraft:stone" },
+      { op: "fill_box", box: { min: [x + 8, 0, 0], max: [x + 9, 0, 1] }, block: "minecraft:stone" },
+      { op: "set_block", pos: [x, 0, 6], block: "minecraft:dirt" },
+    ] });
+    expect(r.executed).toBe(1);
+    expect(r.error_index).toBe(1);
+    expect(r.code).toBe("out_of_extent");
+    expect(r.remaining).toBe(1);
+    await poll0(sid);
+    expect(adapter.world.size).toBe(before + 4);
+    expect(adapter.world.get(`${x},0,6`)).toBeUndefined();
+    await call("session_end", { session_id: sid, keep_blocks: true });
+  }, 15000);
+
   it("capture_view heightmap text; topdown_png returns a PNG", async () => {
     const sid = await newSession("view");
     const x = originOf(sid);

@@ -131,6 +131,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        router.setRegistryProvider(this::registryIds);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -214,7 +215,8 @@ public final class PaperPlugin extends JavaPlugin {
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
-        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        client.setRegistryResponder(this::registryIds);
+        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();
         getLogger().info("mc-ai-mcp broker adapter connected as " + config.adapterId());
@@ -488,6 +490,24 @@ public final class PaperPlugin extends JavaPlugin {
         row.put("weather", w != null && w.hasStorm() ? "rain" : "clear");
         row.put("dimension", w == null ? "world" : w.getName());
         return row;
+    }
+
+    /** Block/entity id catalog for search_registry (Material/EntityType from the running server). */
+    private java.util.List<String> registryIds(String kind) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if ("entity".equals(kind)) {
+            for (org.bukkit.entity.EntityType t : org.bukkit.entity.EntityType.values()) {
+                String name = t.name().toLowerCase(java.util.Locale.ROOT);
+                if (!name.equals("unknown")) out.add("minecraft:" + name);
+            }
+            return out;
+        }
+        for (org.bukkit.Material m : org.bukkit.Material.values()) {
+            String name = m.name();
+            if (name.startsWith("LEGACY_") || !m.isBlock()) continue;
+            out.add("minecraft:" + name.toLowerCase(java.util.Locale.ROOT));
+        }
+        return out;
     }
 
     private void pumpFrames() {

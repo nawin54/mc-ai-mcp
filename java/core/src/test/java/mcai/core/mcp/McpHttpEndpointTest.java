@@ -32,6 +32,9 @@ class McpHttpEndpointTest {
         ToolRouter router = new ToolRouter(sessions, journal,
             (sid, op, s) -> journal.ack(sid, op.seq(), "applied", null), sid -> { },
             s -> List.of("zz", "zz"), () -> 0L, 512, 100_000);
+        router.setRegistryProvider(kind -> "entity".equals(kind)
+            ? List.of("minecraft:armor_stand", "minecraft:cow")
+            : List.of("minecraft:oak_stairs", "minecraft:stone", "minecraft:stone_bricks"));
         endpoint = new McpHttpEndpoint("127.0.0.1", 0, Set.of(TOKEN), router, "0.2.0-test");
         endpoint.start();
     }
@@ -63,7 +66,7 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(22, tools.size());
+        assertEquals(23, tools.size());
         boolean hasBulk = false;
         for (JsonNode t : tools) {
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
@@ -81,6 +84,17 @@ class McpHttpEndpointTest {
         JsonNode body = MAPPER.readTree(r.body());
         String text = body.path("result").path("content").get(0).path("text").asText();
         assertTrue(text.contains("\"id\""));
+    }
+
+    @Test
+    void searchRegistryCallReturnsFilteredIds() throws Exception {
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"search_registry\","
+            + "\"arguments\":{\"kind\":\"block\",\"query\":\"stairs\"}}}";
+        HttpResponse<String> r = post(call, true);
+        JsonNode body = MAPPER.readTree(r.body());
+        String text = body.path("result").path("content").get(0).path("text").asText();
+        assertTrue(text.contains("\"minecraft:oak_stairs\""));
+        assertTrue(text.contains("\"total\":1"));
     }
 
     @Test

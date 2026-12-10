@@ -12,4 +12,9 @@ public interface Providers {
     interface World {
         Map<String, Object> world();
     }
+
+    /** Registry catalog backing search_registry; kind is "block" or "entity". */
+    interface Registry {
+        List<String> ids(String kind);
+    }
 }

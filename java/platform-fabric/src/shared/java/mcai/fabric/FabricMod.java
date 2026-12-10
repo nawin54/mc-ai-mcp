@@ -94,6 +94,7 @@ public final class FabricMod implements ModInitializer {
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        router.setRegistryProvider(this::registryIds);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         if (config.embeddedEnabled()) {
             try {
@@ -163,6 +164,21 @@ public final class FabricMod implements ModInitializer {
         row.put("time", time);
         row.put("weather", rain ? "rain" : "clear");
         return row;
+    }
+
+    /** Block/entity id catalog for search_registry (Registries hold the frozen runtime registries). */
+    private java.util.List<String> registryIds(String kind) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if ("entity".equals(kind)) {
+            for (net.minecraft.entity.EntityType<?> type : net.minecraft.registry.Registries.ENTITY_TYPE) {
+                out.add(net.minecraft.registry.Registries.ENTITY_TYPE.getId(type).toString());
+            }
+        } else {
+            for (net.minecraft.block.Block block : net.minecraft.registry.Registries.BLOCK) {
+                out.add(net.minecraft.registry.Registries.BLOCK.getId(block).toString());
+            }
+        }
+        return out;
     }
 
     private void pumpFrames() {
@@ -258,7 +274,8 @@ public final class FabricMod implements ModInitializer {
         client.setHeightmapResponder((minX, minZ, dx, dz, maxY) -> writer.heightmap(minX, minZ, dx, dz, maxY));
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
-        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        client.setRegistryResponder(this::registryIds);
+        client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();
         LOG.info("mc-ai-mcp broker adapter connected as {}", config.adapterId());

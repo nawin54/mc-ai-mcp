@@ -89,6 +89,12 @@ export const TOOLS: ToolDef[] = [
   { name: "summon_mob", mutating: true,
     description: "Decoration: summon a mob by namespaced type (e.g. minecraft:pig) at pos with an optional custom name. Entities are tracked per session for undo_last and session_end(keep_blocks=false).",
     input: z.object({ session_id: sessionId, type: BLOCK_ID, pos, name: z.string().min(1).max(64).optional() }) },
+  { name: "search_registry", mutating: false,
+    description: "Read-only catalog search over the first online adapter's block or entity ids (e.g. query 'stairs' or 'armor_stand') to avoid guessing ids. Substring match on minecraft:<path>, sorted, paged. No session_id required; empty query browses the first page.",
+    input: z.object({ kind: z.enum(["block","entity"]),
+      query: z.string().max(64).optional(),
+      limit: z.number().int().min(1).max(50).optional(),
+      page: z.number().int().min(0).max(10000).optional() }) },
 ];
 
 export function getTool(name: string): ToolDef {

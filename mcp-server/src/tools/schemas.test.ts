@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 22 tools", () => { expect(TOOLS).toHaveLength(22); });
+  it("exposes exactly 23 tools", () => { expect(TOOLS).toHaveLength(23); });
   it("set_block is a guarded fine-edit tool", () => {
     const t = getTool("set_block");
     expect(t.mutating).toBe(true);

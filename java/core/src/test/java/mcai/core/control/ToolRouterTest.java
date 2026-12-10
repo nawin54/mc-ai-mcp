@@ -59,6 +59,27 @@ class ToolRouterTest {
     }
 
     @Test
+    void searchRegistryFiltersPagesAndValidates() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        JsonNode empty = h.ok("search_registry", "{\"kind\":\"block\",\"query\":\"stairs\"}");
+        assertEquals(0, empty.path("total").asInt());
+        h.router.setRegistryProvider(kind -> "entity".equals(kind)
+            ? List.of("minecraft:cow", "minecraft:armor_stand")
+            : List.of("minecraft:oak_stairs", "minecraft:stone", "minecraft:stone_brick_stairs"));
+        JsonNode stairs = h.ok("search_registry", "{\"kind\":\"block\",\"query\":\"stairs\"}");
+        assertEquals(2, stairs.path("total").asInt());
+        assertEquals("minecraft:oak_stairs", stairs.path("ids").get(0).asText());
+        JsonNode paged = h.ok("search_registry", "{\"kind\":\"block\",\"query\":\"stairs\",\"limit\":1,\"page\":1}");
+        assertEquals(1, paged.path("ids").size());
+        assertFalse(paged.path("has_more").asBoolean());
+        JsonNode browse = h.ok("search_registry", "{\"kind\":\"block\"}");
+        assertEquals(3, browse.path("total").asInt());
+        JsonNode entity = h.ok("search_registry", "{\"kind\":\"entity\",\"query\":\"cow\"}");
+        assertEquals("minecraft:cow", entity.path("ids").get(0).asText());
+        assertEquals("schema", h.err("search_registry", "{\"kind\":\"item\"}").code());
+    }
+
+    @Test
     void fillBoxTicketDrainAndExtentGuard() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

@@ -19,6 +19,19 @@ export type MockAdapterOpts = {
 const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
 const SNAPSHOT_RING = 8;
 
+/** Small fixed catalog so registry searches are testable without a live server. */
+export const MOCK_REGISTRY: Record<"block" | "entity", string[]> = {
+  block: [
+    "minecraft:air", "minecraft:dark_oak_planks", "minecraft:dirt", "minecraft:glass",
+    "minecraft:grass_block", "minecraft:oak_fence", "minecraft:oak_planks", "minecraft:oak_stairs",
+    "minecraft:smooth_stone", "minecraft:stone", "minecraft:stone_brick_stairs", "minecraft:stone_bricks",
+  ],
+  entity: [
+    "minecraft:armor_stand", "minecraft:chicken", "minecraft:cow", "minecraft:item_frame",
+    "minecraft:pig", "minecraft:sheep", "minecraft:skeleton", "minecraft:zombie",
+  ],
+};
+
 /** Block string with optional state suffix, e.g. minecraft:oak_stairs[facing=east,half=top]. */
 export function blockWithStates(id: string, states?: BlockStates): string {
   if (!states || Object.keys(states).length === 0) return id;
@@ -76,7 +89,7 @@ export class MockAdapter {
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true },
     }));
   }
 
@@ -102,6 +115,21 @@ export class MockAdapter {
     }
     if (msg.kind === "request_heightmap") {
       this.ws?.send(JSON.stringify({ v: 1, kind: "heightmap_result", requestId: msg.requestId, lines: this.heightmap(msg.sessionId) }));
+      return;
+    }
+    if (msg.kind === "request_registry") {
+      const req: any = msg;
+      const kind = req.registry_kind === "entity" ? "entity" : "block";
+      const q = String(req.query ?? "").toLowerCase();
+      const limit = Math.min(50, Math.max(1, Number(req.limit) || 50));
+      const page = Math.max(0, Number(req.page) || 0);
+      const hits = MOCK_REGISTRY[kind].filter((id) => id.includes(q)).sort();
+      const from = Math.min(hits.length, page * limit);
+      const ids = hits.slice(from, from + limit);
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "registry_result", requestId: req.requestId, ids,
+        total: hits.length, has_more: from + ids.length < hits.length,
+      }));
       return;
     }
     if (msg.kind === "control") {

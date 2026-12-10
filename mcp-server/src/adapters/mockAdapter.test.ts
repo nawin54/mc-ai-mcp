@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { WebSocketServer } from "ws";
 import { MockAdapter, blockWithStates } from "./mockAdapter.js";
+import { AdapterHub } from "../connector/hub.js";
+import { OpQueue } from "../queue/opQueue.js";
 
 const adapter = (entityMax = 512) => new MockAdapter({ url: "ws://unused", adapterId: "paper-1", token: "t", entityMax });
 const op = (seq: number, type: string, payload: Record<string, unknown>) => ({ seq, sessionId: "s1", type, payload });
@@ -40,6 +45,34 @@ describe("mockAdapter entity registry", () => {
     a.applyOp(op(1, "spawn_armor_stand", { session_id: "s2", pos: [0, 64, 0] }));
     a.applyOp(op(2, "session_end", { session_id: "s2", keep_blocks: true }));
     expect(a.entities.get("s2")?.length).toBe(1);
+  });
+
+  it("serves registry searches over the broker protocol", async () => {
+    const queue = new OpQueue(":memory:");
+    const hub = new AdapterHub(queue, { adapterTokens: { "paper-1": "t" } });
+    const wss = new WebSocketServer({ port: 0 });
+    hub.attach(wss);
+    await once(wss, "listening");
+    const port = (wss.address() as AddressInfo).port;
+    const a = new MockAdapter({ url: `ws://127.0.0.1:${port}/adapter`, adapterId: "paper-1", token: "t" });
+    await a.start();
+    try {
+      const t0 = Date.now();
+      while (!hub.isOnline("paper-1")) {
+        if (Date.now() - t0 > 2000) throw new Error("adapter did not register");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const page = await hub.requestRegistry("paper-1", { kind: "block", query: "stairs", limit: 1, page: 0 });
+      expect(page).toEqual({ ids: ["minecraft:oak_stairs"], total: 2, has_more: true });
+      const entities = await hub.requestRegistry("paper-1", { kind: "entity", query: "cow" });
+      expect(entities.ids).toEqual(["minecraft:cow"]);
+      const browse = await hub.requestRegistry("paper-1", { kind: "block", limit: 3, page: 0 });
+      expect(browse.ids).toHaveLength(3);
+      expect(browse.has_more).toBe(true);
+    } finally {
+      await a.stop();
+      await new Promise<void>((r) => wss.close(() => r()));
+    }
   });
 
   it("applies states to set_block and replace_blocks by type id only", () => {

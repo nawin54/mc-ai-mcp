@@ -175,16 +175,16 @@ public final class NeoForgeMod {
         return row;
     }
 
-    /** Block/entity id catalog for search_registry (BuiltInRegistries). */
+    /** Block/entity id catalog for search_registry (BuiltInRegistries; id class varies per era). */
     private java.util.List<String> registryIds(String kind) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if ("entity".equals(kind)) {
-            for (net.minecraft.resources.ResourceLocation id : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.keySet()) {
-                out.add(id.toString());
+            for (Object id : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.keySet()) {
+                out.add(String.valueOf(id));
             }
         } else {
-            for (net.minecraft.resources.ResourceLocation id : net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet()) {
-                out.add(id.toString());
+            for (Object id : net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet()) {
+                out.add(String.valueOf(id));
             }
         }
         return out;

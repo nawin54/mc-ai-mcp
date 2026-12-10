@@ -47,7 +47,8 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("spawn_armor_stand", "Decoration: spawn an armor stand (pose preset, small/invisible/arms, held_item, yaw). Tracked per session for undo_last/session_end."),
         Map.entry("spawn_display", "Decoration: spawn a Java display entity (item|block|text) with scale, yaw and billboard; needs entity_decor capability."),
         Map.entry("spawn_item_frame", "Decoration: spawn an item frame facing north/south/east/west/up/down with an optional item."),
-        Map.entry("summon_mob", "Decoration: summon a namespaced mob type at pos with an optional custom name. Tracked per session.")
+        Map.entry("summon_mob", "Decoration: summon a namespaced mob type at pos with an optional custom name. Tracked per session."),
+        Map.entry("search_registry", "Read-only catalog search over block or entity ids (substring match on minecraft:<path>); paged, limit <= 50. Use before building to avoid guessing ids.")
     );
 
     private final HttpServer server;

@@ -15,7 +15,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 22-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 23-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  */
@@ -55,6 +55,8 @@ public final class ToolRouter {
     private final Set<String> builtinTemplates = new HashSet<>();
     private volatile boolean entityDecor;
     private volatile boolean blockStates;
+    private volatile boolean registrySearch;
+    private volatile Providers.Registry registryProvider = kind -> List.of();
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
@@ -97,6 +99,12 @@ public final class ToolRouter {
     public void setCapabilities(boolean entityDecor, boolean blockStates) {
         this.entityDecor = entityDecor;
         this.blockStates = blockStates;
+    }
+
+    /** Wires the registry catalog; advertises registry_search once a provider is set. */
+    public void setRegistryProvider(Providers.Registry provider) {
+        this.registryProvider = provider == null ? kind -> List.of() : provider;
+        this.registrySearch = provider != null;
     }
 
     private Result composeZone(JsonNode a) {
@@ -149,6 +157,7 @@ public final class ToolRouter {
                 case "get_heightmap" -> getHeightmap(args, false);
                 case "get_players" -> getPlayers();
                 case "get_world_state" -> getWorldState();
+                case "search_registry" -> searchRegistry(args);
                 case "capture_view" -> getHeightmap(args, true);
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
@@ -186,6 +195,7 @@ public final class ToolRouter {
             caps.put("native_templates", true);
             caps.put("entity_decor", entityDecor);
             caps.put("block_states", blockStates);
+            caps.put("registry_search", registrySearch);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {
@@ -247,6 +257,22 @@ public final class ToolRouter {
     private Result getWorldState() {
         ObjectNode out = MAPPER.createObjectNode();
         out.set("world", MAPPER.valueToTree(worldProvider.world()));
+        return Result.ok(out);
+    }
+
+    private Result searchRegistry(JsonNode a) {
+        String kind = a.path("kind").asText("");
+        if (!kind.equals("block") && !kind.equals("entity")) {
+            return Result.err("schema", "kind must be block|entity");
+        }
+        RegistrySearch.Page page = RegistrySearch.search(
+            registryProvider.ids(kind), a.path("query").asText(""),
+            a.path("limit").asInt(RegistrySearch.MAX_LIMIT), a.path("page").asInt(0));
+        ObjectNode out = MAPPER.createObjectNode();
+        ArrayNode ids = out.putArray("ids");
+        page.ids().forEach(ids::add);
+        out.put("total", page.total());
+        out.put("has_more", page.hasMore());
         return Result.ok(out);
     }
 

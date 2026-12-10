@@ -141,6 +141,46 @@ class ConnectorClientTest {
     }
 
     @Test
+    void registryRequestsAreAnsweredFromTheResponder() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send("{\"v\":1,\"kind\":\"request_registry\",\"requestId\":\"r1\","
+                    + "\"registry_kind\":\"entity\",\"query\":\"cow\",\"limit\":5,\"page\":0}");
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                frames.add(text);
+            }
+        }));
+        server.start();
+
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0,
+            60_000, 100, 1_000);
+        client.setRegistryResponder(kind -> "entity".equals(kind)
+            ? List.of("minecraft:cow", "minecraft:armor_stand") : List.of("minecraft:stone"));
+        client.setCapabilities(true, true, true);
+        client.start();
+
+        boolean sawReply = false;
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (!sawReply && System.currentTimeMillis() < deadline) {
+            String frame = frames.poll(500, TimeUnit.MILLISECONDS);
+            if (frame != null && frame.contains("\"kind\":\"registry_result\"")) {
+                assertTrue(frame.contains("\"requestId\":\"r1\""));
+                assertTrue(frame.contains("\"minecraft:cow\""));
+                assertTrue(frame.contains("\"total\":1"));
+                sawReply = true;
+            }
+        }
+        assertTrue(sawReply, "expected registry_result frame");
+    }
+
+    @Test
     void heartbeatCarriesWatermarks() throws Exception {
         BlockingQueue<String> frames = new LinkedBlockingQueue<>();
         server = new MockWebServer();

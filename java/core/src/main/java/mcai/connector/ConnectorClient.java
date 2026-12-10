@@ -51,6 +51,7 @@ public final class ConnectorClient implements AutoCloseable {
     private volatile ControlHandler controlHandler;
     private volatile mcai.core.control.Providers.Players playersResponder;
     private volatile mcai.core.control.Providers.World worldResponder;
+    private volatile mcai.core.control.Providers.Registry registryResponder;
 
     public void setPlayersResponder(mcai.core.control.Providers.Players responder) {
         this.playersResponder = responder;
@@ -60,17 +61,23 @@ public final class ConnectorClient implements AutoCloseable {
         this.worldResponder = responder;
     }
 
+    public void setRegistryResponder(mcai.core.control.Providers.Registry responder) {
+        this.registryResponder = responder;
+    }
+
     public void setControlHandler(ControlHandler handler) {
         this.controlHandler = handler;
     }
 
     private volatile boolean entityDecor;
     private volatile boolean blockStates;
+    private volatile boolean registrySearch;
 
     /** Adapter capability flags advertised in heartbeats (set once the writer is wired). */
-    public void setCapabilities(boolean entityDecor, boolean blockStates) {
+    public void setCapabilities(boolean entityDecor, boolean blockStates, boolean registrySearch) {
         this.entityDecor = entityDecor;
         this.blockStates = blockStates;
+        this.registrySearch = registrySearch;
     }
 
     private final URI url;
@@ -184,6 +191,7 @@ public final class ConnectorClient implements AutoCloseable {
         caps.put("native_templates", true);
         caps.put("entity_decor", entityDecor);
         caps.put("block_states", blockStates);
+        caps.put("registry_search", registrySearch);
         send(msg.toString());
     }
 
@@ -293,6 +301,21 @@ public final class ConnectorClient implements AutoCloseable {
                 mcai.core.control.Providers.World responder = worldResponder;
                 reply.set("world", MAPPER.valueToTree(responder != null
                     ? responder.world() : java.util.Map.of("time", 0L, "weather", "clear")));
+                send(reply.toString());
+            } else if ("request_registry".equals(kind)) {
+                String registryKind = "entity".equals(msg.path("registry_kind").asText("block")) ? "entity" : "block";
+                mcai.core.control.Providers.Registry responder = registryResponder;
+                java.util.List<String> all = responder == null ? java.util.List.of() : responder.ids(registryKind);
+                mcai.core.control.RegistrySearch.Page page = mcai.core.control.RegistrySearch.search(
+                    all, msg.path("query").asText(""), msg.path("limit").asInt(50), msg.path("page").asInt(0));
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "registry_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                var arr = reply.putArray("ids");
+                for (String id : page.ids()) arr.add(id);
+                reply.put("total", page.total());
+                reply.put("has_more", page.hasMore());
                 send(reply.toString());
             }
         } catch (Exception ignored) {

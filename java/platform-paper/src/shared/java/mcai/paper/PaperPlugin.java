@@ -258,6 +258,23 @@ public final class PaperPlugin extends JavaPlugin {
         };
     }
 
+    /**
+     * Biome key via reflection: org.bukkit.block.Biome is a class in the 1.21.1
+     * compile API but an interface on 1.21.3+ servers (class -> interface breaks
+     * direct getKey() calls with IncompatibleClassChangeError).
+     */
+    private static String biomeKey(org.bukkit.World world, int x, int y, int z) {
+        Object biome = world.getBiome(x, y, z);
+        try {
+            Object key = biome.getClass().getMethod("getKey").invoke(biome);
+            if (key != null) return key.toString();
+        } catch (ReflectiveOperationException ignored) {
+            // fall through to the enum-name form
+        }
+        String name = String.valueOf(biome);
+        return name.contains(":") ? name : "minecraft:" + name.toLowerCase(java.util.Locale.ROOT);
+    }
+
     private ObjectNode onMainThread(java.util.concurrent.Callable<ObjectNode> work) {
         try {
             Future<ObjectNode> f = getServer().getScheduler().callSyncMethod(this, work);
@@ -282,6 +299,14 @@ public final class PaperPlugin extends JavaPlugin {
             @Override
             public ObjectNode entities(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
                 return onMainThread(() -> {
+                    // Entity lists only cover loaded chunks; without players the server
+                    // unloads the build area within seconds. Load the box chunks first
+                    // (block reads via getBlockAt already do the same).
+                    for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+                        for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                            if (!world.isChunkLoaded(cx, cz)) world.getChunkAt(cx, cz);
+                        }
+                    }
                     java.util.List<DeepRead.EntityRow> rows = new java.util.ArrayList<>();
                     int total = 0;
                     for (org.bukkit.entity.Entity e : world.getEntities()) {
@@ -309,7 +334,7 @@ public final class PaperPlugin extends JavaPlugin {
                         Math.min(world.getMaxHeight() - 1, minY + (maxY - minY) / 2));
                     for (int x = minX; x <= maxX; x++) {
                         for (int z = minZ; z <= maxZ; z++) {
-                            String id = world.getBiome(x, y, z).getKey().toString();
+                            String id = biomeKey(world, x, y, z);
                             counts.merge(id, 1, Integer::sum);
                         }
                     }

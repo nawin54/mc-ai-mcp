@@ -5,7 +5,7 @@
 คู่มือนี้เป็นฉบับมนุษย์อ่านของ skill `build-aesthetics` ซึ่งอยู่ใน repo แยก
 **mc-ai-mcp-skill** (โฟลเดอร์ `build-aesthetics/`) — ไฟล์นี้กับฉบับ EN
 มีเนื้อหาเดียวกันทุกหัวข้อและทุกตัวเลข ใช้ชื่อ tool ชุดเดียวกัน
-และอ้างอิงขอบเขต **mc-ai-mcp v0.12.1 — 30 tools** เหมือนกัน
+และอ้างอิงขอบเขต **mc-ai-mcp v0.13.0 — 40 tools** เหมือนกัน (core 30 tools ด้านล่างยังใช้ได้; v0.13.0 เพิ่ม deep reads, `build_guide`, และ opt-in actions — ดู `docs/adapters/`)
 
 ชื่อ tool ทุกตัวในเอกสารนี้มีจริงและเรียกได้; ถ้า adapter ไม่รองรับ capability
 ใด (block states, `spawn_display`, `fill_box.holes`) จะมีวิธี fallback ระบุไว้ในหัวข้อนั้น

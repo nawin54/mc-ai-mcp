@@ -7,7 +7,7 @@ skill, which ships in the separate **mc-ai-mcp-skill** repository (folder
 `build-aesthetics/`). It explains the rules; the skill bundle carries the same
 rules in operational form plus a tool map and worked, op-level recipes.
 
-Scope: mc-ai-mcp **v0.12.1 — 30 tools**. Every tool name below is real and
+Scope: mc-ai-mcp **v0.13.0 — 40 tools** (the 30-tool core below remains valid; v0.13.0 adds deep reads `find_blocks`/`get_entities`/`get_biome`, `build_guide`, and opt-in actions — see `docs/adapters/`). Every tool name below is real and
 callable. Nothing in this guide requires a tool that does not exist; if an
 adapter does not support a capability (block states, `spawn_display`,
 `fill_box.holes`), the fallback is stated inline.

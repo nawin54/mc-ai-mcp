@@ -3,10 +3,9 @@
 Read this in Thai: [aesthetics.th.md](aesthetics.th.md)
 
 This guide is the canonical, human-readable version of the `build-aesthetics`
-skill that ships in
-[`skills/mc-ai-mcp/build-aesthetics/`](../skills/mc-ai-mcp/build-aesthetics/SKILL.md).
-It explains the rules; the skill bundle carries the same rules in operational
-form plus a tool map and worked, op-level recipes.
+skill, which ships in the separate **mc-ai-mcp-skill** repository (folder
+`build-aesthetics/`). It explains the rules; the skill bundle carries the same
+rules in operational form plus a tool map and worked, op-level recipes.
 
 Scope: mc-ai-mcp **v0.12.1 — 30 tools**. Every tool name below is real and
 callable. Nothing in this guide requires a tool that does not exist; if an
@@ -154,7 +153,8 @@ After the blockout passes `verify_plan`, add a second, deliberate layer:
 
 ## Where to go next
 
-- Skill: [`skills/mc-ai-mcp/build-aesthetics/SKILL.md`](../skills/mc-ai-mcp/build-aesthetics/SKILL.md)
-- Tool map (all 30 tools, grouped): [`references/tool-map.md`](../skills/mc-ai-mcp/build-aesthetics/references/tool-map.md)
+- Skill: `build-aesthetics/SKILL.md` in the mc-ai-mcp-skill repository
+- Tool map (all 30 tools, grouped):
+  `build-aesthetics/references/tool-map.md` (same repository)
 - Recipes (inn, cottage, path + lighting, vignette, verify, error recovery):
-  [`references/recipes.md`](../skills/mc-ai-mcp/build-aesthetics/references/recipes.md)
+  `build-aesthetics/references/recipes.md` (same repository)

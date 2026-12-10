@@ -2,9 +2,9 @@
 
 อ่านฉบับภาษาอังกฤษ (canonical): [aesthetics.md](aesthetics.md)
 
-คู่มือนี้เป็นฉบับมนุษย์อ่านของ skill `build-aesthetics` ที่อยู่ใน
-[`skills/mc-ai-mcp/build-aesthetics/`](../skills/mc-ai-mcp/build-aesthetics/SKILL.md)
-— ไฟล์นี้กับฉบับ EN มีเนื้อหาเดียวกันทุกหัวข้อและทุกตัวเลข ใช้ชื่อ tool ชุดเดียวกัน
+คู่มือนี้เป็นฉบับมนุษย์อ่านของ skill `build-aesthetics` ซึ่งอยู่ใน repo แยก
+**mc-ai-mcp-skill** (โฟลเดอร์ `build-aesthetics/`) — ไฟล์นี้กับฉบับ EN
+มีเนื้อหาเดียวกันทุกหัวข้อและทุกตัวเลข ใช้ชื่อ tool ชุดเดียวกัน
 และอ้างอิงขอบเขต **mc-ai-mcp v0.12.1 — 30 tools** เหมือนกัน
 
 ชื่อ tool ทุกตัวในเอกสารนี้มีจริงและเรียกได้; ถ้า adapter ไม่รองรับ capability
@@ -140,7 +140,8 @@ AI builder พลาดแบบเดียวกับมือใหม่: �
 
 ## อ่านต่อ
 
-- Skill: [`skills/mc-ai-mcp/build-aesthetics/SKILL.md`](../skills/mc-ai-mcp/build-aesthetics/SKILL.md)
-- Tool map (ทั้ง 30 tools แบ่งกลุ่ม): [`references/tool-map.md`](../skills/mc-ai-mcp/build-aesthetics/references/tool-map.md)
+- Skill: `build-aesthetics/SKILL.md` ใน repo mc-ai-mcp-skill
+- Tool map (ทั้ง 30 tools แบ่งกลุ่ม): `build-aesthetics/references/tool-map.md`
+  (repo เดียวกัน)
 - Recipes (inn, cottage, path + lighting, vignette, verify, error recovery):
-  [`references/recipes.md`](../skills/mc-ai-mcp/build-aesthetics/references/recipes.md)
+  `build-aesthetics/references/recipes.md` (repo เดียวกัน)

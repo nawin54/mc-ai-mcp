@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **23 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **24 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.12.0** — one Paper-family plugin jar plus legacy Paper
@@ -12,7 +12,7 @@ every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
 (offline structure delivery). v0.12.0 adds decoration entities (`spawn_armor_stand`,
 `spawn_display`, `spawn_item_frame`, `summon_mob`) and block-state overrides on
-`set_block` / `fill_box` / `replace_blocks` (23 tools). Every release file
+`set_block` / `fill_box` / `replace_blocks` (24 tools). Every release file
 carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.12.0.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
@@ -117,13 +117,13 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (23)
+## MCP tools (24)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity id catalog, paged, no session needed) |
-| Building | `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace) |
+| Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace) |
 | Decoration | `spawn_armor_stand` (pose presets), `spawn_display` (item/block/text, 1.19.4+ servers), `spawn_item_frame`, `summon_mob` — tracked per session for `undo_last` / `session_end`, cap 512 entities/session |
 | Block states | `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states` (e.g. `{facing:"east", half:"top"}`); adapters without `block_states` reject them |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter) |

@@ -16,11 +16,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
-<<<<<<< HEAD
- * 27-tool router with layer-1 guardrails — parity with the TS handlers.
-=======
- * 29-tool router with layer-1 guardrails — parity with the TS handlers.
->>>>>>> 1e8b9dd (feat(java): scan_region/get_block/verify_plan deep reads (T-075))
+ * 30-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,

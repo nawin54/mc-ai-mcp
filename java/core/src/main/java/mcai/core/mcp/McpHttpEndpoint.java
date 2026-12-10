@@ -51,8 +51,15 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("spawn_item_frame", "Decoration: spawn an item frame facing north/south/east/west/up/down with an optional item."),
         Map.entry("summon_mob", "Decoration: summon a namespaced mob type at pos with an optional custom name. Tracked per session."),
         Map.entry("search_registry", "Read-only catalog search over block or entity ids (substring match on minecraft:<path>); paged, limit <= 50. Use before building to avoid guessing ids."),
+<<<<<<< HEAD
         Map.entry("apply_ops", "BULK BATCH TOOL. Run 1..256 world ops (set_block/fill_box/replace_blocks/clone_region/paste_template/clear_foundation) in ONE call, in order; each op is journaled separately so undo_last still reverts step by step. Stops at the first invalid op and returns {executed, error_index, error, remaining}; earlier ops still run."),
         Map.entry("plan_layout", "SERVER-SIDE PLANNER. Compute every coordinate for a multi-floor hotel block (corridor along X, two room rows, perimeter windows, ground door, corner columns, optional stair core) from compact params. Returns {ok, ops, summary{rooms_per_floor,total_rooms,ops_count,blocks_estimate}} WITHOUT executing; ops are fill_box/wall_run/floor_slab ready for apply_ops. Fit failures return {ok:false, code:'fit', error, suggestions}. apply=true enqueues via apply_ops (requires session_id). Deterministic, no LLM.")
+=======
+        Map.entry("scan_region", "Read-only compact scan of a box inside the session extent: top-12 palette (id+count), min/max top height, water/lava flags. detail=palette|height|both (default both). Text-only."),
+        Map.entry("get_block", "Read one block inside the session extent: namespaced id plus block state properties. block=null for air."),
+        Map.entry("verify_plan", "Read-only PASS/FAIL check of built blocks vs expected ops (set_block/fill_box/wall_run/floor_slab) or cells, optional box. Compares ids (states ignored); returns at most 10 mismatches."),
+        Map.entry("apply_ops", "BULK BATCH TOOL. Run 1..256 world ops (set_block/fill_box/replace_blocks/clone_region/paste_template/clear_foundation) in ONE call, in order; each op is journaled separately so undo_last still reverts step by step. Stops at the first invalid op and returns {executed, error_index, error, remaining}; earlier ops still run.")
+>>>>>>> 1e8b9dd (feat(java): scan_region/get_block/verify_plan deep reads (T-075))
     );
 
     private final HttpServer server;

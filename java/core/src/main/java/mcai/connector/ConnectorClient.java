@@ -52,6 +52,7 @@ public final class ConnectorClient implements AutoCloseable {
     private volatile mcai.core.control.Providers.Players playersResponder;
     private volatile mcai.core.control.Providers.World worldResponder;
     private volatile mcai.core.control.Providers.Registry registryResponder;
+    private volatile mcai.core.control.Providers.Deep deepResponder;
 
     public void setPlayersResponder(mcai.core.control.Providers.Players responder) {
         this.playersResponder = responder;
@@ -63,6 +64,11 @@ public final class ConnectorClient implements AutoCloseable {
 
     public void setRegistryResponder(mcai.core.control.Providers.Registry responder) {
         this.registryResponder = responder;
+    }
+
+    /** Wires deep block readback; broker heartbeats then advertise read_deep. */
+    public void setDeepResponder(mcai.core.control.Providers.Deep responder) {
+        this.deepResponder = responder;
     }
 
     public void setControlHandler(ControlHandler handler) {
@@ -192,6 +198,7 @@ public final class ConnectorClient implements AutoCloseable {
         caps.put("entity_decor", entityDecor);
         caps.put("block_states", blockStates);
         caps.put("registry_search", registrySearch);
+        caps.put("read_deep", deepResponder != null);
         send(msg.toString());
     }
 
@@ -316,6 +323,54 @@ public final class ConnectorClient implements AutoCloseable {
                 for (String id : page.ids()) arr.add(id);
                 reply.put("total", page.total());
                 reply.put("has_more", page.hasMore());
+                send(reply.toString());
+            } else if ("request_scan_region".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "scan_region_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.Deep responder = deepResponder;
+                JsonNode b = msg.path("box");
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                } else {
+                    reply.set("result", responder.scan(
+                        b.path("min").get(0).asInt(), b.path("min").get(1).asInt(), b.path("min").get(2).asInt(),
+                        b.path("max").get(0).asInt(), b.path("max").get(1).asInt(), b.path("max").get(2).asInt(),
+                        msg.path("palette").asBoolean(true), msg.path("height").asBoolean(true)));
+                }
+                send(reply.toString());
+            } else if ("request_get_block".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "get_block_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.Deep responder = deepResponder;
+                JsonNode pos = msg.path("pos");
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                } else {
+                    ObjectNode block = responder.block(pos.get(0).asInt(), pos.get(1).asInt(), pos.get(2).asInt());
+                    if (block == null) reply.putNull("block");
+                    else reply.set("block", block);
+                }
+                send(reply.toString());
+            } else if ("request_verify_plan".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "verify_plan_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.Deep responder = deepResponder;
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                } else {
+                    JsonNode result = responder.verify(msg.path("cells"));
+                    reply.put("pass", result.path("pass").asBoolean());
+                    reply.put("checked", result.path("checked").asInt());
+                    reply.set("mismatches", result.path("mismatches"));
+                    reply.put("truncated", result.path("truncated").asBoolean());
+                    reply.put("mismatched_total", result.path("mismatched_total").asInt());
+                }
                 send(reply.toString());
             }
         } catch (Exception ignored) {

@@ -66,7 +66,11 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
+<<<<<<< HEAD
         assertEquals(27, tools.size());
+=======
+        assertEquals(29, tools.size());
+>>>>>>> 1e8b9dd (feat(java): scan_region/get_block/verify_plan deep reads (T-075))
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;

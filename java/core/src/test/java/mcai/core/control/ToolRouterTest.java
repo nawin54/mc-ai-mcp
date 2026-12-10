@@ -8,7 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -44,6 +47,33 @@ class ToolRouterTest {
         String start(String name, int x) throws Exception {
             return ok("session_start", "{\"name\":\"" + name + "\",\"origin\":[" + x + ",64,0],\"rotation\":0,"
                 + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}").path("id").asText();
+        }
+
+        final Map<String, String> blocks = new HashMap<>();
+
+        void put(int x, int y, int z, String block) {
+            blocks.put(x + "," + y + "," + z, block);
+        }
+
+        void wireDeep() {
+            DeepRead.Source src = (x, y, z) -> blocks.get(x + "," + y + "," + z);
+            router.setDeepReader(new Providers.Deep() {
+                @Override
+                public ObjectNode scan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                       boolean palette, boolean height) {
+                    return DeepRead.scan(src, minX, minY, minZ, maxX, maxY, maxZ, palette, height);
+                }
+
+                @Override
+                public ObjectNode block(int x, int y, int z) {
+                    return DeepRead.blockJson(src, x, y, z);
+                }
+
+                @Override
+                public ObjectNode verify(JsonNode cells) {
+                    return DeepRead.verify(src, cells);
+                }
+            });
         }
     }
 
@@ -628,6 +658,101 @@ class ToolRouterTest {
         assertEquals("fill_box", ops.get(1).type());
         assertTrue(ops.get(0).payload().path("holes").isArray(), "wall sugar carries door holes");
         assertTrue(ops.get(1).payload().path("holes").isArray());
+    }
+
+    @Test
+    void scanRegionPaletteHeightFlagsAndGuards() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.start("scan", 0);
+        h.put(0, 64, 0, "minecraft:stone");
+        h.put(1, 64, 0, "minecraft:stone");
+        h.put(0, 65, 0, "minecraft:glass");
+        h.put(2, 64, 2, "minecraft:water");
+        JsonNode scan = h.ok("scan_region", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},\"detail\":\"both\"}");
+        assertEquals("both", scan.path("detail").asText());
+        assertEquals("minecraft:stone", scan.path("palette").get(0).path("id").asText());
+        assertEquals(2, scan.path("palette").get(0).path("count").asInt());
+        assertEquals(64, scan.path("min_y").asInt());
+        assertEquals(65, scan.path("max_y").asInt());
+        assertTrue(scan.path("water").asBoolean());
+        assertFalse(scan.path("lava").asBoolean());
+        JsonNode paletteOnly = h.ok("scan_region", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},\"detail\":\"palette\"}");
+        assertFalse(paletteOnly.has("min_y"));
+        assertEquals("schema", h.err("scan_region", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[3,67,3]},\"detail\":\"nope\"}").code());
+        assertEquals("out_of_extent", h.err("scan_region", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[99,67,3]}}").code());
+        JsonNode s2 = h.ok("session_start", "{\"name\":\"caps\",\"origin\":[32,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertTrue(s2.path("capabilities").path("read_deep").asBoolean());
+    }
+
+    @Test
+    void getBlockReturnsIdStatesAndAir() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.start("get", 0);
+        h.put(1, 64, 1, "minecraft:oak_stairs[facing=east,half=top]");
+        JsonNode one = h.ok("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1]}");
+        assertEquals("minecraft:oak_stairs", one.path("block").path("id").asText());
+        assertEquals("east", one.path("block").path("states").path("facing").asText());
+        assertEquals("top", one.path("block").path("states").path("half").asText());
+        JsonNode air = h.ok("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[2,64,2]}");
+        assertTrue(air.path("block").isNull());
+        assertEquals("out_of_extent", h.err("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[99,64,1]}").code());
+        assertEquals("schema", h.err("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64]}").code());
+    }
+
+    @Test
+    void verifyPlanPassFailTruncationAndGuards() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireDeep();
+        String sid = h.start("verify", 0);
+        for (int x = 0; x <= 1; x++) for (int z = 0; z <= 1; z++) h.put(x, 64, z, "minecraft:stone");
+        String ops = "{\"session_id\":\"" + sid + "\",\"expected\":{\"ops\":["
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}]}}";
+        JsonNode pass = h.ok("verify_plan", ops);
+        assertTrue(pass.path("pass").asBoolean());
+        assertEquals(4, pass.path("checked").asInt());
+        h.put(1, 64, 1, "minecraft:dirt");
+        JsonNode fail = h.ok("verify_plan", ops);
+        assertFalse(fail.path("pass").asBoolean());
+        assertEquals(1, fail.path("mismatches").size());
+        assertEquals("minecraft:stone", fail.path("mismatches").get(0).path("expected").asText());
+        assertEquals("minecraft:dirt", fail.path("mismatches").get(0).path("actual").asText());
+        h.blocks.clear();
+        for (int i = 0; i < 12; i++) h.put(i % 6, 64 + (i / 6), 3, "minecraft:dirt");
+        StringBuilder cells = new StringBuilder();
+        for (int i = 0; i < 12; i++) {
+            if (i > 0) cells.append(',');
+            cells.append("{\"pos\":[").append(i % 6).append(',').append(64 + (i / 6)).append(",3],\"block\":\"minecraft:stone\"}");
+        }
+        JsonNode many = h.ok("verify_plan", "{\"session_id\":\"" + sid + "\",\"expected\":{\"cells\":[" + cells + "]}}");
+        assertFalse(many.path("pass").asBoolean());
+        assertEquals(10, many.path("mismatches").size());
+        assertTrue(many.path("truncated").asBoolean());
+        assertEquals(12, many.path("mismatched_total").asInt());
+        JsonNode filtered = h.ok("verify_plan", "{\"session_id\":\"" + sid + "\",\"expected\":{\"cells\":["
+            + "{\"pos\":[0,64,3],\"block\":\"minecraft:dirt\"},{\"pos\":[5,65,3],\"block\":\"minecraft:dirt\"}]},"
+            + "\"box\":{\"min\":[0,64,3],\"max\":[0,64,3]}}");
+        assertEquals(1, filtered.path("checked").asInt());
+        assertEquals(1, filtered.path("skipped_outside_box").asInt());
+        assertEquals("schema", h.err("verify_plan", "{\"session_id\":\"" + sid + "\",\"expected\":{\"ops\":["
+            + "{\"op\":\"clone_region\",\"src\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"dst\":[2,64,2]}]}}").code());
+        assertEquals("out_of_extent", h.err("verify_plan", "{\"session_id\":\"" + sid + "\",\"expected\":{\"cells\":["
+            + "{\"pos\":[90,64,0],\"block\":\"minecraft:stone\"}]}}").code(), "cells outside extent are rejected");
+    }
+
+    @Test
+    void verifyPlanWithoutDeepReaderIsUnsupported() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("nodeep", 0);
+        assertEquals("adapter_unsupported", h.err("verify_plan", "{\"session_id\":\"" + sid + "\",\"expected\":{\"cells\":["
+            + "{\"pos\":[0,64,0],\"block\":\"minecraft:stone\"}]}}").code());
+        assertEquals("adapter_unsupported", h.err("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0]}").code());
     }
 
     @Test

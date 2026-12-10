@@ -118,6 +118,31 @@ function onMessage(text) {
     sendHeightmap(msg.sessionId, msg.requestId, msg.bounds);
   } else if (msg.kind === "request_registry") {
     sendRegistry(msg);
+  } else if (msg.kind === "request_get_block") {
+    send({ v: 1, kind: "get_block_result", requestId: msg.requestId, block: readBlock(msg.pos ?? []) });
+  } else if (msg.kind === "request_scan_region" || msg.kind === "request_verify_plan") {
+    // read_deep=false on Bedrock: scanning whole boxes is too slow for the script tick.
+    send({
+      v: 1,
+      kind: msg.kind === "request_scan_region" ? "scan_region_result" : "verify_plan_result",
+      requestId: msg.requestId,
+      error: "unsupported (read_deep=false on Bedrock)",
+    });
+  }
+}
+
+function readBlock(pos) {
+  try {
+    const b = dim().getBlock({ x: pos[0], y: pos[1], z: pos[2] });
+    if (!b || b.typeId === "minecraft:air") return null;
+    const info = { id: b.typeId };
+    try {
+      const states = b.permutation?.getAllStates?.();
+      if (states && Object.keys(states).length) info.states = states;
+    } catch { /* older API surface: id only */ }
+    return info;
+  } catch {
+    return null;
   }
 }
 
@@ -404,7 +429,7 @@ function heartbeat() {
     v: 1, kind: "heartbeat",
     watermarks,
     mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
-    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false },
+    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false },
   });
 }
 

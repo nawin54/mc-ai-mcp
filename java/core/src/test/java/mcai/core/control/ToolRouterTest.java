@@ -128,6 +128,22 @@ class ToolRouterTest {
     }
 
     @Test
+    void buildGuideServesTopicsWithoutSessionAndRejectsUnknown() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        JsonNode all = h.ok("build_guide", "{}");
+        assertEquals(6, all.path("topics").size());
+        assertEquals("composition", all.path("topics").get(0).asText());
+        assertTrue(all.path("content").asText().contains("verify_plan"));
+        assertTrue(all.path("content").asText().contains("apply_ops"));
+        JsonNode one = h.ok("build_guide", "{\"topic\":\"proportions\"}");
+        assertEquals("proportions", one.path("topic").asText());
+        assertTrue(one.path("content").asText().contains("Doorway 1x2"));
+        ToolRouter.Result bad = h.err("build_guide", "{\"topic\":\"nope\"}");
+        assertEquals("invalid_topic", bad.code());
+        assertTrue(bad.error().contains("composition|palette|lighting|proportions|detailing|loop"));
+    }
+
+    @Test
     void searchRegistryFiltersPagesAndValidates() throws Exception {
         Harness h = new Harness(2, 100_000);
         JsonNode empty = h.ok("search_registry", "{\"kind\":\"block\",\"query\":\"stairs\"}");

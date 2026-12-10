@@ -84,6 +84,7 @@ public final class FabricMod implements ModInitializer {
         }
         writer = new FabricWorldOps(mc.getOverworld());
         executor = new OpExecutor(writer, new SnapshotRing(8), new TemplateStore(base.resolve("templates")));
+        executor.setDeniedBlocks(config.deniedBlocks());
         registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
         journal = new OpJournal();
         router = new ToolRouter(registry, journal,
@@ -91,6 +92,7 @@ public final class FabricMod implements ModInitializer {
             sid -> mc.execute(() -> drainWithBudget(sid)),
             this::heightmapNow,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        router.setDeniedBlocks(config.deniedBlocks());
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
@@ -360,7 +362,36 @@ public final class FabricMod implements ModInitializer {
 
     public void reloadAdapterConfig() {
         config = loadConfig();
+        if (executor != null) executor.setDeniedBlocks(config.deniedBlocks());
+        if (router != null) router.setDeniedBlocks(config.deniedBlocks());
         LOG.info("adapter config reloaded (restart server to reconnect with new values)");
+    }
+
+    public java.util.Set<String> deniedBlocks() {
+        return config == null ? mcai.core.DeniedBlocks.DEFAULT : config.deniedBlocks();
+    }
+
+    /** Persists denied-blocks and applies it live; returns null on success, else a chat line. */
+    public String saveDeniedBlocks(java.util.Set<String> blocks) {
+        try {
+            Path dir = baseDir();
+            Files.createDirectories(dir);
+            Path file = dir.resolve("config.properties");
+            Properties props = new Properties();
+            if (Files.exists(file)) {
+                try (InputStream in = Files.newInputStream(file)) {
+                    props.load(in);
+                }
+            }
+            props.setProperty(mcai.core.DeniedBlocks.CONFIG_KEY, mcai.core.DeniedBlocks.csv(blocks));
+            try (var out = Files.newOutputStream(file)) {
+                props.store(out, "mc-ai-mcp config (PRIVATE - may contain direct-AI api_key)");
+            }
+            reloadAdapterConfig();
+            return null;
+        } catch (IOException e) {
+            return "mc-ai-mcp: failed to write config: " + e.getMessage();
+        }
     }
 
     public String modeLabel() {

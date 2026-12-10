@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -189,5 +190,48 @@ class OpExecutorTest {
             "{\"session_id\":\"s1\",\"kind\":\"text\",\"text\":\"hi\",\"pos\":[0,64,0]}"));
         assertFalse(out.ok());
         assertEquals("display_unsupported", out.reason());
+    }
+
+    @Test
+    void deniedBlocksRejectEveryWorldOpAtApply(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir); // default list: bedrock/barrier/command_block
+        assertEquals("denied_block:minecraft:command_block", ex.apply(op("set_block",
+            "{\"pos\":[0,0,0],\"block\":\"minecraft:command_block\"}")).reason());
+        assertEquals("denied_block:minecraft:barrier", ex.apply(op("fill_box",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[1,0,1]},\"block\":\"minecraft:barrier\"}")).reason());
+        assertEquals("denied_block:minecraft:bedrock", ex.apply(op("replace_blocks",
+            "{\"box\":{\"min\":[0,0,0],\"max\":[1,0,0]},"
+                + "\"from\":\"minecraft:stone\",\"to\":\"minecraft:bedrock\"}")).reason());
+        assertEquals("minecraft:air", world.blockAt(0, 0, 0), "rejected ops must not write");
+        assertFalse(ex.apply(op("undo_last", "{}")).ok(), "rejected ops must not push snapshots");
+    }
+
+    @Test
+    void pasteTemplateWithDeniedBlockIsRejectedBeforeWriting(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:command_block");
+        assertTrue(ex.apply(op("save_template",
+            "{\"name\":\"bad\",\"region\":{\"min\":[0,0,0],\"max\":[0,0,0]}}")).ok());
+        OpExecutor.Outcome out = ex.apply(op("paste_template",
+            "{\"template\":\"bad\",\"anchor\":[9,0,9]}"));
+        assertFalse(out.ok());
+        assertEquals("denied_block:minecraft:command_block", out.reason());
+        assertEquals("minecraft:air", world.blockAt(9, 0, 9));
+    }
+
+    @Test
+    void customDenyListCanOpenDefaultsAndCloseOthers(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        ex.setDeniedBlocks(Set.of("minecraft:sponge"));
+        assertTrue(ex.apply(op("set_block",
+            "{\"pos\":[0,0,0],\"block\":\"minecraft:command_block\"}")).ok(),
+            "custom list replaces the defaults");
+        OpExecutor.Outcome sponge = ex.apply(op("set_block",
+            "{\"pos\":[1,0,0],\"block\":\"minecraft:sponge\"}"));
+        assertFalse(sponge.ok());
+        assertEquals("denied_block:minecraft:sponge", sponge.reason());
     }
 }

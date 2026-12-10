@@ -61,6 +61,22 @@ public final class PaperCommandsRegistrar {
                                 .suggests(FLAVORS)
                                 .executes(ctx -> run(plugin, ctx,
                                     new String[] { "config", "json", StringArgumentType.getString(ctx, "flavor") })))))
+                        .then(Commands.literal("deny")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "config", "deny", "list" }))
+                            .then(Commands.literal("list")
+                                .executes(ctx -> run(plugin, ctx, new String[] { "config", "deny", "list" })))
+                            .then(Commands.literal("add")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                    .executes(ctx -> run(plugin, ctx,
+                                        new String[] { "config", "deny", "add", StringArgumentType.getString(ctx, "id") }))))
+                            .then(Commands.literal("remove")
+                                .then(Commands.argument("id", StringArgumentType.word())
+                                    .suggests((ctx, b) -> {
+                                        for (String id : plugin.deniedBlocks()) b.suggest(id);
+                                        return b.buildFuture();
+                                    })
+                                    .executes(ctx -> run(plugin, ctx,
+                                        new String[] { "config", "deny", "remove", StringArgumentType.getString(ctx, "id") })))))
                     .then(Commands.literal("ai")
                         .then(Commands.argument("key", StringArgumentType.word())
                             .suggests(AI_KEYS)

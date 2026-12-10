@@ -66,6 +66,7 @@ public final class PaperPlugin extends JavaPlugin {
         writer = new PaperWorldWriter(getServer().getWorlds().get(0));
         executor = new OpExecutor(writer, new SnapshotRing(8),
             new TemplateStore(getDataFolder().toPath().resolve("templates")));
+        executor.setDeniedBlocks(config.deniedBlocks());
         deep = buildDeepReader();
         mapReader = buildMapReader();
 
@@ -134,6 +135,7 @@ public final class PaperPlugin extends JavaPlugin {
         };
         router = new ToolRouter(registry, journal, applier, drainer, heightmap,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
+        router.setDeniedBlocks(config.deniedBlocks());
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
@@ -385,7 +387,36 @@ public final class PaperPlugin extends JavaPlugin {
 
     public void reloadAdapterConfig() {
         config = loadAdapterConfig();
+        if (executor != null) executor.setDeniedBlocks(config.deniedBlocks());
+        if (router != null) router.setDeniedBlocks(config.deniedBlocks());
         getLogger().info("adapter config reloaded (restart server to reconnect with new values)");
+    }
+
+    public java.util.Set<String> deniedBlocks() {
+        return config == null ? mcai.core.DeniedBlocks.DEFAULT : config.deniedBlocks();
+    }
+
+    /** Persists denied-blocks and applies it live; returns null on success, else a chat line. */
+    public String saveDeniedBlocks(java.util.Set<String> blocks) {
+        try {
+            var dir = getDataFolder().toPath();
+            java.nio.file.Files.createDirectories(dir);
+            var file = dir.resolve("config.properties");
+            java.util.Properties props = new java.util.Properties();
+            if (java.nio.file.Files.exists(file)) {
+                try (var in = java.nio.file.Files.newInputStream(file)) {
+                    props.load(in);
+                }
+            }
+            props.setProperty(mcai.core.DeniedBlocks.CONFIG_KEY, mcai.core.DeniedBlocks.csv(blocks));
+            try (var out = java.nio.file.Files.newOutputStream(file)) {
+                props.store(out, "mc-ai-mcp config (PRIVATE - may contain direct-AI api_key)");
+            }
+            reloadAdapterConfig();
+            return null;
+        } catch (java.io.IOException e) {
+            return "mc-ai-mcp: failed to write config: " + e.getMessage();
+        }
     }
 
     /** Writes one ai-* key into config.properties; returns the display line for chat. */

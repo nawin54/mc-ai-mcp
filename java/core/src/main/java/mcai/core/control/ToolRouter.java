@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
 import mcai.core.Bounds;
+import mcai.core.DeniedBlocks;
 import mcai.core.Rotation;
 
 /**
@@ -65,6 +66,7 @@ public final class ToolRouter {
     private volatile Providers.Actions actions;
     private volatile boolean actionsEnabled;
     private volatile java.util.function.Consumer<String> actionAudit = line -> { };
+    private volatile Set<String> deniedBlocks = DeniedBlocks.DEFAULT;
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
@@ -144,6 +146,21 @@ public final class ToolRouter {
     /** Audit sink; platforms pass their INFO logger. One line per action call. */
     public void setActionAudit(java.util.function.Consumer<String> sink) {
         this.actionAudit = sink == null ? line -> { } : sink;
+    }
+
+    /** User-configurable deny-list; null restores the default three blocked ids. */
+    public void setDeniedBlocks(Set<String> ids) {
+        this.deniedBlocks = ids == null ? DeniedBlocks.DEFAULT : Set.copyOf(ids);
+    }
+
+    /** Denied block id for a world op payload, or null when the op places no block. */
+    private static String placedBlockId(String tool, JsonNode a) {
+        return switch (tool) {
+            case "set_block", "fill_box" -> a.path("block").asText("");
+            case "wall_run", "floor_slab" -> a.path("material").asText("");
+            case "replace_blocks" -> a.path("to").asText("");
+            default -> null;
+        };
     }
 
     private Result composeZone(JsonNode a) {
@@ -722,6 +739,11 @@ public final class ToolRouter {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
         sessions.expireStale(clock.getAsLong());
+
+        String placed = placedBlockId(tool, a);
+        if (DeniedBlocks.blocked(deniedBlocks, placed)) {
+            return Result.err("denied_block", "block " + placed + " is on the denied-blocks list");
+        }
 
         if (tool.equals("wall_run") || tool.equals("floor_slab")) {
             ObjectNode compiled = MAPPER.createObjectNode();

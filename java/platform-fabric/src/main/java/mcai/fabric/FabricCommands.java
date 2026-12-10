@@ -41,7 +41,20 @@ public final class FabricCommands {
                 .then(literal("json")
                     .executes(ctx -> configJson(ctx, "http"))
                     .then(argument("flavor", StringArgumentType.word())
-                        .executes(ctx -> configJson(ctx, StringArgumentType.getString(ctx, "flavor"))))))
+                        .executes(ctx -> configJson(ctx, StringArgumentType.getString(ctx, "flavor")))))
+                .then(literal("deny")
+                    .executes(ctx -> deny(ctx, "list", null))
+                    .then(literal("list").executes(ctx -> deny(ctx, "list", null)))
+                    .then(literal("add")
+                        .then(argument("id", StringArgumentType.word())
+                            .executes(ctx -> deny(ctx, "add", StringArgumentType.getString(ctx, "id")))))
+                    .then(literal("remove")
+                        .then(argument("id", StringArgumentType.word())
+                            .suggests((c2, b) -> {
+                                for (String id : mod.deniedBlocks()) b.suggest(id);
+                                return b.buildFuture();
+                            })
+                            .executes(ctx -> deny(ctx, "remove", StringArgumentType.getString(ctx, "id")))))))
             .then(literal("test").executes(this::testEndpoint))
             .then(literal("ai")
                 .then(argument("key", StringArgumentType.word())
@@ -115,6 +128,20 @@ public final class FabricCommands {
             reply(ctx, "mc-ai-mcp: flavors = " + String.join(", ", McpJsonSnippets.flavors()));
         }
         return 1;
+    }
+
+    /** /aibuild config deny list|add <id>|remove <id> — persisted to config.properties. */
+    private int deny(CommandContext<ServerCommandSource> ctx, String action, String id) {
+        try {
+            mcai.core.DeniedBlocks.CommandResult r = mcai.core.DeniedBlocks.command(mod.deniedBlocks(), action, id);
+            if (r.changed()) {
+                String err = mod.saveDeniedBlocks(r.blocks());
+                if (err != null) return reply(ctx, err);
+            }
+            return reply(ctx, "mc-ai-mcp: " + r.message());
+        } catch (IllegalArgumentException e) {
+            return reply(ctx, "mc-ai-mcp: " + e.getMessage());
+        }
     }
 
     private int aiSetting(CommandContext<ServerCommandSource> ctx) {

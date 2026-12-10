@@ -23,13 +23,14 @@ public final class Commands implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!sender.hasPermission(PERMISSION)) return List.of();
         if (args.length == 1) {
-            return filter(args[0], "setup", "status", "version", "config", "test", "ai", "build", "queue", "session", "undo");
+            return filter(args[0], "setup", "status", "version", "config", "test", "ai", "build", "plan", "queue", "session", "undo");
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase()) {
                 case "setup" -> filter(args[1], "rotate");
                 case "config" -> filter(args[1], "reload", "json");
-                case "ai" -> filter(args[1], "mode", "base_url", "api_key", "model", "effort", "vision");
+                case "ai" -> filter(args[1], "mode", "base_url", "api_key", "model", "effort", "vision", "approval");
+                case "plan" -> filter(args[1], "accept", "cancel", "demo");
                 default -> List.of();
             };
         }
@@ -42,6 +43,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
                     case "mode" -> filter(args[2], "direct", "off");
                     case "vision" -> filter(args[2], "ir", "heightmap", "topdown_png");
                     case "effort" -> filter(args[2], "off", "low", "medium", "high");
+                    case "approval" -> filter(args[2], "true", "false");
                     default -> List.of();
                 };
             }
@@ -103,9 +105,10 @@ public final class Commands implements CommandExecutor, TabCompleter {
                     plugin.runDirectBuild(sender, prompt);
                 }
             }
+            case "plan" -> planControl(sender, args);
             case "queue", "session", "undo" ->
                 sender.sendMessage("mc-ai-mcp: " + sub + " is controlled MCP-side in v1 (server: queue_control/session_end/undo_last tools)");
-            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <mode|base_url|api_key|model|effort|vision> <value>|build \"<prompt>\"|status|version>");
+            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <accept|cancel|demo>|status|version>");
         }
         return true;
     }
@@ -167,7 +170,9 @@ public final class Commands implements CommandExecutor, TabCompleter {
         }
         String key = args[1].toLowerCase();
         String value = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)).trim();
-        if (key.equals("mode") || key.equals("vision") || key.equals("effort")) value = value.toLowerCase();
+        if (key.equals("mode") || key.equals("vision") || key.equals("effort") || key.equals("approval")) {
+            value = value.toLowerCase();
+        }
         switch (key) {
             case "mode" -> {
                 if (!value.equals("direct") && !value.equals("off")) {
@@ -182,6 +187,12 @@ public final class Commands implements CommandExecutor, TabCompleter {
                     mcai.core.ai.EffortMap.parse(value);
                 } catch (IllegalArgumentException e) {
                     sender.sendMessage("mc-ai-mcp: " + e.getMessage());
+                    return;
+                }
+            }
+            case "approval" -> {
+                if (!value.equals("true") && !value.equals("false")) {
+                    sender.sendMessage("mc-ai-mcp: ai approval must be true or false");
                     return;
                 }
             }
@@ -203,6 +214,22 @@ public final class Commands implements CommandExecutor, TabCompleter {
         }
         if (key.equals("mode") && value.equals("direct")) {
             sender.sendMessage("mc-ai-mcp: direct mode enabled; set base_url, api_key, model, then /aibuild build \"...\"");
+            sender.sendMessage("mc-ai-mcp: plans ask for Accept/Cancel first (ai approval=true by default; "
+                + "/aibuild ai approval false to build immediately)");
+        }
+    }
+
+    /** /aibuild plan accept|cancel|demo - the fallback UX next to the clickable buttons. */
+    private void planControl(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            sender.sendMessage("usage: /aibuild plan <accept|cancel|demo>");
+            return;
+        }
+        switch (args[1].toLowerCase()) {
+            case "accept" -> plugin.decidePlan(sender, true);
+            case "cancel" -> plugin.decidePlan(sender, false);
+            case "demo" -> plugin.runDemoPlan(sender);
+            default -> sender.sendMessage("usage: /aibuild plan <accept|cancel|demo>");
         }
     }
 

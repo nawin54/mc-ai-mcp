@@ -426,23 +426,169 @@ public final class PaperPlugin extends JavaPlugin {
             return;
         }
         sender.sendMessage("mc-ai-mcp: planning with " + config.aiModel() + " (effort " + config.aiEffort() + ") ...");
+        final boolean approval = config.aiApproval();
+        final String owner = ownerKey(sender);
         getServer().getScheduler().runTaskAsynchronously(this, () -> {
-            String summary;
+            String summary = null;
+            PlanApprovals.Pending pending = null;
             try {
                 HttpLlm llm = new HttpLlm(config.aiBaseUrl(), config.aiApiKey(), config.aiModel(),
                     EffortMap.parse(config.aiEffort()));
-                PlanService.PlanResult r = new PlanService(router, llm, 40).plan(prompt, session);
-                summary = "planned " + r.ops() + " ops, queued " + r.tickets().size()
-                    + ", rejected " + r.rejected().size();
-                if (!r.rejected().isEmpty()) summary += " (first: " + r.rejected().get(0).code() + ")";
+                if (approval) {
+                    String reply = llm.complete(PlanDraft.systemPrompt(PLAN_MAX_OPS),
+                        PlanDraft.userPrompt(prompt, session.x(), session.y(), session.z(),
+                            session.dx(), session.dy(), session.dz()));
+                    PlanDraft.Draft draft = PlanDraft.parse(reply, PLAN_MAX_OPS);
+                    if (draft.steps().isEmpty() && draft.disallowed() > 0) {
+                        summary = "plan failed: no allowed ops (" + draft.disallowed()
+                            + " rejected: tool_not_allowed)";
+                    } else if (draft.steps().isEmpty()) {
+                        summary = "plan failed: empty plan";
+                    } else {
+                        PlanDraft.Summary s = PlanDraft.summarize(draft.steps(), draft.entityOps());
+                        pending = new PlanApprovals.Pending(owner, session.id(), draft.steps(), s,
+                            draft.disallowed(), System.currentTimeMillis() + PlanApprovals.TTL_MS);
+                    }
+                } else {
+                    PlanService.PlanResult r = new PlanService(router, llm, PLAN_MAX_OPS).plan(prompt, session);
+                    summary = "planned " + r.ops() + " ops, queued " + r.tickets().size()
+                        + ", rejected " + r.rejected().size();
+                    if (!r.rejected().isEmpty()) summary += " (first: " + r.rejected().get(0).code() + ")";
+                }
             } catch (IllegalStateException e) {
                 summary = "plan failed: " + e.getMessage();
             } catch (Exception e) {
                 summary = "plan failed: " + e.getClass().getSimpleName();
             }
-            final String msg = "mc-ai-mcp: " + summary;
-            getServer().getScheduler().runTask(this, () -> sender.sendMessage(msg));
+            final String msg = summary;
+            final PlanApprovals.Pending p = pending;
+            getServer().getScheduler().runTask(this, () -> {
+                if (p != null) offerPreview(sender, p);
+                else sender.sendMessage("mc-ai-mcp: " + msg);
+            });
         });
+    }
+
+    private static final int PLAN_MAX_OPS = 40;
+    public static final String CONSOLE_OWNER = "console";
+    private final PlanApprovals approvals = new PlanApprovals();
+
+    private static String ownerKey(org.bukkit.command.CommandSender sender) {
+        return sender instanceof org.bukkit.entity.Player p ? p.getUniqueId().toString() : CONSOLE_OWNER;
+    }
+
+    /** Shows the plan preview + Accept/Cancel UX, then arms the 60s auto-cancel. */
+    private void offerPreview(org.bukkit.command.CommandSender sender, PlanApprovals.Pending pending) {
+        approvals.offer(pending);
+        for (String line : PlanDraft.previewLines(pending.summary())) sender.sendMessage(line);
+        if (pending.disallowed() > 0) {
+            sender.sendMessage("mc-ai-mcp: " + pending.disallowed()
+                + " ops use tools outside the plan allowlist and will be rejected on accept");
+        }
+        if (sender instanceof org.bukkit.entity.Player player && player.isOnline()) {
+            sendPlanButtons(player);
+        } else {
+            sender.sendMessage("mc-ai-mcp: /aibuild plan accept | /aibuild plan cancel (auto-cancel in 60s)");
+        }
+        Runnable timeout = () -> {
+            if (!approvals.expireIfCurrent(pending.owner(), pending)) return;
+            if (!(sender instanceof org.bukkit.entity.Player player) || player.isOnline()) {
+                sender.sendMessage("mc-ai-mcp: plan timed out (60s) - cancelled, no world changes");
+            }
+        };
+        if (FOLIA) {
+            FoliaSched.runDelayedGlobal(this, timeout, PlanApprovals.TTL_MS / 50L);
+        } else {
+            getServer().getScheduler().runTaskLater(this, timeout, PlanApprovals.TTL_MS / 50L);
+        }
+    }
+
+    private static void sendPlanButtons(org.bukkit.entity.Player player) {
+        net.md_5.bungee.api.chat.TextComponent accept = new net.md_5.bungee.api.chat.TextComponent("[ACCEPT]");
+        accept.setColor(net.md_5.bungee.api.ChatColor.GREEN);
+        accept.setBold(true);
+        accept.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
+            net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND, "/aibuild plan accept"));
+        accept.setHoverEvent(new net.md_5.bungee.api.chat.HoverEvent(
+            net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
+            new net.md_5.bungee.api.chat.ComponentBuilder("build this plan now").create()));
+        net.md_5.bungee.api.chat.TextComponent cancel = new net.md_5.bungee.api.chat.TextComponent("[CANCEL]");
+        cancel.setColor(net.md_5.bungee.api.ChatColor.RED);
+        cancel.setBold(true);
+        cancel.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
+            net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND, "/aibuild plan cancel"));
+        cancel.setHoverEvent(new net.md_5.bungee.api.chat.HoverEvent(
+            net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
+            new net.md_5.bungee.api.chat.ComponentBuilder("discard this plan").create()));
+        net.md_5.bungee.api.chat.TextComponent sep = new net.md_5.bungee.api.chat.TextComponent("mc-ai-mcp: ");
+        sep.setColor(net.md_5.bungee.api.ChatColor.GRAY);
+        player.spigot().sendMessage(sep, accept,
+            new net.md_5.bungee.api.chat.TextComponent("  "), cancel,
+            new net.md_5.bungee.api.chat.TextComponent("  (auto-cancel 60s)"));
+    }
+
+    /** Click or /aibuild plan accept|cancel: resolves only the caller's own plan. */
+    public void decidePlan(org.bukkit.command.CommandSender sender, boolean accept) {
+        if (router == null) {
+            sender.sendMessage("mc-ai-mcp: plans need embedded mode (MC_AI_EMBEDDED=true)");
+            return;
+        }
+        PlanApprovals.Decision d = approvals.take(ownerKey(sender), System.currentTimeMillis());
+        switch (d.status()) {
+            case NONE -> sender.sendMessage("mc-ai-mcp: no pending plan (start one with /aibuild build \"...\")");
+            case EXPIRED -> sender.sendMessage("mc-ai-mcp: plan expired (60s) - nothing was built");
+            case OK -> {
+                if (!accept) {
+                    sender.sendMessage("mc-ai-mcp: plan cancelled - nothing was built");
+                    return;
+                }
+                int queued = 0;
+                String firstCode = null;
+                for (PlanDraft.Step step : d.plan().steps()) {
+                    ObjectNode args = step.args().deepCopy();
+                    args.put("session_id", d.plan().sessionId());
+                    ToolRouter.Result r = router.handle(step.tool(), args);
+                    if (r.ok()) queued++;
+                    else if (firstCode == null) firstCode = r.code();
+                }
+                int rejected = d.plan().steps().size() - queued + d.plan().disallowed();
+                String msg = "mc-ai-mcp: building - queued " + queued + ", rejected " + rejected;
+                if (firstCode != null) msg += " (first: " + firstCode + ")";
+                sender.sendMessage(msg);
+            }
+        }
+    }
+
+    /** Test hook: injects a deterministic 2-op demo plan through the approval flow (no LLM). */
+    public void runDemoPlan(org.bukkit.command.CommandSender sender) {
+        if (router == null) {
+            sender.sendMessage("mc-ai-mcp: plans need embedded mode (MC_AI_EMBEDDED=true)");
+            return;
+        }
+        SessionRegistry.Session session = pickOrCreateAiSession();
+        if (session == null) {
+            sender.sendMessage("mc-ai-mcp: could not reserve an AI build session (extent overlap).");
+            return;
+        }
+        int x = session.x() + 28;
+        int y = session.y() + 14;
+        int z = session.z() + 28;
+        ObjectNode fill = MAPPER.createObjectNode();
+        ObjectNode box = fill.putObject("box");
+        box.putArray("min").add(x).add(y).add(z);
+        box.putArray("max").add(x + 1).add(y).add(z + 1);
+        fill.put("block", "minecraft:stone");
+        ObjectNode single = MAPPER.createObjectNode();
+        single.putArray("pos").add(x).add(y + 1).add(z);
+        single.put("block", "minecraft:gold_block");
+        List<PlanDraft.Step> steps = List.of(
+            new PlanDraft.Step("fill_box", fill),
+            new PlanDraft.Step("set_block", single));
+        PlanDraft.Summary summary = PlanDraft.summarize(steps, 0);
+        PlanApprovals.Pending pending = new PlanApprovals.Pending(ownerKey(sender), session.id(),
+            steps, summary, 0, System.currentTimeMillis() + PlanApprovals.TTL_MS);
+        sender.sendMessage("mc-ai-mcp: demo plan injected (no LLM) - approval flow test");
+        offerPreview(sender, pending);
     }
 
     private SessionRegistry.Session pickOrCreateAiSession() {

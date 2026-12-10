@@ -21,7 +21,7 @@ public final class PaperCommandsRegistrar {
     };
 
     private static final SuggestionProvider<CommandSourceStack> AI_KEYS = (ctx, b) -> {
-        for (String k : List.of("mode", "base_url", "api_key", "model", "effort", "vision")) b.suggest(k);
+        for (String k : List.of("mode", "base_url", "api_key", "model", "effort", "vision", "approval")) b.suggest(k);
         return b.buildFuture();
     };
 
@@ -31,6 +31,7 @@ public final class PaperCommandsRegistrar {
         if ("mode".equals(k)) { b.suggest("direct"); b.suggest("off"); }
         else if ("vision".equals(k)) { b.suggest("ir"); b.suggest("heightmap"); b.suggest("topdown_png"); }
         else if ("effort".equals(k)) { b.suggest("off"); b.suggest("low"); b.suggest("medium"); b.suggest("high"); }
+        else if ("approval".equals(k)) { b.suggest("true"); b.suggest("false"); }
         return b.buildFuture();
     };
 
@@ -72,6 +73,14 @@ public final class PaperCommandsRegistrar {
                         .then(Commands.argument("prompt", StringArgumentType.greedyString())
                             .executes(ctx -> run(plugin, ctx,
                                 ("build " + StringArgumentType.getString(ctx, "prompt")).split("\\s+")))))
+                    .then(Commands.literal("plan")
+                        .executes(ctx -> run(plugin, ctx, new String[] { "plan" }))
+                        .then(Commands.literal("accept")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "plan", "accept" })))
+                        .then(Commands.literal("cancel")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "plan", "cancel" })))
+                        .then(Commands.literal("demo")
+                            .executes(ctx -> run(plugin, ctx, new String[] { "plan", "demo" }))))
                     .build()));
     }
 

@@ -432,6 +432,27 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "out_of_extent" });
   });
 
+  it("build_guide returns curated checklists without a session; invalid topic → invalid_topic", async () => {
+    const { ctx } = setup();
+    const all: any = await handleTool("build_guide", {}, ctx);
+    expect(all.topics).toEqual(["composition", "palette", "lighting", "proportions", "detailing", "loop"]);
+    expect(Buffer.byteLength(all.content, "utf8")).toBeLessThanOrEqual(4096);
+    for (const t of all.topics) expect(all.content).toContain(t);
+    expect(all.content).toContain("verify_plan");
+    expect(all.content).toContain("apply_ops");
+    const one: any = await handleTool("build_guide", { topic: "lighting" }, ctx);
+    expect(one.topic).toBe("lighting");
+    expect(one.content).toContain("6-8 blocks");
+    expect(Buffer.byteLength(one.content, "utf8")).toBeLessThanOrEqual(4096);
+    const loop: any = await handleTool("build_guide", { topic: "loop" }, ctx);
+    expect(loop.content).toContain("plan_layout");
+    expect(loop.content).toContain("capture_view");
+    expect(loop.content).toContain("verify_plan");
+    await expect(handleTool("build_guide", { topic: "nope" }, ctx)).rejects.toMatchObject({
+      code: "invalid_topic", message: expect.stringContaining("composition|palette|lighting"),
+    });
+  });
+
   it("entity tools enqueue ops and pass states through", async () => {
     const { ctx, sessions, queue } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

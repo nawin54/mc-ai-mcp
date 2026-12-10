@@ -1,4 +1,4 @@
-import { getTool } from "../tools/schemas.js";
+import { getTool, BUILD_GUIDE_TOPICS } from "../tools/schemas.js";
 import { compileSugar } from "../tools/sugar.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
@@ -54,6 +54,13 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   const v: any = parsed.data;
 
   if (tool === "session_start" || tool === "list_templates" || tool === "get_status" || tool === "search_registry") return { ok: true, value: v };
+
+  if (tool === "build_guide") {
+    if (v.topic && !(BUILD_GUIDE_TOPICS as readonly string[]).includes(v.topic)) {
+      return { ok: false, error: `invalid_topic: ${v.topic}; valid topics: ${BUILD_GUIDE_TOPICS.join("|")}`, code: "invalid_topic" };
+    }
+    return { ok: true, value: v };
+  }
 
   if (tool === "plan_layout") {
     if (!v.apply) return { ok: true, value: v };

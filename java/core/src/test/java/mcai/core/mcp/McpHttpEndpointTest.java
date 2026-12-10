@@ -1,6 +1,7 @@
 package mcai.core.mcp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -66,11 +67,12 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(33, tools.size());
+        assertEquals(34, tools.size());
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;
         boolean hasSlab = false;
+        boolean hasBuildGuide = false;
         for (JsonNode t : tools) {
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
                 hasBulk = true;
@@ -78,11 +80,13 @@ class McpHttpEndpointTest {
             if ("apply_ops".equals(t.path("name").asText())) hasApplyOps = true;
             if ("wall_run".equals(t.path("name").asText())) hasSugar = true;
             if ("floor_slab".equals(t.path("name").asText())) hasSlab = true;
+            if ("build_guide".equals(t.path("name").asText())) hasBuildGuide = true;
         }
         assertTrue(hasBulk);
         assertTrue(hasApplyOps);
         assertTrue(hasSugar);
         assertTrue(hasSlab);
+        assertTrue(hasBuildGuide);
     }
 
     @Test
@@ -104,6 +108,33 @@ class McpHttpEndpointTest {
         String text = body.path("result").path("content").get(0).path("text").asText();
         assertTrue(text.contains("\"minecraft:oak_stairs\""));
         assertTrue(text.contains("\"total\":1"));
+    }
+
+    @Test
+    void buildGuideServesChecklistWithoutSession() throws Exception {
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"build_guide\","
+            + "\"arguments\":{\"topic\":\"lighting\"}}}";
+        HttpResponse<String> r = post(call, true);
+        JsonNode body = MAPPER.readTree(r.body());
+        assertFalse(body.path("result").path("isError").asBoolean(false));
+        String text = body.path("result").path("content").get(0).path("text").asText();
+        assertTrue(text.contains("\"topic\":\"lighting\""));
+        assertTrue(text.contains("6-8 blocks"));
+
+        String all = "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"build_guide\",\"arguments\":{}}}";
+        JsonNode allBody = MAPPER.readTree(post(all, true).body());
+        String allText = allBody.path("result").path("content").get(0).path("text").asText();
+        assertTrue(allText.contains("\"topics\""));
+        assertTrue(allText.contains("composition"));
+        assertTrue(allText.contains("verify_plan"));
+
+        String bad = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"build_guide\","
+            + "\"arguments\":{\"topic\":\"nope\"}}}";
+        JsonNode badBody = MAPPER.readTree(post(bad, true).body());
+        assertTrue(badBody.path("result").path("isError").asBoolean());
+        String badText = badBody.path("result").path("content").get(0).path("text").asText();
+        assertTrue(badText.contains("invalid_topic"));
+        assertTrue(badText.contains("composition|palette|lighting|proportions|detailing|loop"));
     }
 
     @Test

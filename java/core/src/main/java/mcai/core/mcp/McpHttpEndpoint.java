@@ -58,7 +58,8 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("verify_plan", "Read-only PASS/FAIL check of built blocks vs expected ops (set_block/fill_box/wall_run/floor_slab) or cells, optional box. Compares ids (states ignored); returns at most 10 mismatches."),
         Map.entry("find_blocks", "Read-only search: every position of 1..16 block ids inside a box of the session extent, as {positions:[{pos,id}], total, truncated} with at most 256 positions. Text-only."),
         Map.entry("get_entities", "Read-only list of non-player entities (type, uuid, pos) inside the session extent or box; at most 256 rows with total/truncated flags."),
-        Map.entry("get_biome", "Read-only dominant biome of a box inside the session extent plus top-3 biome counts, sampled per column at the box mid-Y.")
+        Map.entry("get_biome", "Read-only dominant biome of a box inside the session extent plus top-3 biome counts, sampled per column at the box mid-Y."),
+        Map.entry("build_guide", "Read-only curated aesthetics checklist (no session_id, no LLM): composition|palette|lighting|proportions|detailing|loop. Omit topic to get every topic; unknown topic returns code invalid_topic listing valid topics.")
     );
 
     private final HttpServer server;

@@ -1,9 +1,67 @@
 import { validateCall, registerTemplate, TEMPLATES, BUILTIN_TEMPLATES } from "../validation/layer1.js";
 import type { Ctx } from "../validation/layer1.js";
+import { BUILD_GUIDE_TOPICS } from "./schemas.js";
 import { chunkPayload } from "./chunks.js";
 import { renderHeightPng } from "./png.js";
 import { compileSugar } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
+
+/** Curated aesthetics checklist per build_guide topic; mirrors the Java BUILD_GUIDE map 1:1. */
+export const BUILD_GUIDE: Record<(typeof BUILD_GUIDE_TOPICS)[number], string> = {
+  composition: [
+    "composition - checks",
+    "- Silhouette before surface: vary the roofline (gable/chimney/dormer); break long facades with a wing/porch/tower. A single extruded box is the clearest AI tell.",
+    "- Rule of thirds: entrance or dominant feature near 1/3 of the facade width; perfectly centered symmetry reads stamped, asymmetric massing reads built.",
+    "- Scale: 1 block ~ 1 m, player ~1.8 blocks; cozy room 5-7 across, hall 9-12. Doors feel small at build scale - trust the numbers.",
+    "- Must read at 64+ blocks; fix massing in blockout before any detail.",
+  ].join("\n"),
+  palette: [
+    "palette - checks",
+    "- Pick 3-5 base blocks + 1 accent before placing anything and stay inside that set (e.g. stone bricks + andesite + deepslate bricks, dark oak accent).",
+    "- Texture variance without new colors: stairs/slabs/wall versions of the same family give depth for free.",
+    "- Avoid noise: max ~6 materials per facade; repeat window modules and pilaster rhythms, one accent per sightline.",
+    "- Depth: windows inset 1, doors in a 1-block reveal, eaves/floors overhang 1; frame openings (trapdoor shutters, stair sills).",
+  ].join("\n"),
+  lighting: [
+    "lighting - checks",
+    "- Lanterns (torches early) every 6-8 blocks along paths, corridors and under eaves; spacing consistency beats fixture variety.",
+    '- Hide the light: hanging lanterns under eaves ({hanging:"true"}), light blocks recessed behind stairs/slabs; confirm ids with search_registry (kind block, query light).',
+    "- Night readability: interiors and paths reach light level 8+; check get_world_state; one night capture_view only if the host supports vision.",
+  ].join("\n"),
+  proportions: [
+    "proportions - checks",
+    "- Floor height 4-5 blocks floor-to-ceiling (plan_layout floor_height 4-5; manual wall_run with the floor row at the base).",
+    '- Doorway 1x2: wall_run opening {width:1, height:2, type:"door"}.',
+    "- Window rhythm every 3 blocks (plan_layout window_spacing 3; manual openings at offsets 3, 6, 9...); 2x2 typical, wall height >= opening height + 1.",
+    "- Set the wall base one row above the floor block so the door threshold is flush - a 1-block door lip is the most common proportion bug.",
+  ].join("\n"),
+  detailing: [
+    "detailing - checks (after verify_plan PASS)",
+    "- Add a deliberate second layer: fences/walls as trim and railings; trapdoors as shutters, hatches and lids.",
+    '- Buttons at head height as fake hardware, one per 3-4 blocks; banners via states ({rotation:"8"}) beside doors.',
+    "- Item frames (spawn_item_frame) for maps/shops, one lived-in corner per room; armor stands (spawn_armor_stand, arms:true, pose standing|sitting|salute|sleeping|reading, held_item) for guards and vignettes.",
+    "- Detail the primary sightline (approach + entrance) at one element per 3-4 blocks; leave backs and hidden faces plain.",
+  ].join("\n"),
+  loop: [
+    "loop - canonical build loop",
+    "1. Recon: session_start (reserve site); get_heightmap, get_world_state, search_registry.",
+    "2. Blockout: plan_layout dry run (no apply) -> ops + summary; or hand-authored wall_run/floor_slab/fill_box ops.",
+    "3. Apply: apply_ops (<=256 ops/call) in engine order clear_foundation -> floor_slab -> wall_run -> fill_box.",
+    "4. Verify: verify_plan PASS/FAIL in text (block ids only, states ignored); scan_region/get_block for reads.",
+    "5. Detail: apply_ops set_block with states; spawn_armor_stand/spawn_item_frame/spawn_display/summon_mob.",
+    "6. Polish: replace_blocks palette passes; undo_last for fixes.",
+    "7. Evidence: capture_view only at start and end (vision budget, max 2); never per step.",
+  ].join("\n"),
+};
+
+/** build_guide reply: one topic or every topic concatenated (<=4KB). */
+export function buildGuideReply(topic?: string): { topic: string; content: string } | { topics: string[]; content: string } {
+  if (topic) return { topic, content: BUILD_GUIDE[topic as (typeof BUILD_GUIDE_TOPICS)[number]] };
+  return {
+    topics: [...BUILD_GUIDE_TOPICS],
+    content: BUILD_GUIDE_TOPICS.map((t) => BUILD_GUIDE[t]).join("\n\n"),
+  };
+}
 
 const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
 const VERIFY_MAX_CELLS = 262_144;
@@ -82,6 +140,7 @@ function sugarPayload(name: string, value: any): any {
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   const r = validateCall(name, raw, ctx);
   if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
+  if (name === "build_guide") return buildGuideReply(r.value.topic);
   if (name === "session_start") {
     const s = ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId: (raw as any).adapter_id ?? "paper-1", now: ctx.now });
     const m = (ctx.hub?.metrics(s.adapterId) ?? {}) as any;

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 33 tools", () => { expect(TOOLS).toHaveLength(33); });
+  it("exposes exactly 34 tools", () => { expect(TOOLS).toHaveLength(34); });
   it("scan_region/get_block/verify_plan schemas validate plans", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const scan = getTool("scan_region");
@@ -93,6 +93,16 @@ describe("tool contracts", () => {
     expect(t.mutating).toBe(true);
     expect(t.description.toLowerCase()).toContain("fine-edit");
     expect(t.description.toLowerCase()).toContain("do not use for bulk");
+  });
+  it("build_guide schema accepts known topics and no topic; bad input fails at the schema layer", () => {
+    const guide = getTool("build_guide");
+    expect(guide.mutating).toBe(false);
+    expect((guide.input as any).safeParse({}).success).toBe(true);
+    expect((guide.input as any).safeParse({ topic: "composition" }).success).toBe(true);
+    expect((guide.input as any).safeParse({ topic: "loop" }).success).toBe(true);
+    expect((guide.input as any).safeParse({ topic: "" }).success).toBe(false);
+    expect((guide.input as any).safeParse({ topic: 7 }).success).toBe(false);
+    expect((guide.input as any).safeParse({ topic: "x".repeat(33) }).success).toBe(false);
   });
   it("every tool has a non-empty description and a zod input", () => {
     for (const t of TOOLS) {

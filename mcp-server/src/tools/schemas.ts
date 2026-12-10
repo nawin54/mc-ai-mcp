@@ -179,6 +179,13 @@ TOOLS.push(
     input: z.object({ session_id: sessionId, box }) },
 );
 
+/** Curated aesthetics topics served by build_guide (content lives in handlers.ts). */
+export const BUILD_GUIDE_TOPICS = ["composition", "palette", "lighting", "proportions", "detailing", "loop"] as const;
+
+TOOLS.push({ name: "build_guide", mutating: false,
+  description: `READ-ONLY CHECKLIST, no session_id, no LLM. Curated aesthetics playbook for builds covering ${BUILD_GUIDE_TOPICS.join("|")}: silhouette and scale, palette discipline, lighting spacing, proportions, the detailing pass and the canonical build loop (plan_layout dry run -> apply_ops -> verify_plan -> detail -> polish). Omit topic to return every topic. Unknown topic returns code invalid_topic listing valid topics.`,
+  input: z.object({ topic: z.string().min(1).max(32).optional() }) });
+
 export function getTool(name: string): ToolDef {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) throw new Error(`unknown tool: ${name}`);

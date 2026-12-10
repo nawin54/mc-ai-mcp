@@ -16,7 +16,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 33-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 34-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  * Sugar ops (wall_run/floor_slab) compile to fill_box(+holes) before enqueue,
@@ -183,6 +183,7 @@ public final class ToolRouter {
                 case "get_players" -> getPlayers();
                 case "get_world_state" -> getWorldState();
                 case "search_registry" -> searchRegistry(args);
+                case "build_guide" -> buildGuide(args);
                 case "scan_region" -> scanRegion(args);
                 case "get_block" -> getBlock(args);
                 case "verify_plan" -> verifyPlan(args);
@@ -311,6 +312,16 @@ public final class ToolRouter {
         out.put("total", page.total());
         out.put("has_more", page.hasMore());
         return Result.ok(out);
+    }
+
+    /** build_guide: curated aesthetics checklist; read-only, no session. */
+    private Result buildGuide(JsonNode a) {
+        String topic = a.path("topic").asText("");
+        if (!topic.isEmpty() && !BuildGuide.BUILD_GUIDE.containsKey(topic)) {
+            return Result.err("invalid_topic",
+                "invalid_topic: " + topic + "; valid topics: " + String.join("|", BuildGuide.TOPICS));
+        }
+        return Result.ok(BuildGuide.reply(topic));
     }
 
     private Result scanRegion(JsonNode a) {

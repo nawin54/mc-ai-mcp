@@ -1,10 +1,16 @@
 import { getTool, BUILD_GUIDE_TOPICS, ACTION_TOOL_NAMES } from "../tools/schemas.js";
 import { compileSugar } from "../tools/sugar.js";
+import { DEFAULT_DENIED_BLOCKS } from "../config.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
 import type { RegistryPage, RegistryRequest } from "../connector/protocol.js";
 
-export type Limits = { fineEditMaxCalls: number; bulkOpsPerCall: number };
+export type Limits = {
+  fineEditMaxCalls: number;
+  bulkOpsPerCall: number;
+  /** Adapter deny-list snapshot; omitted -> the default three blocked ids. */
+  deniedBlocks?: ReadonlySet<string>;
+};
 export type AdapterHubLike = {
   requestHeightmap(
     sessionId: string,
@@ -39,7 +45,26 @@ type Result = { ok: true; value: any } | { ok: false; error: string; code: strin
 
 const BULK = new Set(["fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"]);
 const ENTITY_TOOLS = new Set(["spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob"]);
+const DEFAULT_DENIED_SET: ReadonlySet<string> = new Set(DEFAULT_DENIED_BLOCKS);
 const quota = new Map<string, number>(); // sessionId -> set_block count (process-local; resets on restart, acceptable v1)
+
+const deniedSet = (ctx: Ctx): ReadonlySet<string> => ctx.config.deniedBlocks ?? DEFAULT_DENIED_SET;
+
+/** Block id an op would place, or undefined when the tool places no block id. */
+function placedBlockId(tool: string, v: any): string | undefined {
+  switch (tool) {
+    case "set_block":
+    case "fill_box":
+      return v.block;
+    case "wall_run":
+    case "floor_slab":
+      return v.material;
+    case "replace_blocks":
+      return v.to; // replacing a denied block away stays allowed
+    default:
+      return undefined;
+  }
+}
 
 export const BUILTIN_TEMPLATES = ["hut-8x8", "tower-r6", "walkway-4x16"];
 export const TEMPLATES = new Map<string, true>(BUILTIN_TEMPLATES.map((n) => [n, true as const]));
@@ -90,6 +115,11 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   try { s = ctx.sessions.get(v.session_id); } catch { return { ok: false, error: "session is not active", code: "session_inactive" }; }
   if (s.state !== "active") return { ok: false, error: "session is not active", code: "session_inactive" };
   ctx.sessions.expireStale(ctx.now);
+
+  const placed = placedBlockId(tool, v);
+  if (placed !== undefined && deniedSet(ctx).has(placed.toLowerCase())) {
+    return { ok: false, error: `denied_block: ${placed} is on the denied-blocks list`, code: "denied_block" };
+  }
 
   if (BULK.has(tool)) {
     const b = v.box ?? v.region ?? v.src;

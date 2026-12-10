@@ -9,7 +9,7 @@ import { handleTool } from "./tools/handlers.js";
 import { SessionManager } from "./sessions/manager.js";
 import { OpQueue } from "./queue/opQueue.js";
 import { AdapterHub } from "./connector/hub.js";
-import { loadConfig, type ServerConfig } from "./config.js";
+import { DEFAULT_DENIED_BLOCKS, loadConfig, type ServerConfig } from "./config.js";
 import { logToolTiming } from "./timing.js";
 
 type RunningServer = {
@@ -88,6 +88,7 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
     config: {
       fineEditMaxCalls: cfg.limits?.fineEditMaxCalls ?? 512,
       bulkOpsPerCall: cfg.limits?.bulkOpsPerCall ?? 262144,
+      deniedBlocks: new Set(cfg.deniedBlocks ?? DEFAULT_DENIED_BLOCKS),
     },
     hub,
   };

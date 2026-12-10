@@ -26,6 +26,23 @@ describe("handlers", () => {
     expect(queue.depth(s.id)).toBe(1);
   });
 
+  it("denies block-placing tools and stops apply_ops at the first denied op", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "d", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    await expect(handleTool("set_block", { session_id: s.id, pos: [1,64,1], block: "minecraft:command_block" }, ctx))
+      .rejects.toMatchObject({ code: "denied_block" });
+    const batch: any = await handleTool("apply_ops", { session_id: s.id, ops: [
+      { op: "set_block", pos: [0,64,0], block: "minecraft:stone" },
+      { op: "fill_box", box: { min: [0,64,1], max: [1,64,1] }, block: "minecraft:barrier" },
+      { op: "set_block", pos: [2,64,0], block: "minecraft:dirt" },
+    ] }, ctx);
+    expect(batch.executed).toBe(1);
+    expect(batch.error_index).toBe(1);
+    expect(batch.code).toBe("denied_block");
+    expect(batch.remaining).toBe(1);
+    expect(queue.depth(s.id)).toBe(1); // only the allowed op was enqueued
+  });
+
   it("fill_box splits large calls into 2048-block chunks", async () => {
     const { ctx, sessions, queue } = setup();
     ctx.config.bulkOpsPerCall = 262144;

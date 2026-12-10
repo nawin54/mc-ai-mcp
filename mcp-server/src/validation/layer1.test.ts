@@ -104,4 +104,47 @@ describe("layer1", () => {
     expect(validateCall("play_sound", { sound: "minecraft:ui.button.click", player: "Steve", pos: [0, 64, 0] }, ctx))
       .toMatchObject({ ok: false, code: "schema" });
   });
+
+  it("rejects denied blocks on every block-placing tool (default list)", () => {
+    const { sessions, queue, s, config } = setup();
+    const ctx = { sessions, queue, now: 1, config };
+
+    expect(validateCall("set_block", { session_id: s.id, pos: [1, 64, 1], block: "minecraft:command_block" }, ctx))
+      .toMatchObject({ ok: false, code: "denied_block" });
+    const barrier = validateCall("fill_box", { session_id: s.id, box: { min: [0, 64, 0], max: [1, 64, 1] }, block: "minecraft:barrier" }, ctx);
+    expect(barrier).toMatchObject({ ok: false, code: "denied_block" });
+    expect(barrier.ok === false && barrier.error).toContain("minecraft:barrier");
+    expect(validateCall("replace_blocks", {
+      session_id: s.id, box: { min: [0, 64, 0], max: [1, 64, 0] },
+      from: "minecraft:stone", to: "minecraft:bedrock",
+    }, ctx)).toMatchObject({ ok: false, code: "denied_block" });
+    expect(validateCall("wall_run", {
+      session_id: s.id, from: [0, 64, 0], axis: "x", height: 3, material: "minecraft:bedrock",
+    }, ctx)).toMatchObject({ ok: false, code: "denied_block" });
+    expect(validateCall("floor_slab", {
+      session_id: s.id, box: { min: [0, 64, 0], max: [2, 64, 2] }, material: "minecraft:command_block",
+    }, ctx)).toMatchObject({ ok: false, code: "denied_block" });
+
+    expect(validateCall("fill_box", { session_id: s.id, box: { min: [0, 64, 0], max: [1, 64, 1] }, block: "minecraft:stone" }, ctx))
+      .toMatchObject({ ok: true });
+    expect(validateCall("set_block", { session_id: s.id, pos: [2, 64, 2], block: "minecraft:oak_log" }, ctx))
+      .toMatchObject({ ok: true });
+    expect(validateCall("replace_blocks", {
+      session_id: s.id, box: { min: [0, 64, 0], max: [1, 64, 0] },
+      from: "minecraft:bedrock", to: "minecraft:dirt",
+    }, ctx)).toMatchObject({ ok: true }, "replacing a denied block away stays allowed");
+  });
+
+  it("honors a custom or emptied deny-list snapshot", () => {
+    const { sessions, queue, s, config } = setup();
+    const custom = { ...config, deniedBlocks: new Set(["minecraft:sponge"]) };
+    expect(validateCall("fill_box", { session_id: s.id, box: { min: [0, 64, 0], max: [1, 64, 1] }, block: "minecraft:command_block" }, { sessions, queue, now: 1, config: custom }))
+      .toMatchObject({ ok: true }, "custom list replaces the defaults");
+    expect(validateCall("set_block", { session_id: s.id, pos: [1, 64, 1], block: "minecraft:sponge" }, { sessions, queue, now: 1, config: custom }))
+      .toMatchObject({ ok: false, code: "denied_block" });
+
+    const open = { ...config, deniedBlocks: new Set<string>() };
+    expect(validateCall("set_block", { session_id: s.id, pos: [2, 64, 2], block: "minecraft:barrier" }, { sessions, queue, now: 1, config: open }))
+      .toMatchObject({ ok: true }, "empty set disables the list");
+  });
 });

@@ -155,6 +155,8 @@ def main() -> int:
     ap.add_argument("--mcp-url", default="http://127.0.0.1:8787/mcp")
     ap.add_argument("--mcp-token", default="")
     ap.add_argument("--level-name", default="Bedrock level")
+    ap.add_argument("--denied-blocks", default="minecraft:bedrock,minecraft:barrier,minecraft:command_block",
+                    help="comma list of block ids that build ops must never place (\"none\" disables)")
     ap.add_argument("--boot", action="store_true", help="boot the server once to create the world, then patch")
     args = ap.parse_args()
 
@@ -186,9 +188,10 @@ def main() -> int:
         shutil.rmtree(dst)
     import shutil
     shutil.copytree(PACK_SRC, dst)
+    denied = [s.strip() for s in args.denied_blocks.split(",") if s.strip() and s.strip() != "none"]
     (dst / "scripts" / "config.js").write_text(
-        "export default {\n  brokerUrl: %s,\n  token: %s,\n  adapterId: %s,\n};\n"
-        % (json.dumps(args.broker), json.dumps(args.token), json.dumps(args.adapter_id)),
+        "export default {\n  brokerUrl: %s,\n  token: %s,\n  adapterId: %s,\n  deniedBlocks: %s,\n};\n"
+        % (json.dumps(args.broker), json.dumps(args.token), json.dumps(args.adapter_id), json.dumps(denied)),
         encoding="utf-8",
     )
 

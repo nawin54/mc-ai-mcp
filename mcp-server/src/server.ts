@@ -10,6 +10,7 @@ import { SessionManager } from "./sessions/manager.js";
 import { OpQueue } from "./queue/opQueue.js";
 import { AdapterHub } from "./connector/hub.js";
 import { loadConfig, type ServerConfig } from "./config.js";
+import { logToolTiming } from "./timing.js";
 
 type RunningServer = {
   port: number;
@@ -26,14 +27,31 @@ export function createMcpServer(ctx: Parameters<typeof handleTool>[2]): McpServe
       def.name,
       { description: def.description, inputSchema: (def.input as any).shape ?? {} },
       async (args: any) => {
+        const started = performance.now();
+        let ok = true;
+        let code: string | undefined;
+        let out: any;
         try {
-          const out = await handleTool(def.name, args, ctx);
+          out = await handleTool(def.name, args, ctx);
           return { content: [{ type: "text" as const, text: JSON.stringify(out) }] };
         } catch (e: any) {
+          ok = false;
+          code = e.code ?? "internal";
           return {
-            content: [{ type: "text" as const, text: JSON.stringify({ error: e.message, code: e.code ?? "internal" }) }],
+            content: [{ type: "text" as const, text: JSON.stringify({ error: e.message, code }) }],
             isError: true,
           };
+        } finally {
+          logToolTiming({
+            tool: def.name,
+            ms: performance.now() - started,
+            ok,
+            code,
+            seq: typeof out?.seq === "number" ? out.seq : undefined,
+            seq_end: typeof out?.seq_end === "number" ? out.seq_end : undefined,
+            chunks: typeof out?.chunks === "number" ? out.chunks : undefined,
+            blocks: typeof out?.blocks === "number" ? out.blocks : undefined,
+          });
         }
       },
     );

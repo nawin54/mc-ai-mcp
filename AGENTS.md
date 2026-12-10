@@ -19,3 +19,4 @@
 6. **สถาปัตยกรรม MCP-first:** MCP Server ไม่เรียก LLM; `api_key` อยู่ฝั่ง AI Host เท่านั้น; bulk builds ใช้ `fill_box` / `clone_region` / `paste_template` — ห้าม loop `set_block`
 7. **Definition of Done:** มี evidence จริง (command + exit code) — ห้ามอ้างว่า test ผ่านโดยไม่รัน
 8. **Delegated worker discipline (ADR-017):** worker ต้อง commit WIP checkpoint ทุก phase; ถ้า child session ตาย/จบเทิร์นด้วย "执行失败" → pause attempt แล้ว retry 1 ครั้งด้วย recovery prompt ชี้ checkpoint; ตายซ้ำ → main session ทำ inline ห้าม restart loop
+9. **Migration-ready (standing, 2026-12-10):** ทุก milestone/commit สำคัญ → append journal event + อัปเดต `.agent/JOURNEY.md` (narrative), `HANDOFF.md`, `STATUS` ให้พร้อมย้าย Harness/Session ทันที — ห้ามรอจบ session (บทเรียน: Qoder child sessions ล่ม 2 ครั้งระหว่าง T-065)

@@ -48,6 +48,8 @@ export class MockAdapter {
   world = new Map<string, string>();
   /** sessionId -> live spawned entities (registry mirrors the Java adapters). */
   entities = new Map<string, EntityRec[]>();
+  /** Ops-per-dispatch-frame history (test observability for apply_ops batching). */
+  dispatchLog: number[] = [];
   private undoStacks = new Map<string, UndoEntry[]>();
   private templates = new Map<string, Map<string, string>>();
   private lastRegion = new Map<string, Box>();
@@ -97,6 +99,7 @@ export class MockAdapter {
     let msg: OutMsg;
     try { msg = JSON.parse(raw); } catch { return; }
     if (msg.kind === "dispatch") {
+      this.dispatchLog.push(msg.ops.length);
       this.lastRegion.set(msg.sessionId, this.regionOf(msg.ops));
       const acks = [];
       for (const op of msg.ops) {

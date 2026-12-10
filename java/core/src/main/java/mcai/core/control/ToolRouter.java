@@ -15,7 +15,7 @@ import mcai.core.Bounds;
 import mcai.core.Rotation;
 
 /**
- * 23-tool router with layer-1 guardrails — parity with the TS handlers.
+ * 24-tool router with layer-1 guardrails — parity with the TS handlers.
  * Mutating tools enqueue into the OpJournal and kick a drainer; execution
  * (and acks) happen on the world thread via {@link Applier}.
  */
@@ -61,6 +61,11 @@ public final class ToolRouter {
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
         "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob");
+
+    /** World ops allowed inside apply_ops (no session/control/spawn tools). */
+    private static final Set<String> BATCH_OPS = Set.of(
+        "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation");
+    private static final int BATCH_MAX_OPS = 256;
 
     /** Per-op chunk size for bulk ops; keeps every applied op bounded for TPS. */
     public static final int CHUNK_BLOCKS = 2048;
@@ -162,6 +167,7 @@ public final class ToolRouter {
                 case "queue_control" -> queueControl(args);
                 case "list_templates" -> listTemplates();
                 case "compose_zone" -> composeZone(args);
+                case "apply_ops" -> applyOps(args);
                 case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last",
                      "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob"
                     -> mutate(tool, args);
@@ -332,6 +338,10 @@ public final class ToolRouter {
     }
 
     private Result mutate(String tool, JsonNode a) {
+        return mutate(tool, a, true);
+    }
+
+    private Result mutate(String tool, JsonNode a, boolean kick) {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
         sessions.expireStale(clock.getAsLong());
@@ -406,7 +416,7 @@ public final class ToolRouter {
                 if (first == 0) first = chunk.seq();
                 last = chunk.seq();
             }
-            drainer.kick(s.id());
+            if (kick) drainer.kick(s.id());
             ObjectNode out = MAPPER.createObjectNode();
             out.put("ticket_id", s.id() + ":" + first);
             out.put("seq", first);
@@ -416,11 +426,70 @@ public final class ToolRouter {
             return Result.ok(out);
         }
         OpJournal.JOp op = journal.enqueue(s.id(), tool, a);
-        drainer.kick(s.id());
+        if (kick) drainer.kick(s.id());
         ObjectNode out = MAPPER.createObjectNode();
         out.put("ticket_id", s.id() + ":" + op.seq());
         out.put("seq", op.seq());
         return Result.ok(out);
+    }
+
+    /**
+     * apply_ops: validate and journal each inner world op in order (one journal
+     * entry per op so undo_last still reverts step by step). At the first failing
+     * op the batch stops; earlier ops stay queued and the reply reports
+     * {executed, error_index, error, remaining}.
+     */
+    private Result applyOps(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        JsonNode ops = a.path("ops");
+        if (!ops.isArray() || ops.size() < 1 || ops.size() > BATCH_MAX_OPS) {
+            return Result.err("schema", "ops must be an array of 1.." + BATCH_MAX_OPS + " entries");
+        }
+        int total = ops.size();
+        long first = 0;
+        long last = 0;
+        for (int i = 0; i < total; i++) {
+            JsonNode o = ops.get(i);
+            String opName = o.path("op").asText("");
+            Result r = BATCH_OPS.contains(opName)
+                ? mutate(opName, opArgs(s.id(), o), false)
+                : Result.err("schema", "unsupported batch op: " + opName);
+            if (!r.ok()) {
+                drainer.kick(s.id());
+                ObjectNode out = MAPPER.createObjectNode();
+                out.put("executed", i);
+                out.put("error_index", i);
+                out.put("error", r.error());
+                out.put("code", r.code());
+                out.put("remaining", total - i - 1);
+                if (first != 0) out.put("seq", first).put("seq_end", last);
+                return Result.ok(out);
+            }
+            long seq = r.body().path("seq").asLong();
+            long seqEnd = r.body().path("seq_end").asLong(seq);
+            if (first == 0) first = seq;
+            last = seqEnd;
+        }
+        drainer.kick(s.id());
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ticket_id", s.id() + ":" + first);
+        out.put("executed", total);
+        out.put("remaining", 0);
+        out.put("seq", first);
+        out.put("seq_end", last);
+        return Result.ok(out);
+    }
+
+    /** Inner apply_ops entry to mutate()-style args: copy fields, drop "op", inject session_id. */
+    private static ObjectNode opArgs(String sessionId, JsonNode op) {
+        ObjectNode args = MAPPER.createObjectNode();
+        args.put("session_id", sessionId);
+        op.fields().forEachRemaining(e -> {
+            if (!"op".equals(e.getKey())) args.set(e.getKey(), e.getValue());
+        });
+        return args;
     }
 
     private static Bounds dstBounds(JsonNode a, Bounds src) {

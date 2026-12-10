@@ -325,6 +325,97 @@ class ToolRouterTest {
     }
 
     @Test
+    void applyOpsJournalsPerOpInOrderAndStopsAtFirstError() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode body = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"},"
+            + "{\"op\":\"set_block\",\"pos\":[2,64,2],\"block\":\"minecraft:dirt\"},"
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[99,64,0],\"max\":[99,64,1]},\"block\":\"minecraft:stone\"},"
+            + "{\"op\":\"set_block\",\"pos\":[3,64,3],\"block\":\"minecraft:dirt\"}]}");
+        assertEquals(2, body.path("executed").asInt());
+        assertEquals(2, body.path("error_index").asInt());
+        assertEquals("out_of_extent", body.path("code").asText());
+        assertEquals(1, body.path("remaining").asInt());
+        assertEquals(2, h.journal.depth(sid), "one journal entry per accepted op");
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals("fill_box", ops.get(0).type());
+        assertEquals("set_block", ops.get(1).type());
+        assertEquals(1, h.kicks.get(), "the batch must kick the drainer exactly once");
+        h.router.drain(sid);
+        assertEquals(2, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+    }
+
+    @Test
+    void applyOpsSuccessReportsExecutedSeqSpanAndJournalsEachOp() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode body = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"},"
+            + "{\"op\":\"set_block\",\"pos\":[2,64,2],\"block\":\"minecraft:dirt\"},"
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,4],\"max\":[1,64,5]},\"block\":\"minecraft:glass\"}]}");
+        assertEquals(3, body.path("executed").asInt());
+        assertEquals(0, body.path("remaining").asInt());
+        assertEquals(1, body.path("seq").asLong());
+        assertEquals(3, body.path("seq_end").asLong());
+        assertEquals(3, h.journal.depth(sid));
+        assertEquals(3, h.journal.queued(sid).size());
+        h.router.drain(sid);
+        assertEquals(3, h.applied.get());
+    }
+
+    @Test
+    void applyOpsRejectsEmptyOversizedAndForeignOps() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        assertEquals("schema", h.err("apply_ops",
+            "{\"session_id\":\"" + sid + "\",\"ops\":[]}").code());
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 257; i++) {
+            if (i > 0) many.append(',');
+            many.append("{\"op\":\"set_block\",\"pos\":[0,64,0],\"block\":\"minecraft:dirt\"}");
+        }
+        assertEquals("schema", h.err("apply_ops",
+            "{\"session_id\":\"" + sid + "\",\"ops\":[" + many + "]}").code());
+        JsonNode partial = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"set_block\",\"pos\":[0,64,0],\"block\":\"minecraft:dirt\"},"
+            + "{\"op\":\"session_end\",\"keep_blocks\":true}]}");
+        assertEquals(1, partial.path("executed").asInt());
+        assertEquals(1, partial.path("error_index").asInt());
+        assertEquals(0, partial.path("remaining").asInt());
+        assertEquals(1, h.journal.depth(sid), "ops before the foreign op stay journaled");
+        List<OpJournal.JOp> queued = h.journal.queued(sid);
+        assertEquals("set_block", queued.get(0).type());
+        assertEquals(1, h.journal.all(sid).size(), "foreign op is never journaled");
+    }
+
+    @Test
+    void applyOpsStopsWhenFineEditQuotaRunsOutMidBatch() throws Exception {
+        Harness h = new Harness(1, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode body = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"set_block\",\"pos\":[0,64,0],\"block\":\"minecraft:dirt\"},"
+            + "{\"op\":\"set_block\",\"pos\":[1,64,0],\"block\":\"minecraft:dirt\"}]}");
+        assertEquals(1, body.path("executed").asInt());
+        assertEquals("fine_edit_quota", body.path("code").asText());
+        assertEquals(1, body.path("error_index").asInt());
+        assertEquals(1, h.journal.depth(sid));
+    }
+
+    @Test
+    void applyOpsCountsChunkedFillAsOneExecutedOp() throws Exception {
+        Harness h = new Harness(2, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.ok("session_start", "{\"name\":\"big\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":64,\"dz\":64}}").path("id").asText();
+        JsonNode body = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"fill_box\",\"box\":{\"min\":[0,64,0],\"max\":[63,127,63]},\"block\":\"minecraft:stone\"}]}");
+        assertEquals(1, body.path("executed").asInt());
+        assertEquals(128, h.journal.depth(sid), "chunks expand into separate journal entries");
+        assertEquals(body.path("seq").asLong() + 127, body.path("seq_end").asLong());
+    }
+
+    @Test
     void bulkCallCapAppliesPerCall() throws Exception {
         Harness h = new Harness(2, 100);
         String sid = h.start("a", 0);

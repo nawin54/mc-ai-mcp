@@ -48,7 +48,8 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("spawn_display", "Decoration: spawn a Java display entity (item|block|text) with scale, yaw and billboard; needs entity_decor capability."),
         Map.entry("spawn_item_frame", "Decoration: spawn an item frame facing north/south/east/west/up/down with an optional item."),
         Map.entry("summon_mob", "Decoration: summon a namespaced mob type at pos with an optional custom name. Tracked per session."),
-        Map.entry("search_registry", "Read-only catalog search over block or entity ids (substring match on minecraft:<path>); paged, limit <= 50. Use before building to avoid guessing ids.")
+        Map.entry("search_registry", "Read-only catalog search over block or entity ids (substring match on minecraft:<path>); paged, limit <= 50. Use before building to avoid guessing ids."),
+        Map.entry("apply_ops", "BULK BATCH TOOL. Run 1..256 world ops (set_block/fill_box/replace_blocks/clone_region/paste_template/clear_foundation) in ONE call, in order; each op is journaled separately so undo_last still reverts step by step. Stops at the first invalid op and returns {executed, error_index, error, remaining}; earlier ops still run.")
     );
 
     private final HttpServer server;

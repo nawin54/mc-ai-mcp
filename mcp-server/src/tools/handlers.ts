@@ -14,6 +14,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       native_templates: !!m?.capabilities?.native_templates,
       entity_decor: !!m?.capabilities?.entity_decor,
       block_states: !!m?.capabilities?.block_states,
+      registry_search: !!m?.capabilities?.registry_search,
     } };
   }
   if (name === "session_end") {
@@ -65,6 +66,19 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     const s = ctx.sessions.get(r.value.session_id);
     if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
     return { world: await ctx.hub.requestWorld(s.adapterId, s.id, 5000) };
+  }
+  if (name === "search_registry") {
+    if (!ctx.hub?.requestRegistry) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    const m = ctx.hub.metrics();
+    const list: any[] = Array.isArray(m) ? m : m ? [m] : [];
+    const online = list.filter((x) => x?.online);
+    const target = online.find((x) => x.adapterId === "paper-1") ?? online[0];
+    if (!target) throw Object.assign(new Error("no online adapter for registry search"), { code: "adapter_offline" });
+    const limit = r.value.limit ?? 50;
+    const page = r.value.page ?? 0;
+    const res = await ctx.hub.requestRegistry(String(target.adapterId), { kind: r.value.kind, query: r.value.query ?? "", limit, page }, 5000);
+    const ids = (res.ids ?? []).slice(0, limit);
+    return { ids, total: res.total ?? ids.length, has_more: !!res.has_more };
   }
   if (name === "queue_control") {
     const s = ctx.sessions.get(r.value.session_id);

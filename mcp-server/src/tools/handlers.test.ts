@@ -91,7 +91,47 @@ describe("handlers", () => {
   it("session_start reports capabilities (defaults false without a hub)", async () => {
     const { ctx } = setup();
     const s: any = await handleTool("session_start", { name: "a", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 } }, ctx);
-    expect(s.capabilities).toMatchObject({ entity_decor: false, block_states: false });
+    expect(s.capabilities).toMatchObject({ entity_decor: false, block_states: false, registry_search: false });
+  });
+
+  it("session_start advertises registry_search from adapter capabilities", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true,
+        capabilities: { topdown_png: true, native_templates: true, registry_search: true } }),
+    };
+    const s: any = await handleTool("session_start", { name: "a", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 } }, ctx);
+    expect(s.capabilities.registry_search).toBe(true);
+  });
+
+  it("search_registry prefers the paper adapter and clamps ids to the limit", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => [
+        { adapterId: "fabric-1", online: true },
+        { adapterId: "paper-1", online: true },
+        { adapterId: "bedrock-1", online: false },
+      ],
+      requestRegistry: async (adapterId: string, req: unknown) => {
+        calls.push({ adapterId, req });
+        return { ids: ["minecraft:oak_stairs", "minecraft:stone_brick_stairs"], total: 2, has_more: false };
+      },
+    };
+    const r: any = await handleTool("search_registry", { kind: "block", query: "stairs", limit: 1 }, ctx);
+    expect(calls[0].adapterId).toBe("paper-1");
+    expect(calls[0].req).toMatchObject({ kind: "block", query: "stairs", limit: 1, page: 0 });
+    expect(r.ids).toEqual(["minecraft:oak_stairs"]);
+    expect(r.total).toBe(2);
+    await expect(handleTool("search_registry", { kind: "nope" }, ctx)).rejects.toMatchObject({ code: "schema" });
+  });
+
+  it("search_registry errors when no adapter is online", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = { metrics: () => [{ adapterId: "paper-1", online: false }], requestRegistry: async () => ({ ids: [], total: 0, has_more: false }) };
+    await expect(handleTool("search_registry", { kind: "block" }, ctx)).rejects.toMatchObject({ code: "adapter_offline" });
+    await expect(handleTool("search_registry", { kind: "block" }, { sessions: ctx.sessions, queue: ctx.queue, now: 0, config: ctx.config } as any))
+      .rejects.toMatchObject({ code: "hub_unavailable" });
   });
 
   it("entity tools enqueue ops and pass states through", async () => {

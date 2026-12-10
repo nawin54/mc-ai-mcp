@@ -1,6 +1,7 @@
 import { getTool } from "../tools/schemas.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
+import type { RegistryPage, RegistryRequest } from "../connector/protocol.js";
 
 export type Limits = { fineEditMaxCalls: number; bulkOpsPerCall: number };
 export type AdapterHubLike = {
@@ -15,6 +16,7 @@ export type AdapterHubLike = {
   dispatchPending?(sessionId: string, adapterId: string): number;
   requestPlayers(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown[]>;
   requestWorld(adapterId: string, sessionId: string, timeoutMs?: number): Promise<unknown>;
+  requestRegistry?(adapterId: string, req: RegistryRequest, timeoutMs?: number): Promise<RegistryPage>;
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
@@ -39,7 +41,7 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   if (!parsed.success) return { ok: false, error: parsed.error.message, code: "schema" };
   const v: any = parsed.data;
 
-  if (tool === "session_start" || tool === "list_templates" || tool === "get_status") return { ok: true, value: v };
+  if (tool === "session_start" || tool === "list_templates" || tool === "get_status" || tool === "search_registry") return { ok: true, value: v };
 
   let s: Session;
   try { s = ctx.sessions.get(v.session_id); } catch { return { ok: false, error: "session is not active", code: "session_inactive" }; }

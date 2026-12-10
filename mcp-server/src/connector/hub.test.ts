@@ -151,6 +151,36 @@ describe("AdapterHub", () => {
     }
   });
 
+  it("registry requests round-trip to the adapter", async () => {
+    const r = await rig();
+    try {
+      const ws = await r.connect({ token: "tok-1", adapterId: "paper-1" });
+      await waitFor(() => r.hub.isOnline("paper-1"));
+
+      const pending = r.hub.requestRegistry("paper-1", { kind: "block", query: "stairs", limit: 1, page: 0 });
+      const req = await nextMessage(ws);
+      expect(req).toMatchObject({
+        v: 1, kind: "request_registry", registry_kind: "block", query: "stairs", limit: 1, page: 0,
+      });
+      ws.send(JSON.stringify({
+        v: 1, kind: "registry_result", requestId: req.requestId,
+        ids: ["minecraft:oak_stairs"], total: 2, has_more: true,
+      }));
+      await expect(pending).resolves.toEqual({ ids: ["minecraft:oak_stairs"], total: 2, has_more: true });
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("registry requests to an offline adapter reject", async () => {
+    const r = await rig();
+    try {
+      await expect(r.hub.requestRegistry("paper-1", { kind: "block" })).rejects.toThrow(/offline/);
+    } finally {
+      await r.close();
+    }
+  });
+
   it("marks the adapter offline on disconnect", async () => {
     const r = await rig();
     try {

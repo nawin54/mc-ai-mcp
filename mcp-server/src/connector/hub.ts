@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, AdapterCapabilities, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlayerInfo, PlayersResultMsg, RegisterMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, AdapterCapabilities, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -30,6 +30,7 @@ export class AdapterHub {
   private pendingHeightmaps = new Map<string, { resolve: (lines: string[]) => void; reject: (e: Error) => void }>();
   private pendingPlayers = new Map<string, { resolve: (players: PlayerInfo[]) => void; reject: (e: Error) => void }>();
   private pendingWorlds = new Map<string, { resolve: (world: WorldState) => void; reject: (e: Error) => void }>();
+  private pendingRegistries = new Map<string, { resolve: (page: RegistryPage) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
 
@@ -117,6 +118,16 @@ export class AdapterHub {
         this.pendingWorlds.delete(res.requestId);
         pending.resolve(res.world ?? { time: 0, weather: "clear" });
       }
+      return;
+    }
+    if (msg.kind === "registry_result") {
+      const res = msg as RegistryResultMsg;
+      const pending = this.pendingRegistries.get(res.requestId);
+      if (pending) {
+        this.pendingRegistries.delete(res.requestId);
+        const ids = Array.isArray(res.ids) ? res.ids : [];
+        pending.resolve({ ids, total: typeof res.total === "number" ? res.total : ids.length, has_more: !!res.has_more });
+      }
     }
   }
 
@@ -181,6 +192,26 @@ export class AdapterHub {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       this.send(st, { v: 1, kind: "request_world", sessionId, requestId });
+    });
+  }
+
+  requestRegistry(adapterId: string, req: RegistryRequest, timeoutMs = 5000): Promise<RegistryPage> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<RegistryPage>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRegistries.delete(requestId);
+        reject(new Error("registry request timed out"));
+      }, timeoutMs);
+      this.pendingRegistries.set(requestId, {
+        resolve: (page) => { clearTimeout(timer); resolve(page); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, {
+        v: 1, kind: "request_registry", requestId, registry_kind: req.kind,
+        query: req.query ?? "", limit: req.limit ?? 50, page: req.page ?? 0,
+      });
     });
   }
 

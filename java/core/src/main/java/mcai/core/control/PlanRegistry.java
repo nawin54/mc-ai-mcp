@@ -63,6 +63,7 @@ public final class PlanRegistry {
         private int executed;
         private int remaining;
         private int actionsExecuted;
+        private int errorIndex = -1;
         private String firstError;
         private long updatedAt;
         private boolean expiryNotice;
@@ -99,6 +100,8 @@ public final class PlanRegistry {
         public int executed() { return executed; }
         public int remaining() { return remaining; }
         public int actionsExecuted() { return actionsExecuted; }
+        /** Absolute ops index of the first failed op, or -1 (actions/other failures). */
+        public int errorIndex() { return errorIndex; }
         public String firstError() { return firstError; }
 
         private void markApproved(long now) {
@@ -134,11 +137,12 @@ public final class PlanRegistry {
             updatedAt = now;
         }
 
-        private void markFailed(int executedOps, int executedActions, String error, long now) {
+        private void markFailed(int executedOps, int executedActions, int failedIndex, String error, long now) {
             status = Status.FAILED;
             executed = executedOps;
             remaining = opsTotal - executedOps;
             actionsExecuted = executedActions;
+            errorIndex = failedIndex;
             firstError = error;
             updatedAt = now;
         }
@@ -208,8 +212,9 @@ public final class PlanRegistry {
         p.markExecuted(executedOps, executedActions, now);
     }
 
-    public synchronized void failed(Plan p, int executedOps, int executedActions, String error, long now) {
-        p.markFailed(executedOps, executedActions, error, now);
+    public synchronized void failed(Plan p, int executedOps, int executedActions, int failedIndex,
+                                    String error, long now) {
+        p.markFailed(executedOps, executedActions, failedIndex, error, now);
     }
 
     /** True when an online-plan requester still has a pending plan (used by command gating). */

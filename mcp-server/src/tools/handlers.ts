@@ -47,6 +47,7 @@ function planView(plan: Plan, store: PlanStore, now: number): Record<string, unk
   if (plan.requester) out.requester = plan.requester;
   out.summary = plan.summary.length > 200 ? plan.summary.slice(0, 200) : plan.summary;
   if (plan.status === "pending") out.expires_in_s = Math.max(0, Math.round((plan.expiresAt - now) / 1000));
+  if (plan.errorIndex >= 0) out.error_index = plan.errorIndex;
   if (plan.firstError) out.first_error = plan.firstError;
   return out;
 }
@@ -280,13 +281,13 @@ async function executePlan(plan: Plan, ctx: Ctx): Promise<Record<string, unknown
     try {
       res = enqueueOps(plan.sessionId, plan.opsBatches[bi] as any[], ctx);
     } catch (e: any) {
-      store.failed(plan, executed, 0, `session_inactive: ${e.message}`, planNow(ctx));
+      store.failed(plan, executed, 0, -1, `session_inactive: ${e.message}`, planNow(ctx));
       return planView(plan, store, planNow(ctx));
     }
     executed += res.executed ?? 0;
     if (res.error_index !== undefined) {
       const absolute = executed - (res.executed ?? 0) + res.error_index;
-      store.failed(plan, executed, 0, `op[${absolute}] ${res.code}: ${res.error}`, planNow(ctx));
+      store.failed(plan, executed, 0, absolute, `op[${absolute}] ${res.code}: ${res.error}`, planNow(ctx));
       return planView(plan, store, planNow(ctx));
     }
   }
@@ -297,7 +298,7 @@ async function executePlan(plan: Plan, ctx: Ctx): Promise<Record<string, unknown
       const s = ctx.sessions.get(plan.sessionId);
       await requestPlanAction(ctx, s.adapterId, call);
     } catch (e: any) {
-      store.failed(plan, executed, actionsExecuted, `action[${i}] ${e.code ?? "internal"}: ${e.message}`, planNow(ctx));
+      store.failed(plan, executed, actionsExecuted, -1, `action[${i}] ${e.code ?? "internal"}: ${e.message}`, planNow(ctx));
       return planView(plan, store, planNow(ctx));
     }
     actionsExecuted++;

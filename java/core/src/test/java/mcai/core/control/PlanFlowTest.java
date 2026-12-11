@@ -252,6 +252,7 @@ class PlanFlowTest {
             + "[{\"op\":\"set_block\",\"pos\":[3,64,0],\"block\":\"minecraft:stone\"}]]}");
         assertEquals("failed", out.path("status").asText());
         assertEquals(1, out.path("executed").asInt());
+        assertEquals(1, out.path("error_index").asInt());
         assertEquals(3, out.path("remaining").asInt());
         assertTrue(out.path("first_error").asText().contains("denied_block"));
         assertEquals(1, h.journal.all(sid).size(), "later batches must not be journaled");

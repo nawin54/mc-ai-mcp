@@ -87,6 +87,7 @@ describe("plan approval (broker parity)", () => {
     }, ctx);
     expect(out.status).toBe("failed");
     expect(out.executed).toBe(1);
+    expect(out.error_index).toBe(1);
     expect(out.remaining).toBe(3);
     expect(out.first_error).toContain("denied_block");
     expect(queue.depth(s.id)).toBe(1);

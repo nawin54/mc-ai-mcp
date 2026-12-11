@@ -16,6 +16,8 @@ export type Plan = {
   executed: number;
   remaining: number;
   actionsExecuted: number;
+  /** Absolute ops index of the first failed op, or -1 for action/other failures. */
+  errorIndex: number;
   firstError?: string;
 };
 
@@ -62,7 +64,7 @@ export class PlanStore {
       id: randomUUID(), sessionId: input.sessionId, requester: input.requester, summary: input.summary,
       opsBatches: input.opsBatches, actions: input.actions, status: "pending",
       createdAt: input.now, expiresAt: input.now + PLAN_LIMITS.ttlMs, updatedAt: input.now,
-      executed: 0, remaining: opsTotal, actionsExecuted: 0,
+      executed: 0, remaining: opsTotal, actionsExecuted: 0, errorIndex: -1,
     };
     this.plans.set(plan.id, plan);
     return plan;
@@ -92,11 +94,12 @@ export class PlanStore {
     p.updatedAt = now;
   }
 
-  failed(p: Plan, executedOps: number, actionsExecuted: number, error: string, now: number): void {
+  failed(p: Plan, executedOps: number, actionsExecuted: number, errorIndex: number, error: string, now: number): void {
     p.status = "failed";
     p.executed = executedOps;
     p.remaining = Math.max(0, this.opsTotal(p) - executedOps);
     p.actionsExecuted = actionsExecuted;
+    p.errorIndex = errorIndex;
     p.firstError = error.length > 300 ? error.slice(0, 300) : error;
     p.updatedAt = now;
   }

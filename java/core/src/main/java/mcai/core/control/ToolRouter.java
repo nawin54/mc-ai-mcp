@@ -1164,6 +1164,7 @@ public final class ToolRouter {
         if (plan.status() == PlanRegistry.Status.PENDING) {
             out.put("expires_in_s", Math.max(0, (plan.expiresAt() - now) / 1000));
         }
+        if (plan.errorIndex() >= 0) out.put("error_index", plan.errorIndex());
         if (plan.firstError() != null) out.put("first_error", plan.firstError());
         return out;
     }
@@ -1180,23 +1181,24 @@ public final class ToolRouter {
             batchArgs.set("ops", batch);
             ToolRouter.Result r = applyOps(batchArgs);
             if (!r.ok()) {
-                return finishFailed(plan, executed, actionsDone, r.code() + ": " + r.error());
+                return finishFailed(plan, executed, actionsDone, -1, r.code() + ": " + r.error());
             }
             JsonNode body = r.body();
             executed += body.path("executed").asInt(0);
             if (body.has("error_index")) {
                 String code = body.path("code").asText("error");
                 String error = body.path("error").asText("batch failed");
-                return finishFailed(plan, executed, actionsDone,
-                    "op[" + (executed - body.path("executed").asInt(0) + body.path("error_index").asInt()) + "] "
-                        + code + ": " + error);
+                int absolute = executed - body.path("executed").asInt(0) + body.path("error_index").asInt();
+                return finishFailed(plan, executed, actionsDone, absolute,
+                    "op[" + absolute + "] " + code + ": " + error);
             }
         }
         for (int i = 0; i < plan.actions().size(); i++) {
             PlanRegistry.ActionCall call = plan.actions().get(i);
             ToolRouter.Result r = action(call.tool(), call.args(), who);
             if (!r.ok()) {
-                return finishFailed(plan, executed, actionsDone, "action[" + i + "] " + r.code() + ": " + r.error());
+                return finishFailed(plan, executed, actionsDone, -1,
+                    "action[" + i + "] " + r.code() + ": " + r.error());
             }
             actionsDone++;
         }
@@ -1205,9 +1207,9 @@ public final class ToolRouter {
         return planView(plan, clock.getAsLong());
     }
 
-    private ObjectNode finishFailed(PlanRegistry.Plan plan, int executed, int actionsDone, String error) {
+    private ObjectNode finishFailed(PlanRegistry.Plan plan, int executed, int actionsDone, int errorIndex, String error) {
         String bounded = error.length() > 300 ? error.substring(0, 300) : error;
-        plans.failed(plan, executed, actionsDone, bounded, clock.getAsLong());
+        plans.failed(plan, executed, actionsDone, errorIndex, bounded, clock.getAsLong());
         planAudit("plan audit: failed plan=" + plan.id() + " executed=" + executed + " remaining="
             + (plan.opsTotal() - executed) + " error=" + bounded);
         return planView(plan, clock.getAsLong());

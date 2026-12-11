@@ -25,8 +25,15 @@ schema`) before the compute runs; direct compute callers get `code: too_large`.
 
 ## Behavior
 
-1. **Within the recommended envelope** — same as before: `{ok:true, ops,
-   summary}`. Nothing changes for existing plans.
+Check order matters. `plan_layout` evaluates: hard param caps → basic validity →
+geometry fit → **analytic block estimate** → hard block ceiling → **advisory
+envelope** → op generation → ops / ops_batches. The advisory envelope therefore
+always runs before any op-count gating, so a plan whose op count would exceed
+`apply_ops` limits still gets `needs_confirmation` (never a `fit` error about
+ops).
+
+1. **Within the recommended envelope** — `{ok:true, ops, summary}`. Nothing
+   changes for existing plans up to 256 ops.
 2. **Beyond recommended, no `confirm`** — the compute returns an error-shaped
    reply the host must act on:
 
@@ -35,24 +42,33 @@ schema`) before the compute runs; direct compute callers get `code: too_large`.
      "ok": false,
      "code": "needs_confirmation",
      "error": "plan exceeds recommended limits; re-call with confirm:true to proceed or reduce the parameters",
-     "beyond": [{ "param": "footprint.dx", "value": 300, "recommended": 256 }],
-     "blocks_estimate": 16922,
+     "beyond": [{ "param": "floors", "value": 80, "recommended": 64 }],
+     "blocks_estimate": 262960,
      "advice": "Ask the user whether a build this large is intended before proceeding. ..."
    }
    ```
 
-   The AI host should ask the user, then either lower the params or re-call with
-   `confirm: true`.
+   `blocks_estimate` and the `beyond` list come from the analytic estimate, so
+   they are present even when a plan would need far more than 256 ops (for
+   example `floors: 80` on a 60x23 footprint needs ~1520 ops — the advisory
+   still fires first). The AI host should ask the user, then either lower the
+   params or re-call with `confirm: true`.
 3. **Beyond recommended with `confirm: true`** — the plan computes normally and
-   the reply carries the same list as warnings:
+   the reply carries the same list as warnings. When the plan needs more than
+   256 ops it returns **chunked batches instead of one long list**:
 
    ```json
-   { "ok": true, "ops": [...], "summary": {...},
-     "warnings": [{ "param": "footprint.dx", "value": 300, "recommended": 256 }] }
+   { "ok": true, "ops_batches": [[...256 ops...], [...240 ops...]],
+     "summary": { "ops_count": 1520, "batches": 6, "blocks_estimate": 262960, ... },
+     "warnings": [{ "param": "floors", "value": 80, "recommended": 64 }] }
    ```
 
-   When every param is inside the recommended envelope, `warnings` is absent
-   even with `confirm: true`.
+   `ops_batches` preserves op order; every batch has at most 256 ops so each one
+   can be passed directly to `apply_ops`. The single `ops` array is returned
+   only when the plan totals 256 ops or fewer (backward compatible); no op list
+   longer than 256 is ever returned as executable. When every param is inside
+   the recommended envelope, `warnings` is absent even with `confirm: true`
+   (ops over 256 are still returned as `ops_batches`).
 4. **Beyond the hard ceiling, or `blocks_estimate` > 2,000,000** — always
    `{ok:false, code:"too_large", error}` (the blocks case also reports
    `blocks_estimate`). `confirm` cannot bypass this tier; split the build.
@@ -62,25 +78,38 @@ time: `footprint.dx`, `footprint.dz`, `floors`, `floor_height`,
 `corridor_width`, `room.dx`, `room.dz`, `window_spacing` (only when given),
 `stair_core.dx`, `stair_core.dz` (only when given), `blocks_estimate`.
 
-## Fit-check arithmetic is unchanged
+## Fit checks and the compose hint
 
 Advisory limits do **not** relax the geometric fit rules. Rooms must still tile
 the interior depth exactly (`interior depth = corridor_width + 2*room.dz`),
-corridor walls still allow at most 32 door openings (room columns), each
-perimeter wall still allows at most 32 windows, and the whole plan must still
-fit `apply_ops` (<= 256 ops). A very long footprint can therefore exceed the
-advisory envelope and still fail `code: "fit"` — the usual suggestions apply.
-For those builds, **compose the site from several smaller plans** (e.g. repeat a
-43x23 wing along X and paste/apply each plan), instead of forcing one oversized
-plan.
+corridor walls still allow at most 32 door openings (room columns), and each
+perimeter wall still allows at most 32 windows. Geometry fit is checked before
+the advisory envelope, so a plan that cannot fit never reports
+`needs_confirmation`.
+
+When a geometry fit failure involves a footprint side beyond the recommended
+envelope, `suggestions` carries a machine-readable `compose` hint next to the
+arithmetic numbers, e.g.:
+
+```json
+{ "ok": false, "code": "fit",
+  "error": "interior depth 298 must equal ...",
+  "suggestions": { "footprint_dz": 23,
+    "compose": "split along z into segments with footprint.dz<=256" } }
+```
+
+The host should compose the site from several smaller plans (repeat a wing and
+apply each plan / batch), instead of forcing one oversized plan.
 
 ## Apply path
 
 `apply: true` still requires `session_id` and a live session whose extent
-contains the whole plan; the plan is enqueued through the `apply_ops` path
-(<= 256 ops per plan). Session extents are typically much smaller than the
-advisory ceilings, so large plans are usually dry-run artifacts that the host
-then splits into applyable batches.
+contains the whole plan. Plans of 256 ops or fewer are enqueued through the
+`apply_ops` path as before. Plans above 256 ops are applied **batch by batch**
+from `ops_batches` (each batch is a valid `apply_ops` call), and `applied`
+reports the combined `executed` count plus `batches`. Session extents are
+typically much smaller than the advisory ceilings, so large plans often remain
+dry-run artifacts that the host splits across sessions.
 
 ## Example
 
@@ -111,7 +140,24 @@ floors <= 256, floor_height <= 32, corridor <= 64, room <= 256,
 window_spacing <= 64, stair <= 128) หรือ `blocks_estimate` เกิน 2,000,000 จะถูก
 ปฏิเสธด้วย `too_large` เสมอ — `confirm` ไม่ช่วย ต้องแบ่งเป็นหลายแผน
 
-กติกา fit-check เดิมไม่เปลี่ยน (ห้องต้องเรียงเต็มความลึกพอดี, ผนังละไม่เกิน 32
-ช่องหน้าต่าง/ประตู, ทั้งแผนไม่เกิน 256 ops) ดังนั้นอาคารที่ยาวมากอาจยัง fit ไม่ผ่าน
-แนะนำให้ประกอบหลาย plan เล็กแทน และ `apply: true` ยังต้องมี session ที่ครอบ
+**ลำดับการตรวจ (v0.15.0/T-093):** hard caps → ตรวจความถูกต้องของค่า → fit-check
+เรขาคณิต → ประเมิน `blocks_estimate` แบบ analytic → hard blocks ceiling →
+advisory envelope → สร้าง ops → ตอบ `ops`/`ops_batches` ดังนั้นแผนที่ ops เกิน
+256 จะไม่คืน `fit` จาก ops limit อีก แต่จะได้ `needs_confirmation` ก่อนเสมอ
+(เช่น floors=80 บน footprint 60x23 = 1520 ops → `needs_confirmation` พร้อม
+`beyond` floors 80 > 64)
+
+**ops เกิน 256:** เมื่อ `confirm: true` แผนที่เกิน 256 ops จะคืน `ops_batches`
+(ชุดละ <= 256 ops ตามลำดับเดิม) พร้อม `summary.ops_count` / `summary.batches`
+แทน `ops` เดี่ยว — ผู้เรียกต้องส่งแต่ละ batch เข้า `apply_ops` ทีละชุด; แผนที่
+<= 256 ops ยังคืน `ops` เดี่ยวเหมือนเดิม และ `apply: true` จะ enqueue แยก batch
+ให้อัตโนมัติ
+
+**compose hint:** ถ้า fit-check ล้มเหลวและด้าน footprint เกินช่วงแนะนำ
+`suggestions` จะมี `compose` แบบ machine-readable เช่น
+`{"footprint_dz": 23, "compose": "split along z into segments with footprint.dz<=256"}`
+เพื่อให้ AI แนะนำผู้ใช้ประกอบหลายแผน/หลายปล้องแทน
+
+กติกา fit-check เรขาคณิตเดิมไม่เปลี่ยน (ห้องต้องเรียงเต็มความลึกพอดี, ผนังละ
+ไม่เกิน 32 ช่องหน้าต่าง/ประตู) และ `apply: true` ยังต้องมี session ที่ครอบ
 พื้นที่ทั้งหมดตามเดิม

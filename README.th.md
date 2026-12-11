@@ -3,26 +3,29 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **40 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **44 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
 รุ่นที่เผยแพร่ล่าสุด: **v0.15.0** — plugin jar หลักของตระกูล Paper + legacy
 1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
 ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
-offline) — v0.15.0 เป็นรุ่นแก้บั๊กด้านความทนทานต่อจาก `plan_layout` แบบ
-advisory ของ v0.14.0: ตรวจ envelope ก่อนคำนวณ, รายงาน `blocks_estimate`
-แบบ analytic พร้อม `ops_batches` (ไม่เกิน 256 ops ต่อชุด) ที่ `apply`
-ทำงานทีละชุด, `summon_mob` ค้นหา entity id ได้ทนทานขึ้น และ `wall_run`
-แยกกำแพงที่ช่องเปิดเกิน 16 ช่องเป็นช่วงต่อเนื่อง (รวมพิกัดติดลบ) ของเดิม
-จาก v0.14.0/v0.13.0 ยังอยู่ครบ (40 tools): deep read แบบข้อความ (`find_blocks`/`get_entities`/`get_biome`),
-`build_guide` เช็กลิสต์ความสวยงาม, **action tools แบบ opt-in 6 ตัว**
-(teleport/give/message/time/weather/sound) พร้อม audit ต่อ call,
-**deny-list บล็อก** ที่ตั้งค่าได้ (ค่าเริ่มต้น bedrock/barrier/command_block
-บังคับที่ router, executor และ pack ของ Bedrock) และ **plan preview +
-Accept/Cancel** สำหรับ direct-AI (auto-cancel 60 วินาที); `apply_ops`,
-sugar ops และ `search_registry` ของ v0.12.1 ยังอยู่ — ไฟล์ทุกตัวใส่ `v` หน้า
-version (`mc-ai-mcp-<loader>-<mc>-v0.15.0.jar`)
+offline) — v0.15.0 เพิ่ม **access modes**
+(`/aibuild access askeverytime|autoapprove|fullaccess`; ค่าเริ่มต้นใหม่คือ
+`askeverytime` ทำให้ tool ที่แก้โลกต้องมีแผนที่อนุมัติแล้ว), **plan approval
+ในเกม** (`submit_plan`/`plan_status`, ผู้ขอเห็นปุ่ม ACCEPT/CANCEL ในแชต,
+เซิร์ฟเวอร์เป็นผู้รัน, TTL 120 วินาที), **NBT อ่าน/เขียน** (`get_nbt`/`set_nbt`,
+เน้น Paper, gate ตาม mode พร้อม allowlist ในแผน) และ `search_registry`
+เพิ่ม kind item/dimension — รวม 44 tools; ของเดิมจาก v0.14.x ยังอยู่ครบ
+ทั้ง bugfix (`plan_layout` advisory-first พร้อม `ops_batches`, `summon_mob`
+ทนทานขึ้น, กำแพงช่องเปิดเกิน 16) และ capability wave v0.14.0/v0.13.0:
+deep read (`find_blocks`/`get_entities`/`get_biome`), `build_guide` เช็กลิสต์
+ความสวยงาม, **action tools 6 ตัว** (teleport/give/message/time/weather/sound;
+**เปิดเป็นค่าเริ่มต้นตั้งแต่ v0.15.0**, ตั้ง `enable-actions=false` เพื่อปิด)
+พร้อม audit ต่อ call, **deny-list บล็อก** ที่ตั้งค่าได้ (ค่าเริ่มต้น
+bedrock/barrier/command_block บังคับที่ router, executor และ pack ของ Bedrock)
+และ **plan preview + Accept/Cancel** สำหรับ direct-AI (auto-cancel 60 วินาที) —
+ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.15.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
@@ -49,6 +52,25 @@ version (`mc-ai-mcp-<loader>-<mc>-v0.15.0.jar`)
 
 ใช้ร่วมกันได้ทั้งสามโหมด — Bedrock (BDS) ต้องใช้ broker/bridge เสมอ เพราะ
 script ของ Bedrock เปิดพอร์ตเองไม่ได้
+
+## Access modes (v0.15.0)
+
+tool ที่แก้โลกใช้ policy เดียว สลับสดได้โดย op:
+
+```
+/aibuild access askeverytime|autoapprove|fullaccess     # ไม่ใส่ arg = พิมพ์ mode + source
+```
+
+- **`askeverytime` (ค่าเริ่มต้นตั้งแต่ v0.15.0)** — world ops, action ทั้งหก และ
+  `set_nbt` แบบ direct ตอบ `needs_plan`; ส่งงานผ่าน `submit_plan`,
+  ผู้เล่นผู้ขอเห็นปุ่ม ACCEPT/CANCEL ในแชต (TTL 120 วินาที) และ
+  **เซิร์ฟเวอร์** เป็นผู้รันแผนที่เก็บไว้; `session_start` ต้องมี `requester`
+- **`autoapprove`** — แผนเดียวกันรันทันที ไม่ต้องคลิกอนุมัติ
+- **`fullaccess`** — พฤติกรรม direct call แบบ v0.14.x
+
+deny-list บล็อกและ NBT deny floor บังคับทุก mode; env `MC_AI_ACCESS`
+ชนะ `config.properties` รายละเอียด: [docs/adapters/access.md](docs/adapters/access.md),
+[docs/adapters/nbt.md](docs/adapters/nbt.md)
 
 ## ติดตั้งมอด (Fabric / NeoForge)
 
@@ -127,16 +149,18 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
 โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
-## MCP tools (40 ตัว)
+## MCP tools (44 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
+| Plans & approval | `submit_plan` (summary + สูงสุด 64 ชุด x 256 ops, 16 actions, 16 NBT writes; `askeverytime` -> ผู้ขอเห็น ACCEPT/CANCEL ในแชต TTL 120 วินาที; `autoapprove` รันทันที), `plan_status` (pending/approved/denied/expired/executed/failed + counters + first error; ไม่ echo payload) — direct call ที่แก้โลกนอก `fullaccess` ตอบ `needs_plan` |
 | รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ), `search_registry` (คลัง block/entity/item/dimension id แบบแบ่งหน้า ไม่ต้องมี session), `scan_region` (palette top-12, min/max height, water/lava — ข้อความ ไม่ใช้ภาพ), `get_block` (id + states ของบล็อกเดียว), `find_blocks` (ทุกพิกัดของ 1-16 id ในกล่อง, ตำแหน่ง ≤256 + total/truncated), `get_entities` (entity ที่ไม่ใช่ผู้เล่นในกล่อง: type/uuid/pos, ≤256), `get_biome` (biome เด่น + top-3 counts, สุ่มรายคอลัมน์), `verify_plan` (PASS/FAIL เทียบ ops/cells, mismatch ≤10, ตอบ ≤2KB) |
+| NBT (เน้น Paper) | `get_nbt` (entity ตาม uuid/pos หรือ block entity ตาม pos -> SNBT <=32KB, depth <=32, เลือก subtree path ได้), `set_nbt` (merge/replace; deny-list + always-denied keys บังคับทุก mode; NBT ในแผนจำกัดที่ allowlist; audit แค่ target/size/hash) |
 | คู่มือช่างก่อ | `build_guide` (เช็กลิสต์ความสวยงามแบบอ่านอย่างเดียว: composition, palette, lighting, proportions, detailing, build loop; ไม่ต้องมี session ไม่เรียก LLM) |
 | Building | `apply_ops` (รวม 1-256 ops ต่อ call, journal แยกต่อ op + undo, หยุดที่ op ผิดตัวแรก), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512), `replace_blocks` (แทนที่เฉพาะบล็อกที่ตรง), `wall_run` (กำแพง + ช่องหน้าต่าง/ประตู), `floor_slab` (พื้นบาง), `plan_layout` (planner โรงแรมหลายชั้นฝั่ง server: dry-run ops + `summary`, `apply:true` enqueue ผ่าน apply_ops, ขีดจำกัดแบบ advisory — เกินช่วงแนะนำต้อง `confirm:true`, เกินเพดานตอบ `too_large`, fit-check พร้อมคำแนะนำตัวเลข) |
 | Decoration | `spawn_armor_stand` (pose สำเร็จรูป), `spawn_display` (item/block/text, เซิร์ฟเวอร์ 1.19.4+), `spawn_item_frame`, `summon_mob` — ติดตามต่อ session สำหรับ `undo_last` / `session_end`, cap 512 entities/session |
-| Actions (opt-in) | `teleport_player`, `give_item` (1-64, inventory เต็มถูกปฏิเสธ), `send_message` (≤256 ตัวอักษร, ส่วนตัว), `set_time` (day/night หรือ ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player หรือพิกัด) — **ปิดไว้จนตั้ง `enable-actions=true`**; รับเฉพาะ typed args ไม่มีคำสั่งอิสระ; audit หนึ่งบรรทัดต่อ call (`action audit: who/tool/args/result/dur`) |
+| Actions | `teleport_player`, `give_item` (1-64, inventory เต็มถูกปฏิเสธ), `send_message` (≤256 ตัวอักษร, ส่วนตัว), `set_time` (day/night หรือ ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player หรือพิกัด) — **เปิดเป็นค่าเริ่มต้นตั้งแต่ v0.15.0** (ตั้ง `enable-actions=false` เพื่อปิด); รับเฉพาะ typed args ไม่มีคำสั่งอิสระ; audit หนึ่งบรรทัดต่อ call (`action audit: who/tool/args/result/dur`) |
 | Block states & guards | `set_block` / `fill_box` / `replace_blocks` รับ `states` / `to_states` แบบ optional; `fill_box` รับ `holes` (ข้าม 1..16 กล่องใน fill box เดียว) และ `wall_run` compile เป็น `fill_box`+`holes` (ผนังที่ช่องเกิน 16 จะถูกแบ่งเป็น segment ต่อเนื่อง กลุ่มละ <=16 holes); adapter ที่ไม่มี `block_states` จะปฏิเสธ states. Deny-list `denied-blocks` (ค่าเริ่มต้น `minecraft:bedrock,minecraft:barrier,minecraft:command_block`; ลิสต์ว่าง = ปิด) ปฏิเสธการวางที่ router + executor และบน Bedrock; `/aibuild config deny <list\|add <id>\|remove <id>>` มีผลทันทีไม่ต้องรีสตาร์ต |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG ทุก adapter) |
 

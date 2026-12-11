@@ -88,6 +88,88 @@ describe("plan_layout computePlan", () => {
   });
 });
 
+describe("plan_layout advisory limits + confirm", () => {
+  const BIG = { ...HOTEL, footprint: { dx: 300, dz: 23 }, window_spacing: 10, floors: 1 };
+
+  it("beyond recommended without confirm returns needs_confirmation", () => {
+    const r = computePlan(BIG);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe("needs_confirmation");
+    if (r.code !== "needs_confirmation") return;
+    expect(r.beyond).toEqual([{ param: "footprint.dx", value: 300, recommended: 256 }]);
+    expect(r.blocks_estimate).toBeGreaterThan(0);
+    expect(r.advice).toContain("confirm:true");
+    expect(r.error).toContain("recommended limits");
+  });
+
+  it("confirm:true proceeds and returns the same list as warnings", () => {
+    const base = computePlan(BIG);
+    if (base.ok || base.code !== "needs_confirmation") throw new Error("expected needs_confirmation");
+    const r = computePlan({ ...BIG, confirm: true });
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.warnings).toEqual(base.beyond);
+    expect(r.summary.blocks_estimate).toBe(base.blocks_estimate);
+  });
+
+  it("in-recommended params with confirm stay unchanged and carry no warnings", () => {
+    const r = computePlan({ ...HOTEL, confirm: true });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.warnings).toBeUndefined();
+    expect(r.summary.blocks_estimate).toBe(12472);
+  });
+
+  it("hard ceiling returns too_large even with confirm", () => {
+    const r = computePlan({ ...HOTEL, footprint: { dx: 1025, dz: 23 }, window_spacing: 64, confirm: true });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe("too_large");
+    expect(r.error).toContain("footprint.dx=1025 (max 1024)");
+  });
+
+  it("blocks above 2,000,000 return too_large; confirm cannot bypass", () => {
+    const r = computePlan({
+      origin: [0, 100, 0],
+      footprint: { dx: 1024, dz: 578 },
+      floors: 4,
+      floor_height: 3,
+      materials: { wall: "minecraft:white_concrete", floor: "minecraft:smooth_stone" },
+      corridor_width: 64,
+      room: { dx: 256, dz: 256 },
+      window_spacing: 32,
+      confirm: true,
+    });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe("too_large");
+    if (r.code !== "too_large") return;
+    expect(r.blocks_estimate).toBeGreaterThan(2_000_000);
+    expect(r.error).toContain("confirm cannot bypass");
+  });
+
+  it("blocks_estimate alone can trigger needs_confirmation", () => {
+    const r = computePlan({
+      origin: [0, 100, 0],
+      footprint: { dx: 256, dz: 146 },
+      floors: 13,
+      floor_height: 16,
+      materials: { wall: "minecraft:white_concrete", floor: "minecraft:smooth_stone" },
+      corridor_width: 16,
+      room: { dx: 64, dz: 64 },
+      window_spacing: 32,
+    });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe("needs_confirmation");
+    if (r.code !== "needs_confirmation") return;
+    expect(r.beyond).toHaveLength(1);
+    expect(r.beyond[0].param).toBe("blocks_estimate");
+    expect(r.beyond[0].recommended).toBe(300_000);
+  });
+});
+
 describe("plan_layout handler", () => {
   const setup = () => {
     const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
@@ -100,6 +182,16 @@ describe("plan_layout handler", () => {
     const r: any = await handleTool("plan_layout", HOTEL, ctx);
     expect(r.ok).toBe(true);
     expect(r.ops.length).toBe(96);
+    expect(queue.depth("anything")).toBe(0);
+  });
+
+  it("dry run beyond the recommended envelope returns needs_confirmation and journals nothing", async () => {
+    const { ctx, queue } = setup();
+    const r: any = await handleTool("plan_layout",
+      { ...HOTEL, footprint: { dx: 300, dz: 23 }, window_spacing: 10, floors: 1 }, ctx);
+    expect(r.ok).toBe(false);
+    expect(r.code).toBe("needs_confirmation");
+    expect(r.beyond[0].param).toBe("footprint.dx");
     expect(queue.depth("anything")).toBe(0);
   });
 

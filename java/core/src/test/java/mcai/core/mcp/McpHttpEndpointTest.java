@@ -74,6 +74,8 @@ class McpHttpEndpointTest {
         boolean hasSlab = false;
         boolean hasBuildGuide = false;
         boolean hasOptInAction = false;
+        boolean hasPlanAdvisory = false;
+        JsonNode planSchema = null;
         for (JsonNode t : tools) {
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
                 hasBulk = true;
@@ -86,6 +88,12 @@ class McpHttpEndpointTest {
                 && t.path("description").asText().contains("OPT-IN ACTION")) {
                 hasOptInAction = true;
             }
+            if ("plan_layout".equals(t.path("name").asText())
+                && t.path("description").asText().contains("advisory")
+                && t.path("description").asText().contains("confirm")) {
+                hasPlanAdvisory = true;
+                planSchema = t.path("inputSchema");
+            }
         }
         assertTrue(hasBulk);
         assertTrue(hasApplyOps);
@@ -93,6 +101,10 @@ class McpHttpEndpointTest {
         assertTrue(hasSlab);
         assertTrue(hasBuildGuide);
         assertTrue(hasOptInAction);
+        assertTrue(hasPlanAdvisory, "plan_layout description must state advisory limits + confirm");
+        assertEquals(1024, planSchema.path("properties").path("footprint")
+            .path("properties").path("dx").path("maximum").asInt(), "raised hard maxima reach the endpoint schema");
+        assertTrue(planSchema.path("properties").has("confirm"));
     }
 
     @Test
@@ -141,6 +153,22 @@ class McpHttpEndpointTest {
         String badText = badBody.path("result").path("content").get(0).path("text").asText();
         assertTrue(badText.contains("invalid_topic"));
         assertTrue(badText.contains("composition|palette|lighting|proportions|detailing|loop"));
+    }
+
+    @Test
+    void planLayoutNeedsConfirmationOverHttp() throws Exception {
+        String plan = "{\"origin\":[0,64,0],\"footprint\":{\"dx\":300,\"dz\":23},\"floors\":1,"
+            + "\"floor_height\":5,\"materials\":{\"wall\":\"minecraft:white_concrete\","
+            + "\"floor\":\"minecraft:smooth_stone\"},\"corridor_width\":3,"
+            + "\"room\":{\"dx\":10,\"dz\":9},\"window_spacing\":10}";
+        String call = "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":"
+            + "{\"name\":\"plan_layout\",\"arguments\":" + plan + "}}";
+        JsonNode body = MAPPER.readTree(post(call, true).body());
+        assertFalse(body.path("result").path("isError").asBoolean(false));
+        String text = body.path("result").path("content").get(0).path("text").asText();
+        assertTrue(text.contains("\"code\":\"needs_confirmation\""));
+        assertTrue(text.contains("\"param\":\"footprint.dx\""));
+        assertTrue(text.contains("\"recommended\":256"));
     }
 
     @Test

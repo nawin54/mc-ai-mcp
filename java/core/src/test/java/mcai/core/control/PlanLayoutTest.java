@@ -124,4 +124,100 @@ class PlanLayoutTest {
         assertEquals("out_of_extent", r.code());
         assertEquals(0, h.journal.depth(sid));
     }
+
+    // --- advisory limits + confirm (T-089), parity with the TS computePlan ---
+
+    private static final String BIG = HOTEL.replace("\"dx\":43", "\"dx\":300")
+        .replace("\"floors\":5", "\"floors\":1")
+        .replace("\"window_spacing\":3", "\"window_spacing\":10");
+
+    @Test
+    void beyondRecommendedWithoutConfirmNeedsConfirmation() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(BIG));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("needs_confirmation", plan.path("code").asText());
+        JsonNode beyond = plan.path("beyond");
+        assertEquals(1, beyond.size(), beyond.toString());
+        assertEquals("footprint.dx", beyond.get(0).path("param").asText());
+        assertEquals(300, beyond.get(0).path("value").asInt());
+        assertEquals(256, beyond.get(0).path("recommended").asInt());
+        assertTrue(plan.path("blocks_estimate").asLong() > 0);
+        assertTrue(plan.path("advice").asText().contains("confirm:true"));
+        assertTrue(plan.path("error").asText().contains("recommended limits"));
+    }
+
+    @Test
+    void confirmProceedsWithMatchingWarnings() throws Exception {
+        JsonNode base = PlanLayout.build(MAPPER.readTree(BIG));
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(
+            BIG.replace("{\"origin\"", "{\"confirm\":true,\"origin\"")));
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        JsonNode warnings = plan.path("warnings");
+        assertEquals(base.path("beyond").size(), warnings.size());
+        assertEquals("footprint.dx", warnings.get(0).path("param").asText());
+        assertEquals(300, warnings.get(0).path("value").asInt());
+        assertEquals(256, warnings.get(0).path("recommended").asInt());
+        assertEquals(plan.path("summary").path("blocks_estimate").asLong(), base.path("blocks_estimate").asLong());
+        assertEquals(plan.path("summary").path("ops_count").asInt(), plan.path("ops").size());
+    }
+
+    @Test
+    void confirmOnRecommendedParamsHasNoWarnings() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(
+            HOTEL.replace("{\"origin\"", "{\"confirm\":true,\"origin\"")));
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        assertFalse(plan.has("warnings"));
+        assertEquals(12_472, plan.path("summary").path("blocks_estimate").asInt());
+    }
+
+    @Test
+    void hardCeilingTooLargeEvenWithConfirm() throws Exception {
+        String json = HOTEL.replace("\"dx\":43", "\"dx\":1025")
+            .replace("\"window_spacing\":3", "\"window_spacing\":64")
+            .replace("{\"origin\"", "{\"confirm\":true,\"origin\"");
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(json));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("too_large", plan.path("code").asText());
+        assertTrue(plan.path("error").asText().contains("footprint.dx=1025 (max 1024)"));
+    }
+
+    @Test
+    void blocksOverHardCeilingTooLarge() throws Exception {
+        String json = "{\"origin\":[0,100,0],\"footprint\":{\"dx\":1024,\"dz\":578},\"floors\":4,"
+            + "\"floor_height\":3,\"materials\":{\"wall\":\"minecraft:white_concrete\","
+            + "\"floor\":\"minecraft:smooth_stone\"},\"corridor_width\":64,"
+            + "\"room\":{\"dx\":256,\"dz\":256},\"window_spacing\":32,\"confirm\":true}";
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(json));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("too_large", plan.path("code").asText());
+        assertTrue(plan.path("blocks_estimate").asLong() > 2_000_000L);
+        assertTrue(plan.path("error").asText().contains("confirm cannot bypass"));
+    }
+
+    @Test
+    void blocksEstimateAloneNeedsConfirmation() throws Exception {
+        String json = "{\"origin\":[0,100,0],\"footprint\":{\"dx\":256,\"dz\":146},\"floors\":13,"
+            + "\"floor_height\":16,\"materials\":{\"wall\":\"minecraft:white_concrete\","
+            + "\"floor\":\"minecraft:smooth_stone\"},\"corridor_width\":16,"
+            + "\"room\":{\"dx\":64,\"dz\":64},\"window_spacing\":32}";
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(json));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("needs_confirmation", plan.path("code").asText());
+        JsonNode beyond = plan.path("beyond");
+        assertEquals(1, beyond.size(), beyond.toString());
+        assertEquals("blocks_estimate", beyond.get(0).path("param").asText());
+        assertEquals(300_000, beyond.get(0).path("recommended").asLong());
+    }
+
+    @Test
+    void routerNeedsConfirmationJournalsNothing() throws Exception {
+        Harness h = new Harness();
+        String sid = h.ok("session_start", "{\"name\":\"hotel\",\"origin\":[0,100,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":43,\"dy\":26,\"dz\":23}}").path("id").asText();
+        ToolRouter.Result r = h.result("plan_layout",
+            BIG.replace("{\"origin\"", "{\"session_id\":\"" + sid + "\",\"apply\":true,\"origin\""));
+        assertTrue(r.ok(), "needs_confirmation travels as a normal tool reply");
+        assertEquals("needs_confirmation", r.body().path("code").asText());
+        assertEquals(0, h.journal.depth(sid));
+    }
 }

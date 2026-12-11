@@ -21,6 +21,7 @@ export type PlanParams = {
   door?: { w: number; h: number };
   stair_core?: { dx: number; dz: number; position: "nw" | "ne" | "sw" | "se" };
   roof?: boolean;
+  confirm?: boolean;
 };
 
 export type PlanOp =
@@ -41,9 +42,29 @@ export type PlanSummary = {
   blocks_estimate: number;
 };
 
+/** One param outside the recommended envelope: value wins over recommended. */
+export type PlanWarning = { param: string; value: number; recommended: number };
+
 export type PlanResult =
-  | { ok: true; ops: PlanOp[]; summary: PlanSummary }
-  | { ok: false; code: "fit"; error: string; suggestions?: Record<string, number | string> };
+  | { ok: true; ops: PlanOp[]; summary: PlanSummary; warnings?: PlanWarning[] }
+  | { ok: false; code: "fit"; error: string; suggestions?: Record<string, number | string> }
+  | { ok: false; code: "needs_confirmation"; error: string; beyond: PlanWarning[]; blocks_estimate: number; advice: string }
+  | { ok: false; code: "too_large"; error: string; blocks_estimate?: number };
+
+/** Advisory envelope for one plan (the pre-v0.13 hard maxima); confirm to exceed. */
+export const RECOMMENDED_LIMITS = {
+  footprint: 256, floors: 64, floor_height: 16, corridor_width: 16, room: 64,
+  window_spacing: 32, stair: 32, blocks_estimate: 300_000,
+} as const;
+
+/** Hard ceiling enforced by the compute; confirm cannot bypass. */
+export const HARD_LIMITS = {
+  footprint: 1024, floors: 256, floor_height: 32, corridor_width: 64, room: 256,
+  window_spacing: 64, stair: 128, blocks_estimate: 2_000_000,
+} as const;
+
+export const CONFIRM_ADVICE =
+  "Ask the user whether a build this large is intended before proceeding. Re-call with confirm:true to build it anyway, or reduce the params to the recommended envelope (footprint<=256/side, floors<=64, floor_height<=16, corridor_width<=16, room<=64, window_spacing<=32, stair<=32, blocks_estimate<=300000).";
 
 const WINDOW_MAX_OPENINGS = 32;
 const WINDOW_W = 1;
@@ -95,7 +116,36 @@ function overlaps(r: StairRect, x0: number, x1: number, z0: number, z1: number):
 const fail = (error: string, suggestions?: Record<string, number | string>): PlanResult =>
   ({ ok: false, code: "fit", error, ...(suggestions ? { suggestions } : {}) });
 
+function hardViolations(p: PlanParams): string[] {
+  const out: string[] = [];
+  const over = (param: string, value: number, max: number) => {
+    if (value > max) out.push(`${param}=${value} (max ${max})`);
+  };
+  over("footprint.dx", p.footprint.dx, HARD_LIMITS.footprint);
+  over("footprint.dz", p.footprint.dz, HARD_LIMITS.footprint);
+  over("floors", p.floors, HARD_LIMITS.floors);
+  over("floor_height", p.floor_height, HARD_LIMITS.floor_height);
+  over("corridor_width", p.corridor_width, HARD_LIMITS.corridor_width);
+  over("room.dx", p.room.dx, HARD_LIMITS.room);
+  over("room.dz", p.room.dz, HARD_LIMITS.room);
+  if (p.window_spacing !== undefined) over("window_spacing", p.window_spacing, HARD_LIMITS.window_spacing);
+  if (p.stair_core) {
+    over("stair_core.dx", p.stair_core.dx, HARD_LIMITS.stair);
+    over("stair_core.dz", p.stair_core.dz, HARD_LIMITS.stair);
+  }
+  return out;
+}
+
 export function computePlan(p: PlanParams): PlanResult {
+  const violations = hardViolations(p);
+  if (violations.length) {
+    return {
+      ok: false,
+      code: "too_large",
+      error: `plan exceeds hard limits: ${violations.join(", ")}; confirm cannot bypass - split the build or reduce the parameters`,
+    };
+  }
+  const confirm = p.confirm === true;
   const spacing = p.window_spacing ?? 3;
   const doorW = p.door?.w ?? 1;
   const doorH = p.door?.h ?? 2;
@@ -249,6 +299,44 @@ export function computePlan(p: PlanParams): PlanResult {
     add(slab({ min: [ox, y, oz], max: [ox + dx - 1, y, oz + dz - 1] }, mFloor), dx * dz);
   }
 
+  if (blocks > HARD_LIMITS.blocks_estimate) {
+    return {
+      ok: false,
+      code: "too_large",
+      error: `plan needs ${blocks} blocks > hard limit ${HARD_LIMITS.blocks_estimate}; confirm cannot bypass - split the build into smaller plans`,
+      blocks_estimate: blocks,
+    };
+  }
+
+  const beyond: PlanWarning[] = [];
+  const warn = (param: string, value: number, recommended: number) => {
+    if (value > recommended) beyond.push({ param, value, recommended });
+  };
+  warn("footprint.dx", dx, RECOMMENDED_LIMITS.footprint);
+  warn("footprint.dz", dz, RECOMMENDED_LIMITS.footprint);
+  warn("floors", F, RECOMMENDED_LIMITS.floors);
+  warn("floor_height", FH, RECOMMENDED_LIMITS.floor_height);
+  warn("corridor_width", CW, RECOMMENDED_LIMITS.corridor_width);
+  warn("room.dx", rdx, RECOMMENDED_LIMITS.room);
+  warn("room.dz", rdz, RECOMMENDED_LIMITS.room);
+  if (p.window_spacing !== undefined) warn("window_spacing", spacing, RECOMMENDED_LIMITS.window_spacing);
+  if (sc) {
+    warn("stair_core.dx", sc.dx, RECOMMENDED_LIMITS.stair);
+    warn("stair_core.dz", sc.dz, RECOMMENDED_LIMITS.stair);
+  }
+  warn("blocks_estimate", blocks, RECOMMENDED_LIMITS.blocks_estimate);
+
+  if (beyond.length && !confirm) {
+    return {
+      ok: false,
+      code: "needs_confirmation",
+      error: "plan exceeds recommended limits; re-call with confirm:true to proceed or reduce the parameters",
+      beyond,
+      blocks_estimate: blocks,
+      advice: CONFIRM_ADVICE,
+    };
+  }
+
   return {
     ok: true,
     ops,
@@ -264,6 +352,7 @@ export function computePlan(p: PlanParams): PlanResult {
       ops_count: ops.length,
       blocks_estimate: blocks,
     },
+    ...(beyond.length ? { warnings: beyond } : {}),
   };
 }
 

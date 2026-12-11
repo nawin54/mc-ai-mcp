@@ -138,6 +138,29 @@ describe("tool contracts", () => {
     expect((sound.input as any).safeParse({ sound: "minecraft:ui.button.click", pos: [0, 64, 0] }).success).toBe(true);
     expect((sound.input as any).safeParse({ sound: "ui.button.click", pos: [0, 64, 0] }).success).toBe(false);
   });
+  it("plan_layout schema raises hard maxima and accepts confirm", () => {
+    const t = getTool("plan_layout");
+    const base = {
+      origin: [0, 64, 0],
+      footprint: { dx: 1024, dz: 1024 },
+      floors: 256,
+      floor_height: 32,
+      materials: { wall: "minecraft:stone", floor: "minecraft:stone" },
+      corridor_width: 64,
+      room: { dx: 256, dz: 256 },
+      window_spacing: 64,
+      stair_core: { dx: 128, dz: 128, position: "nw" },
+      roof: true,
+      confirm: true,
+    };
+    expect((t.input as any).safeParse(base).success).toBe(true);
+    expect((t.input as any).safeParse({ ...base, footprint: { dx: 1025, dz: 1024 } }).success).toBe(false);
+    expect((t.input as any).safeParse({ ...base, floors: 257 }).success).toBe(false);
+    expect((t.input as any).safeParse({ ...base, window_spacing: 65 }).success).toBe(false);
+    expect((t.input as any).safeParse({ ...base, confirm: "yes" }).success).toBe(false);
+    expect(t.description).toContain("advisory");
+    expect(t.description).toContain("confirm:true");
+  });
   it("every tool has a non-empty description and a zod input", () => {
     for (const t of TOOLS) {
       expect(t.description.length).toBeGreaterThan(20);

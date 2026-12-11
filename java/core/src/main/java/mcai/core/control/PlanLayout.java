@@ -18,6 +18,32 @@ public final class PlanLayout {
     private static final int WINDOW_H = 2;
     private static final int OPS_MAX = 256;
 
+    /** Advisory envelope for one plan (the pre-v0.13 hard maxima); confirm to exceed. */
+    private static final int REC_FOOTPRINT = 256;
+    private static final int REC_FLOORS = 64;
+    private static final int REC_FLOOR_HEIGHT = 16;
+    private static final int REC_CORRIDOR = 16;
+    private static final int REC_ROOM = 64;
+    private static final int REC_WINDOW_SPACING = 32;
+    private static final int REC_STAIR = 32;
+    private static final long REC_BLOCKS = 300_000L;
+
+    /** Hard ceiling enforced by the compute; confirm cannot bypass. */
+    private static final int HARD_FOOTPRINT = 1024;
+    private static final int HARD_FLOORS = 256;
+    private static final int HARD_FLOOR_HEIGHT = 32;
+    private static final int HARD_CORRIDOR = 64;
+    private static final int HARD_ROOM = 256;
+    private static final int HARD_WINDOW_SPACING = 64;
+    private static final int HARD_STAIR = 128;
+    private static final long HARD_BLOCKS = 2_000_000L;
+
+    private static final String CONFIRM_ADVICE =
+        "Ask the user whether a build this large is intended before proceeding. Re-call with confirm:true "
+        + "to build it anyway, or reduce the params to the recommended envelope (footprint<=256/side, "
+        + "floors<=64, floor_height<=16, corridor_width<=16, room<=64, window_spacing<=32, stair<=32, "
+        + "blocks_estimate<=300000).";
+
     private PlanLayout() {}
 
     /** One window/door opening; matches the wall_run opening shape. */
@@ -30,6 +56,35 @@ public final class PlanLayout {
         out.put("error", error);
         if (suggestions != null && !suggestions.isEmpty()) out.set("suggestions", suggestions);
         return out;
+    }
+
+    private static ObjectNode tooLarge(String error, Long blocksEstimate) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ok", false);
+        out.put("code", "too_large");
+        out.put("error", error);
+        if (blocksEstimate != null) out.put("blocks_estimate", blocksEstimate);
+        return out;
+    }
+
+    private static ObjectNode needsConfirmation(ArrayNode beyond, long blocksEstimate) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ok", false);
+        out.put("code", "needs_confirmation");
+        out.put("error", "plan exceeds recommended limits; re-call with confirm:true to proceed or reduce the parameters");
+        out.set("beyond", beyond);
+        out.put("blocks_estimate", blocksEstimate);
+        out.put("advice", CONFIRM_ADVICE);
+        return out;
+    }
+
+    private static void addBeyond(ArrayNode beyond, String param, long value, long recommended) {
+        if (value > recommended) {
+            ObjectNode o = beyond.addObject();
+            o.put("param", param);
+            o.put("value", value);
+            o.put("recommended", recommended);
+        }
     }
 
     private static void arr(ArrayNode a, int... v) {
@@ -108,13 +163,38 @@ public final class PlanLayout {
         int rdx = a.path("room").path("dx").asInt(0);
         int rdz = a.path("room").path("dz").asInt(0);
         int spacing = a.path("window_spacing").asInt(3);
+        boolean hasSpacing = a.has("window_spacing");
         int doorW = a.path("door").path("w").asInt(1);
         int doorH = a.path("door").path("h").asInt(2);
         boolean roof = a.path("roof").asBoolean(false);
+        boolean confirm = a.path("confirm").asBoolean(false);
+
+        JsonNode sc = a.path("stair_core");
+        boolean hasStair = sc.isObject() && sc.has("position");
+        int sdx = sc.path("dx").asInt(0);
+        int sdz = sc.path("dz").asInt(0);
+
+        java.util.List<String> hard = new java.util.ArrayList<>();
+        if (dx > HARD_FOOTPRINT) hard.add("footprint.dx=" + dx + " (max " + HARD_FOOTPRINT + ")");
+        if (dz > HARD_FOOTPRINT) hard.add("footprint.dz=" + dz + " (max " + HARD_FOOTPRINT + ")");
+        if (floors > HARD_FLOORS) hard.add("floors=" + floors + " (max " + HARD_FLOORS + ")");
+        if (fh > HARD_FLOOR_HEIGHT) hard.add("floor_height=" + fh + " (max " + HARD_FLOOR_HEIGHT + ")");
+        if (cw > HARD_CORRIDOR) hard.add("corridor_width=" + cw + " (max " + HARD_CORRIDOR + ")");
+        if (rdx > HARD_ROOM) hard.add("room.dx=" + rdx + " (max " + HARD_ROOM + ")");
+        if (rdz > HARD_ROOM) hard.add("room.dz=" + rdz + " (max " + HARD_ROOM + ")");
+        if (hasSpacing && spacing > HARD_WINDOW_SPACING) {
+            hard.add("window_spacing=" + spacing + " (max " + HARD_WINDOW_SPACING + ")");
+        }
+        if (hasStair && sdx > HARD_STAIR) hard.add("stair_core.dx=" + sdx + " (max " + HARD_STAIR + ")");
+        if (hasStair && sdz > HARD_STAIR) hard.add("stair_core.dz=" + sdz + " (max " + HARD_STAIR + ")");
+        if (!hard.isEmpty()) {
+            return tooLarge("plan exceeds hard limits: " + String.join(", ", hard)
+                + "; confirm cannot bypass - split the build or reduce the parameters", null);
+        }
 
         if (dx <= 0 || dz <= 0) return fail("footprint dx/dz must be positive", null);
-        if (floors < 1 || floors > 64) return fail("floors must be 1..64", null);
-        if (fh < 1 || fh > 16) return fail("floor_height must be 1..16", null);
+        if (floors < 1) return fail("floors must be >= 1", null);
+        if (fh < 1) return fail("floor_height must be >= 1", null);
         if (cw < 1 || rdx < 1 || rdz < 1) return fail("corridor_width/room must be positive", null);
         if (spacing < 1) return fail("window_spacing must be >= 1", null);
         if (doorW < 1 || doorH < 1) return fail("door w/h must be >= 1", null);
@@ -176,11 +256,7 @@ public final class PlanLayout {
         int cz0 = oz + 1 + rdz;
         int cz1 = cz0 + cw - 1;
 
-        JsonNode sc = a.path("stair_core");
-        boolean hasStair = sc.isObject() && sc.has("position");
         String stairPos = sc.path("position").asText("");
-        int sdx = sc.path("dx").asInt(0);
-        int sdz = sc.path("dz").asInt(0);
         if (hasStair && !(stairPos.equals("nw") || stairPos.equals("ne") || stairPos.equals("sw") || stairPos.equals("se"))) {
             return fail("stair_core.position must be nw|ne|sw|se", null);
         }
@@ -307,6 +383,28 @@ public final class PlanLayout {
             blocks += (long) dx * dz;
         }
 
+        if (blocks > HARD_BLOCKS) {
+            return tooLarge("plan needs " + blocks + " blocks > hard limit " + HARD_BLOCKS
+                + "; confirm cannot bypass - split the build into smaller plans", blocks);
+        }
+
+        ArrayNode beyond = MAPPER.createArrayNode();
+        addBeyond(beyond, "footprint.dx", dx, REC_FOOTPRINT);
+        addBeyond(beyond, "footprint.dz", dz, REC_FOOTPRINT);
+        addBeyond(beyond, "floors", floors, REC_FLOORS);
+        addBeyond(beyond, "floor_height", fh, REC_FLOOR_HEIGHT);
+        addBeyond(beyond, "corridor_width", cw, REC_CORRIDOR);
+        addBeyond(beyond, "room.dx", rdx, REC_ROOM);
+        addBeyond(beyond, "room.dz", rdz, REC_ROOM);
+        if (hasSpacing) addBeyond(beyond, "window_spacing", spacing, REC_WINDOW_SPACING);
+        if (hasStair) {
+            addBeyond(beyond, "stair_core.dx", sdx, REC_STAIR);
+            addBeyond(beyond, "stair_core.dz", sdz, REC_STAIR);
+        }
+        addBeyond(beyond, "blocks_estimate", blocks, REC_BLOCKS);
+
+        if (beyond.size() > 0 && !confirm) return needsConfirmation(beyond, blocks);
+
         ObjectNode out = MAPPER.createObjectNode();
         out.put("ok", true);
         out.set("ops", ops);
@@ -321,6 +419,7 @@ public final class PlanLayout {
         summary.put("height", floors * fh + (roof ? 1 : 0));
         summary.put("ops_count", ops.size());
         summary.put("blocks_estimate", blocks);
+        if (beyond.size() > 0) out.set("warnings", beyond);
         return out;
     }
 }

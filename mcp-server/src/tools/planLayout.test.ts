@@ -274,6 +274,25 @@ describe("plan_layout handler", () => {
     expect(queue.depth(s.id)).toBe(304);
   });
 
+  it("apply:true expands walls with more than 16 openings into contiguous fill_box segments (spacing=3)", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "wide", adapterId: "paper-1", origin: [0, 100, 0], rotation: 0,
+      extent: { dx: 60, dy: 5, dz: 23 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("plan_layout", {
+      ...HOTEL, footprint: { dx: 60, dz: 23 }, floors: 1, window_spacing: 3,
+      stair_core: undefined, roof: false, session_id: s.id, apply: true }, ctx);
+    expect(r.ok).toBe(true);
+    expect(r.summary.ops_count).toBe(19);
+    expect(r.applied.executed).toBe(19);
+    // ground front (21 openings) and back wall (20 windows) each split into two fill_box ops
+    expect(queue.depth(s.id)).toBe(21);
+    for (let seq = 1; seq <= queue.depth(s.id); seq++) {
+      const op: any = queue.get(seq, s.id);
+      expect(op.type).toBe("fill_box");
+      expect((op.payload.holes ?? []).length).toBeLessThanOrEqual(16);
+    }
+  });
+
   it("apply:true rejects a session that does not contain the layout", async () => {
     const { ctx, sessions } = setup();
     const s = sessions.start({ name: "small", adapterId: "paper-1", origin: [0, 100, 0], rotation: 0,

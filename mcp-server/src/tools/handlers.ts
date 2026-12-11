@@ -3,7 +3,7 @@ import type { Ctx } from "../validation/layer1.js";
 import { ACTION_TOOL_NAMES, BUILD_GUIDE_TOPICS } from "./schemas.js";
 import { chunkPayload } from "./chunks.js";
 import { renderHeightPng } from "./png.js";
-import { compileSugar } from "./sugar.js";
+import { compileSugar, compileWallRuns } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
 import { logActionAudit } from "../timing.js";
 
@@ -148,11 +148,15 @@ const extentBox = (s: { origin: [number, number, number]; extent: { dx: number; 
   ({ min: s.origin as [number, number, number],
      max: [s.origin[0] + s.extent.dx - 1, s.origin[1] + s.extent.dy - 1, s.origin[2] + s.extent.dz - 1] as [number, number, number] });
 
-/** Compiles a sugar op to its fill_box payload; layer1 already validated, so failures are defensive. */
-function sugarPayload(name: string, value: any): any {
-  const c = compileSugar(name, value);
-  if (!c.ok) throw Object.assign(new Error(c.error), { code: "schema" });
-  return { session_id: value.session_id, box: c.box, block: c.block, ...(c.holes ? { holes: c.holes } : {}) };
+/** Compiles sugar op(s) to fill_box payloads; walls with >16 openings split into contiguous segments. */
+function sugarPayloads(name: string, value: any): any[] {
+  const res: any = name === "wall_run"
+    ? compileWallRuns(value)
+    : (() => { const c = compileSugar(name, value); return c.ok ? { ok: true, fills: [c] } : c; })();
+  if (!res.ok) throw Object.assign(new Error(res.error), { code: "schema" });
+  return res.fills.map((c: any) => ({
+    session_id: value.session_id, box: c.box, block: c.block, ...(c.holes ? { holes: c.holes } : {}),
+  }));
 }
 
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
@@ -354,11 +358,13 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
         };
       }
       const opName = isSugar(op) ? "fill_box" : op;
-      const opValue = isSugar(op) ? sugarPayload(op, { ...inner.value, session_id: sid }) : inner.value;
-      for (const payload of chunkPayload(opName, opValue)) {
-        const queued = ctx.queue.enqueue(sid, opName, payload);
-        if (!first) first = queued.seq;
-        last = queued.seq;
+      const opValues = isSugar(op) ? sugarPayloads(op, { ...inner.value, session_id: sid }) : [inner.value];
+      for (const opValue of opValues) {
+        for (const payload of chunkPayload(opName, opValue)) {
+          const queued = ctx.queue.enqueue(sid, opName, payload);
+          if (!first) first = queued.seq;
+          last = queued.seq;
+        }
       }
     }
     ctx.hub?.dispatchPending?.(sid, s.adapterId);
@@ -387,19 +393,33 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       const inner = validateCall(op, { ...args, session_id: sid }, ctx);
       if (!inner.ok) throw Object.assign(new Error(inner.error), { code: inner.code });
       const opName = isSugar(op) ? "fill_box" : op;
-      const opValue = isSugar(op) ? sugarPayload(op, { ...inner.value, session_id: sid }) : inner.value;
-      for (const payload of chunkPayload(opName, opValue)) {
-        const queued = ctx.queue.enqueue(sid, opName, payload);
-        if (!first) first = queued.seq;
-        last = queued.seq;
+      const opValues = isSugar(op) ? sugarPayloads(op, { ...inner.value, session_id: sid }) : [inner.value];
+      for (const opValue of opValues) {
+        for (const payload of chunkPayload(opName, opValue)) {
+          const queued = ctx.queue.enqueue(sid, opName, payload);
+          if (!first) first = queued.seq;
+          last = queued.seq;
+        }
       }
     }
     ctx.hub?.dispatchPending?.(sid, s.adapterId);
     return { ...plan, applied: { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: allOps.length, batches: plan.summary.batches } };
   }
   const opName = isSugar(name) ? "fill_box" : name;
-  const opValue = isSugar(name) ? sugarPayload(name, r.value) : r.value;
-  const payloads = chunkPayload(opName, opValue);
+  const opValues = isSugar(name) ? sugarPayloads(name, r.value) : [r.value];
+  const payloads = opValues.flatMap((opValue) => chunkPayload(opName, opValue));
+  if (opValues.length > 1) {
+    let first = 0;
+    let last = 0;
+    for (const payload of payloads) {
+      const queued = ctx.queue.enqueue(r.value.session_id, opName, payload);
+      if (!first) first = queued.seq;
+      last = queued.seq;
+    }
+    return {
+      ticket_id: `${r.value.session_id}:${first}`, seq: first, seq_end: last, segments: opValues.length,
+    };
+  }
   if (payloads.length > 1) {
     let first = 0;
     let last = 0;
@@ -408,7 +428,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       if (!first) first = chunk.seq;
       last = chunk.seq;
     }
-    const b = opName === "clone_region" ? opValue.src : opValue.box;
+    const b = opName === "clone_region" ? opValues[0].src : opValues[0].box;
     const blocks = (b.max[0] - b.min[0] + 1) * (b.max[1] - b.min[1] + 1) * (b.max[2] - b.min[2] + 1);
     return { ticket_id: `${r.value.session_id}:${first}`, seq: first, seq_end: last, chunks: payloads.length, blocks };
   }

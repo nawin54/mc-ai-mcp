@@ -249,6 +249,56 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "schema" });
   });
 
+  it("wall_run with more than 16 openings splits into contiguous fill_box segments", async () => {
+    const { ctx, sessions, queue } = setup();
+    ctx.config.bulkOpsPerCall = 262144;
+    const s = sessions.start({ name: "wide", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 64, dy: 8, dz: 8 }, fineEdit: false, now: 0 });
+    const openings: any[] = [];
+    for (let o = 1; o <= 58; o += 3) openings.push({ offset: o, width: 1, height: 2, type: "window" });
+    openings.push({ offset: 29, width: 1, height: 3, type: "door" });
+    const r: any = await handleTool("wall_run", { session_id: s.id, from: [0,64,0], to: [59,64,0], axis: "x",
+      height: 5, material: "minecraft:white_concrete", openings }, ctx);
+    expect(r.segments).toBe(2);
+    expect(queue.depth(s.id)).toBe(2);
+    const a: any = queue.get(1, s.id);
+    const b: any = queue.get(2, s.id);
+    expect(a.type).toBe("fill_box");
+    expect(b.type).toBe("fill_box");
+    expect(a.payload.box).toEqual({ min: [0,64,0], max: [43,68,0] });
+    expect(b.payload.box).toEqual({ min: [44,64,0], max: [59,68,0] });
+    expect(a.payload.holes).toHaveLength(16);
+    expect(b.payload.holes).toHaveLength(5);
+    for (const op of [a, b]) {
+      expect(op.payload.holes.length).toBeLessThanOrEqual(16);
+      for (const h of op.payload.holes) {
+        expect(h.min[0]).toBeGreaterThanOrEqual(op.payload.box.min[0]);
+        expect(h.max[0]).toBeLessThanOrEqual(op.payload.box.max[0]);
+      }
+    }
+  });
+
+  it("apply_ops accepts a wall_run with 21 openings via multiple journaled segments", async () => {
+    const { ctx, sessions, queue } = setup();
+    ctx.config.bulkOpsPerCall = 262144;
+    const s = sessions.start({ name: "batch", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 64, dy: 8, dz: 8 }, fineEdit: false, now: 0 });
+    const openings: any[] = [];
+    for (let o = 1; o <= 58; o += 3) openings.push({ offset: o, width: 1, height: 2, type: "window" });
+    openings.push({ offset: 29, width: 1, height: 3, type: "door" });
+    const r: any = await handleTool("apply_ops", { session_id: s.id, ops: [
+      { op: "wall_run", from: [0,64,0], to: [59,64,0], axis: "x", height: 5,
+        material: "minecraft:white_concrete", openings },
+    ] }, ctx);
+    expect(r.executed).toBe(1);
+    expect(r.remaining).toBe(0);
+    expect(r.error).toBeUndefined();
+    expect(queue.depth(s.id)).toBe(2);
+    for (let seq = 1; seq <= 2; seq++) {
+      const op: any = queue.get(seq, s.id);
+      expect(op.type).toBe("fill_box");
+      expect(op.payload.holes.length).toBeLessThanOrEqual(16);
+    }
+  });
+
   it("floor_slab compiles to ONE fill_box op (top at box.min.y, thickness downward)", async () => {
     const { ctx, sessions, queue } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 8 }, fineEdit: false, now: 0 });

@@ -42,15 +42,16 @@ describe("plan_layout computePlan", () => {
 
   it("emits only wall_run/floor_slab/fill_box ops in plan order", () => {
     if (!r.ok) throw new Error(r.error);
-    expect(r.ops[0].op).toBe("floor_slab");
-    const kinds = new Set(r.ops.map((o) => o.op));
+    const ops = r.ops!;
+    expect(ops[0].op).toBe("floor_slab");
+    const kinds = new Set(ops.map((o) => o.op));
     expect([...kinds].sort()).toEqual(["fill_box", "floor_slab", "wall_run"]);
-    expect(r.ops[r.ops.length - 1].op).toBe("floor_slab"); // roof slab
+    expect(ops[ops.length - 1].op).toBe("floor_slab"); // roof slab
   });
 
   it("corridor walls carry one door per room column", () => {
     if (!r.ok) throw new Error(r.error);
-    const allDoors = r.ops.filter(
+    const allDoors = r.ops!.filter(
       (o) => o.op === "wall_run" && (o as any).openings && (o as any).openings.every((x: any) => x.type === "door"),
     );
     expect(allDoors.length).toBeGreaterThan(0);
@@ -170,6 +171,59 @@ describe("plan_layout advisory limits + confirm", () => {
   });
 });
 
+describe("plan_layout T-093 advisory ordering + ops batches", () => {
+  const TOWER = { ...HOTEL, footprint: { dx: 60, dz: 23 }, floors: 80, window_spacing: 3, door: { w: 1, h: 3 },
+    stair_core: undefined, roof: false };
+
+  it("floors above the recommended envelope return needs_confirmation before any ops limit", () => {
+    const r = computePlan(TOWER);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe("needs_confirmation");
+    if (r.code !== "needs_confirmation") return;
+    expect(r.beyond).toEqual([{ param: "floors", value: 80, recommended: 64 }]);
+    expect(r.blocks_estimate).toBe(242_557); // analytic estimate, parity with Java
+    expect(r.advice).toContain("confirm:true");
+  });
+
+  it("confirm beyond 256 ops returns warnings plus chunked ops_batches", () => {
+    const r = computePlan({ ...TOWER, confirm: true });
+    expect(r.ok).toBe(true);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.ops).toBeUndefined();
+    expect(r.ops_batches).toBeDefined();
+    const batches = r.ops_batches!;
+    expect(r.summary.ops_count).toBe(1520);
+    expect(r.summary.batches).toBe(6);
+    expect(batches).toHaveLength(6);
+    for (const b of batches) expect(b.length).toBeLessThanOrEqual(256);
+    expect(batches.reduce((n, b) => n + b.length, 0)).toBe(1520);
+    expect(batches[0][0].op).toBe("floor_slab");
+    expect(r.warnings).toEqual([{ param: "floors", value: 80, recommended: 64 }]);
+    expect(r.summary.blocks_estimate).toBe(242_557);
+  });
+
+  it("floors=200 inside the hard cap stays advisory-gated", () => {
+    const r = computePlan({ ...TOWER, floors: 200 });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    if (r.code === "too_large") {
+      expect(r.blocks_estimate!).toBeGreaterThan(2_000_000);
+    } else {
+      expect(r.code).toBe("needs_confirmation");
+    }
+  });
+
+  it("long dz fit failure carries a compose hint next to the arithmetic suggestion", () => {
+    const r = computePlan({ ...TOWER, footprint: { dx: 60, dz: 300 }, confirm: true });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.code).toBe("fit");
+    expect(r.suggestions?.footprint_dz).toBe(23);
+    expect(r.suggestions?.compose).toContain("split along z into segments with footprint.dz<=256");
+  });
+});
+
 describe("plan_layout handler", () => {
   const setup = () => {
     const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
@@ -204,6 +258,20 @@ describe("plan_layout handler", () => {
     expect(r.applied.executed).toBe(96);
     expect(r.applied.seq_end - r.applied.seq).toBe(95);
     expect(queue.depth(s.id)).toBe(96);
+  });
+
+  it("apply:true enqueues plans beyond 256 ops batch by batch", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "tower", adapterId: "paper-1", origin: [0, 100, 0], rotation: 0,
+      extent: { dx: 60, dy: 80, dz: 23 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("plan_layout", {
+      ...HOTEL, footprint: { dx: 60, dz: 23 }, floors: 16, window_spacing: 10,
+      door: { w: 1, h: 3 }, stair_core: undefined, roof: false, session_id: s.id, apply: true }, ctx);
+    expect(r.ok).toBe(true);
+    expect(r.summary.ops_count).toBe(304);
+    expect(r.summary.batches).toBe(2);
+    expect(r.applied.executed).toBe(304);
+    expect(queue.depth(s.id)).toBe(304);
   });
 
   it("apply:true rejects a session that does not contain the layout", async () => {

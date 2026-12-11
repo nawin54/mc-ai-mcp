@@ -39,6 +39,7 @@ export type PlanSummary = {
   corridor_width: number;
   height: number;
   ops_count: number;
+  batches: number;
   blocks_estimate: number;
 };
 
@@ -46,7 +47,7 @@ export type PlanSummary = {
 export type PlanWarning = { param: string; value: number; recommended: number };
 
 export type PlanResult =
-  | { ok: true; ops: PlanOp[]; summary: PlanSummary; warnings?: PlanWarning[] }
+  | { ok: true; ops?: PlanOp[]; ops_batches?: PlanOp[][]; summary: PlanSummary; warnings?: PlanWarning[] }
   | { ok: false; code: "fit"; error: string; suggestions?: Record<string, number | string> }
   | { ok: false; code: "needs_confirmation"; error: string; beyond: PlanWarning[]; blocks_estimate: number; advice: string }
   | { ok: false; code: "too_large"; error: string; blocks_estimate?: number };
@@ -173,9 +174,10 @@ export function computePlan(p: PlanParams): PlanResult {
 
   const needZ = CW + 2 * rdz;
   if (iz !== needZ) {
-    const sug: Record<string, number> = { footprint_dz: needZ + 2 };
+    const sug: Record<string, number | string> = { footprint_dz: needZ + 2 };
     const altRoom = (iz - CW) / 2;
     if (Number.isInteger(altRoom) && altRoom >= 2) sug.room_dz = altRoom;
+    if (dz > RECOMMENDED_LIMITS.footprint) sug.compose = "split along z into segments with footprint.dz<=256";
     return fail(
       `interior depth ${iz} must equal corridor_width ${CW} + 2*room.dz ${rdz} = ${needZ}` +
         ` (suggest footprint.dz=${needZ + 2}${sug.room_dz ? ` or room.dz=${sug.room_dz}` : ""})`,
@@ -185,11 +187,14 @@ export function computePlan(p: PlanParams): PlanResult {
 
   const cols = Math.floor(ix / rdx);
   if (cols < 1) {
-    return fail(`interior width ${ix} fits no room of ${rdx}`, { room_dx: ix, footprint_dx: rdx + 2 });
+    const sug: Record<string, number | string> = { room_dx: ix, footprint_dx: rdx + 2 };
+    if (dx > RECOMMENDED_LIMITS.footprint) sug.compose = "split along x into segments with footprint.dx<=256";
+    return fail(`interior width ${ix} fits no room of ${rdx}`, sug);
   }
   if (cols > WINDOW_MAX_OPENINGS) {
-    return fail(`interior width ${ix} fits ${cols} rooms; corridor walls allow <= ${WINDOW_MAX_OPENINGS} doors`,
-      { room_dx: Math.ceil(ix / WINDOW_MAX_OPENINGS) });
+    const sug: Record<string, number | string> = { room_dx: Math.ceil(ix / WINDOW_MAX_OPENINGS) };
+    if (dx > RECOMMENDED_LIMITS.footprint) sug.compose = "split along x into segments with footprint.dx<=256";
+    return fail(`interior width ${ix} fits ${cols} rooms; corridor walls allow <= ${WINDOW_MAX_OPENINGS} doors`, sug);
   }
 
   const doorStart = Math.floor((dx - doorW) / 2);
@@ -198,8 +203,10 @@ export function computePlan(p: PlanParams): PlanResult {
   const sideWin = windows(dz, spacing);
   for (const [name, len, wins] of [["front", dx, frontWinUpper], ["side", dz, sideWin]] as const) {
     if (wins.length > WINDOW_MAX_OPENINGS) {
-      return fail(`${name} wall windows ${wins.length} exceed ${WINDOW_MAX_OPENINGS}`,
-        { window_spacing: Math.ceil((len - 2) / WINDOW_MAX_OPENINGS) });
+      const sug: Record<string, number | string> = { window_spacing: Math.ceil((len - 2) / WINDOW_MAX_OPENINGS) };
+      if (name === "front" && dx > RECOMMENDED_LIMITS.footprint) sug.compose = "split along x into segments with footprint.dx<=256";
+      if (name === "side" && dz > RECOMMENDED_LIMITS.footprint) sug.compose = "split along z into segments with footprint.dz<=256";
+      return fail(`${name} wall windows ${wins.length} exceed ${WINDOW_MAX_OPENINGS}`, sug);
     }
   }
 
@@ -237,10 +244,82 @@ export function computePlan(p: PlanParams): PlanResult {
   const roomsPerFloor = 2 * cols - skipped;
   if (roomsPerFloor < 1) return fail("stair_core removes every room slot", { stair_dx: 2, stair_dz: 2 });
 
-  const opsPerFloor = 1 + 4 + 2 + 2 * (cols - 1) + (sr ? 2 : 0) + 4;
-  const opsCount = F * opsPerFloor + (roof ? 1 : 0);
-  if (opsCount > OPS_MAX) {
-    return fail(`plan needs ${opsCount} ops > apply_ops limit ${OPS_MAX}`, { floors: Math.floor((OPS_MAX - (roof ? 1 : 0)) / opsPerFloor) });
+  const corridorDoors: PlanOpening[] = [];
+  for (let i = 0; i < cols; i++) {
+    corridorDoors.push({ offset: i * rdx + Math.floor((rdx - doorW) / 2), width: doorW, height: doorH, type: "door" });
+  }
+  const frontGround: PlanOpening[] = [...frontWinGround, { offset: doorStart, width: doorW, height: doorH, type: "door" as const }]
+    .sort((a, b) => a.offset - b.offset);
+
+  // Analytic block estimate computed BEFORE any op generation or advisory/ops gating.
+  let blocksEstimate = 0;
+  for (let f = 0; f < F; f++) {
+    blocksEstimate += dx * dz;
+    blocksEstimate += wallVolume(dx, FH, f === 0 ? frontGround : frontWinUpper);
+    blocksEstimate += wallVolume(dx, FH, frontWinUpper);
+    blocksEstimate += wallVolume(dz, FH, sideWin);
+    blocksEstimate += wallVolume(dz, FH, sideWin);
+    blocksEstimate += wallVolume(ix, FH, corridorDoors);
+    blocksEstimate += wallVolume(ix, FH, corridorDoors);
+    for (let row = 0; row < 2; row++) {
+      const zLo = row === 0 ? iz0 : cz1 + 1;
+      const zHi = row === 0 ? cz0 - 1 : iz1;
+      for (let b = 1; b < cols; b++) {
+        const x = ix0 + b * rdx;
+        const inStair = sr !== null && sr.northRow === (row === 0) && x >= sr.x0 && x <= sr.x1;
+        if (inStair) continue;
+        blocksEstimate += wallVolume(zHi - zLo + 1, FH);
+      }
+    }
+    if (sr) {
+      blocksEstimate += wallVolume(sr.z1 - sr.z0 + 1, FH);
+      const faceZ = sr.northRow ? cz0 - 1 : cz1 + 1;
+      const faceAt = sr.northRow ? sr.z1 + 1 : sr.z0 - 1;
+      if (faceAt !== faceZ) {
+        const stairDoor: PlanOpening[] = [{ offset: Math.floor((sc!.dx - 1) / 2), width: 1, height: doorH, type: "door" }];
+        blocksEstimate += wallVolume(sc!.dx, FH, stairDoor);
+      }
+    }
+    blocksEstimate += 4 * FH;
+  }
+  if (roof) blocksEstimate += dx * dz;
+
+  if (blocksEstimate > HARD_LIMITS.blocks_estimate) {
+    return {
+      ok: false,
+      code: "too_large",
+      error: `plan needs ${blocksEstimate} blocks > hard limit ${HARD_LIMITS.blocks_estimate}; confirm cannot bypass - split the build into smaller plans`,
+      blocks_estimate: blocksEstimate,
+    };
+  }
+
+  const beyond: PlanWarning[] = [];
+  const warn = (param: string, value: number, recommended: number) => {
+    if (value > recommended) beyond.push({ param, value, recommended });
+  };
+  warn("footprint.dx", dx, RECOMMENDED_LIMITS.footprint);
+  warn("footprint.dz", dz, RECOMMENDED_LIMITS.footprint);
+  warn("floors", F, RECOMMENDED_LIMITS.floors);
+  warn("floor_height", FH, RECOMMENDED_LIMITS.floor_height);
+  warn("corridor_width", CW, RECOMMENDED_LIMITS.corridor_width);
+  warn("room.dx", rdx, RECOMMENDED_LIMITS.room);
+  warn("room.dz", rdz, RECOMMENDED_LIMITS.room);
+  if (p.window_spacing !== undefined) warn("window_spacing", spacing, RECOMMENDED_LIMITS.window_spacing);
+  if (sc) {
+    warn("stair_core.dx", sc.dx, RECOMMENDED_LIMITS.stair);
+    warn("stair_core.dz", sc.dz, RECOMMENDED_LIMITS.stair);
+  }
+  warn("blocks_estimate", blocksEstimate, RECOMMENDED_LIMITS.blocks_estimate);
+
+  if (beyond.length && !confirm) {
+    return {
+      ok: false,
+      code: "needs_confirmation",
+      error: "plan exceeds recommended limits; re-call with confirm:true to proceed or reduce the parameters",
+      beyond,
+      blocks_estimate: blocksEstimate,
+      advice: CONFIRM_ADVICE,
+    };
   }
 
   const ops: PlanOp[] = [];
@@ -251,19 +330,12 @@ export function computePlan(p: PlanParams): PlanResult {
     const y = oy + f * FH;
     add(slab({ min: [ox, y, oz], max: [ox + dx - 1, y, oz + dz - 1] }, mFloor), dx * dz);
 
-    const frontOpenings: PlanOpening[] = f === 0
-      ? [...frontWinGround, { offset: doorStart, width: doorW, height: doorH, type: "door" as const }]
-          .sort((a, b) => a.offset - b.offset)
-      : frontWinUpper;
+    const frontOpenings: PlanOpening[] = f === 0 ? frontGround : frontWinUpper;
     add(wall([ox, y, oz], [ox + dx - 1, y, oz], "x", FH, mWall, frontOpenings), wallVolume(dx, FH, frontOpenings));
     add(wall([ox, y, oz + dz - 1], [ox + dx - 1, y, oz + dz - 1], "x", FH, mWall, frontWinUpper), wallVolume(dx, FH, frontWinUpper));
     add(wall([ox, y, oz], [ox, y, oz + dz - 1], "z", FH, mWall, sideWin), wallVolume(dz, FH, sideWin));
     add(wall([ox + dx - 1, y, oz], [ox + dx - 1, y, oz + dz - 1], "z", FH, mWall, sideWin), wallVolume(dz, FH, sideWin));
 
-    const corridorDoors: PlanOpening[] = [];
-    for (let i = 0; i < cols; i++) {
-      corridorDoors.push({ offset: i * rdx + Math.floor((rdx - doorW) / 2), width: doorW, height: doorH, type: "door" });
-    }
     add(wall([ix0, y, cz0 - 1], [ix1, y, cz0 - 1], "x", FH, mWall, corridorDoors), wallVolume(ix, FH, corridorDoors));
     add(wall([ix0, y, cz1 + 1], [ix1, y, cz1 + 1], "x", FH, mWall, corridorDoors), wallVolume(ix, FH, corridorDoors));
 
@@ -299,60 +371,25 @@ export function computePlan(p: PlanParams): PlanResult {
     add(slab({ min: [ox, y, oz], max: [ox + dx - 1, y, oz + dz - 1] }, mFloor), dx * dz);
   }
 
-  if (blocks > HARD_LIMITS.blocks_estimate) {
-    return {
-      ok: false,
-      code: "too_large",
-      error: `plan needs ${blocks} blocks > hard limit ${HARD_LIMITS.blocks_estimate}; confirm cannot bypass - split the build into smaller plans`,
-      blocks_estimate: blocks,
-    };
-  }
-
-  const beyond: PlanWarning[] = [];
-  const warn = (param: string, value: number, recommended: number) => {
-    if (value > recommended) beyond.push({ param, value, recommended });
+  const total = ops.length;
+  const batches = Math.ceil(total / OPS_MAX);
+  const summary: PlanSummary = {
+    floors: F,
+    floor_height: FH,
+    columns_per_row: cols,
+    rooms_per_floor: roomsPerFloor,
+    total_rooms: roomsPerFloor * F,
+    rooms_skipped_for_stair: skipped,
+    corridor_width: CW,
+    height: F * FH + (roof ? 1 : 0),
+    ops_count: total,
+    batches,
+    blocks_estimate: blocks,
   };
-  warn("footprint.dx", dx, RECOMMENDED_LIMITS.footprint);
-  warn("footprint.dz", dz, RECOMMENDED_LIMITS.footprint);
-  warn("floors", F, RECOMMENDED_LIMITS.floors);
-  warn("floor_height", FH, RECOMMENDED_LIMITS.floor_height);
-  warn("corridor_width", CW, RECOMMENDED_LIMITS.corridor_width);
-  warn("room.dx", rdx, RECOMMENDED_LIMITS.room);
-  warn("room.dz", rdz, RECOMMENDED_LIMITS.room);
-  if (p.window_spacing !== undefined) warn("window_spacing", spacing, RECOMMENDED_LIMITS.window_spacing);
-  if (sc) {
-    warn("stair_core.dx", sc.dx, RECOMMENDED_LIMITS.stair);
-    warn("stair_core.dz", sc.dz, RECOMMENDED_LIMITS.stair);
-  }
-  warn("blocks_estimate", blocks, RECOMMENDED_LIMITS.blocks_estimate);
-
-  if (beyond.length && !confirm) {
-    return {
-      ok: false,
-      code: "needs_confirmation",
-      error: "plan exceeds recommended limits; re-call with confirm:true to proceed or reduce the parameters",
-      beyond,
-      blocks_estimate: blocks,
-      advice: CONFIRM_ADVICE,
-    };
-  }
-
-  return {
-    ok: true,
-    ops,
-    summary: {
-      floors: F,
-      floor_height: FH,
-      columns_per_row: cols,
-      rooms_per_floor: roomsPerFloor,
-      total_rooms: roomsPerFloor * F,
-      rooms_skipped_for_stair: skipped,
-      corridor_width: CW,
-      height: F * FH + (roof ? 1 : 0),
-      ops_count: ops.length,
-      blocks_estimate: blocks,
-    },
-    ...(beyond.length ? { warnings: beyond } : {}),
-  };
+  const warnings = beyond.length ? { warnings: beyond } : {};
+  if (total <= OPS_MAX) return { ok: true, ops, summary, ...warnings };
+  const ops_batches: PlanOp[][] = [];
+  for (let i = 0; i < total; i += OPS_MAX) ops_batches.push(ops.slice(i, i + OPS_MAX));
+  return { ok: true, ops_batches, summary, ...warnings };
 }
 

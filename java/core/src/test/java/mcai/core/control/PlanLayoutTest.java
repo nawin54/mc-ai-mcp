@@ -220,4 +220,94 @@ class PlanLayoutTest {
         assertEquals("needs_confirmation", r.body().path("code").asText());
         assertEquals(0, h.journal.depth(sid));
     }
+
+    // --- T-093: advisory before ops limits, analytic estimate, chunked batches, compose ---
+
+    // Owner test P1.2: 60x23, floors=80 -> 19 ops/floor = 1520 ops (> 256) but advisory must win.
+    private static final String TOWER = "{\"origin\":[0,100,0],\"footprint\":{\"dx\":60,\"dz\":23},"
+        + "\"floors\":80,\"floor_height\":5,\"materials\":{\"wall\":\"minecraft:white_concrete\","
+        + "\"floor\":\"minecraft:smooth_stone\",\"column\":\"minecraft:quartz_block\","
+        + "\"window\":\"minecraft:glass\"},\"corridor_width\":3,\"room\":{\"dx\":10,\"dz\":9},"
+        + "\"window_spacing\":3,\"door\":{\"w\":1,\"h\":3}}";
+
+    @Test
+    void manyFloorsNeedsConfirmationBeforeOpsLimit() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(TOWER));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("needs_confirmation", plan.path("code").asText(), plan.toString());
+        JsonNode beyond = plan.path("beyond");
+        assertEquals(1, beyond.size(), beyond.toString());
+        assertEquals("floors", beyond.get(0).path("param").asText());
+        assertEquals(80, beyond.get(0).path("value").asInt());
+        assertEquals(64, beyond.get(0).path("recommended").asInt());
+        assertEquals(242_557, plan.path("blocks_estimate").asLong(), "analytic estimate before op generation");
+        assertTrue(plan.path("advice").asText().contains("confirm:true"));
+    }
+
+    @Test
+    void confirmBeyondOpsMaxReturnsChunkedBatches() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(
+            TOWER.replace("{\"origin\"", "{\"confirm\":true,\"origin\"")));
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        assertFalse(plan.has("ops"), "no single >256 op list may be returned");
+        JsonNode batches = plan.path("ops_batches");
+        JsonNode s = plan.path("summary");
+        assertEquals(1520, s.path("ops_count").asInt());
+        assertEquals(6, s.path("batches").asInt());
+        assertEquals(6, batches.size());
+        long total = 0;
+        for (JsonNode b : batches) {
+            assertTrue(b.size() <= 256, "batch too large: " + b.size());
+            total += b.size();
+        }
+        assertEquals(1520, total);
+        assertEquals("floor_slab", batches.get(0).get(0).path("op").asText());
+        JsonNode warnings = plan.path("warnings");
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertEquals("floors", warnings.get(0).path("param").asText());
+        assertEquals(plan.path("summary").path("blocks_estimate").asLong(), 242_557L);
+    }
+
+    @Test
+    void floorsTwoHundredWithinHardCapStillGatedAdvisory() throws Exception {
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(TOWER.replace("\"floors\":80", "\"floors\":200")));
+        assertFalse(plan.path("ok").asBoolean());
+        if ("too_large".equals(plan.path("code").asText())) {
+            assertTrue(plan.path("blocks_estimate").asLong() > 2_000_000L, plan.toString());
+        } else {
+            assertEquals("needs_confirmation", plan.path("code").asText(), plan.toString());
+        }
+    }
+
+    @Test
+    void longDzFitCarriesComposeSuggestion() throws Exception {
+        String json = TOWER.replace("\"dz\":23", "\"dz\":300")
+            .replace("{\"origin\"", "{\"confirm\":true,\"origin\"");
+        JsonNode plan = PlanLayout.build(MAPPER.readTree(json));
+        assertFalse(plan.path("ok").asBoolean());
+        assertEquals("fit", plan.path("code").asText());
+        assertEquals(23, plan.path("suggestions").path("footprint_dz").asInt());
+        assertTrue(plan.path("suggestions").path("compose").asText()
+            .contains("split along z into segments with footprint.dz<=256"), plan.toString());
+    }
+
+    @Test
+    void applyBeyondOpsMaxJournalsEveryOpAcrossBatches() throws Exception {
+        Harness h = new Harness();
+        String sid = h.ok("session_start", "{\"name\":\"tower\",\"origin\":[0,100,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":60,\"dy\":80,\"dz\":23}}").path("id").asText();
+        String json = TOWER.replace("\"floors\":80", "\"floors\":16")
+            .replace("\"window_spacing\":3", "\"window_spacing\":10") // fill_box allows <=16 holes per wall
+            .replace("{\"origin\"", "{\"session_id\":\"" + sid + "\",\"apply\":true,\"origin\"");
+        JsonNode plan = h.ok("plan_layout", json);
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        assertEquals(304, plan.path("summary").path("ops_count").asInt());
+        assertEquals(2, plan.path("summary").path("batches").asInt());
+        assertEquals(304, plan.path("applied").path("executed").asInt(), plan.path("applied").toString());
+        assertEquals(2, plan.path("applied").path("batches").asInt());
+        assertEquals(304, h.journal.depth(sid), "one journal entry per planned op across both batches");
+        h.router.drain(sid);
+        assertEquals(304, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+    }
 }

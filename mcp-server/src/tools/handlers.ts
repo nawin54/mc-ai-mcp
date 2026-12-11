@@ -376,9 +376,10 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     if (!plan.ok || !r.value.apply) return plan;
     const sid: string = r.value.session_id;
     const s = ctx.sessions.get(sid);
+    const allOps: any[] = plan.ops ?? plan.ops_batches?.flat() ?? [];
     let first = 0;
     let last = 0;
-    for (const entry of plan.ops as any[]) {
+    for (const entry of allOps) {
       const { op, ...args } = entry;
       const inner = validateCall(op, { ...args, session_id: sid }, ctx);
       if (!inner.ok) throw Object.assign(new Error(inner.error), { code: inner.code });
@@ -391,7 +392,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       }
     }
     ctx.hub?.dispatchPending?.(sid, s.adapterId);
-    return { ...plan, applied: { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: plan.ops.length } };
+    return { ...plan, applied: { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: allOps.length, batches: plan.summary.batches } };
   }
   const opName = isSugar(name) ? "fill_box" : name;
   const opValue = isSugar(name) ? sugarPayload(name, r.value) : r.value;

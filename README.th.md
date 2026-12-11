@@ -6,26 +6,30 @@
 หรือ MCP host ใด ๆ) เรียก **40 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.13.0** — plugin jar หลักของตระกูล Paper + legacy
+รุ่นที่เผยแพร่ล่าสุด: **v0.14.0** — plugin jar หลักของตระกูล Paper + legacy
 1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
 ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
-offline) — v0.13.0 คือคลื่น capability ต่อยอดจาก performance wave ของ v0.12.1:
-deep read แบบข้อความ (`find_blocks`/`get_entities`/`get_biome`), `build_guide`
-เช็กลิสต์ความสวยงาม, **action tools แบบ opt-in 6 ตัว** (teleport/give/message/
-time/weather/sound) พร้อม audit ต่อ call, **deny-list บล็อก** ที่ตั้งค่าได้
-(ค่าเริ่มต้น bedrock/barrier/command_block บังคับที่ router, executor และ pack
-ของ Bedrock) และ **plan preview + Accept/Cancel** สำหรับ direct-AI
-(auto-cancel 60 วินาที); ของเดิมจาก v0.12.1 ทั้ง `apply_ops`, sugar ops,
-`plan_layout`, deep reads และ `search_registry` ยังอยู่ครบ รวม **40 tools** —
-ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.13.0.jar`)
+offline) — v0.14.0 ปรับขีดจำกัดขนาดของ `plan_layout` เป็นแบบ **advisory**:
+แผนในช่วงที่แนะนำทำงานเหมือนเดิม แผนที่ใหญ่กว่านั้นจะตอบ `needs_confirmation`
+(ให้ agent ถามคุณก่อน แล้วเรียกซ้ำด้วย `confirm:true`) และสำเร็จพร้อม
+`warnings` ส่วนเพดานสูงสุดที่ยกขึ้นใหม่ยังคงตอบ `too_large`; การคิด fit-check
+ไม่เปลี่ยน และงานที่ยาวมากควรประกอบจากหลายแผนเล็ก ของเดิมจาก v0.13.0 ยังอยู่
+ครบ (40 tools): deep read แบบข้อความ (`find_blocks`/`get_entities`/`get_biome`),
+`build_guide` เช็กลิสต์ความสวยงาม, **action tools แบบ opt-in 6 ตัว**
+(teleport/give/message/time/weather/sound) พร้อม audit ต่อ call,
+**deny-list บล็อก** ที่ตั้งค่าได้ (ค่าเริ่มต้น bedrock/barrier/command_block
+บังคับที่ router, executor และ pack ของ Bedrock) และ **plan preview +
+Accept/Cancel** สำหรับ direct-AI (auto-cancel 60 วินาที); `apply_ops`,
+sugar ops และ `search_registry` ของ v0.12.1 ยังอยู่ — ไฟล์ทุกตัวใส่ `v` หน้า
+version (`mc-ai-mcp-<loader>-<mc>-v0.14.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.13.0.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.14.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -50,9 +54,9 @@ script ของ Bedrock เปิดพอร์ตเองไม่ได้
 
 MCP server และชุด tool เหมือนกัน เปลี่ยนแค่นามสกุล jar ของ adapter
 
-1. เลือกไฟล์ตามรุ่นเกม: `mc-ai-mcp-fabric-1.21.1-v0.13.0.jar` (Loader 0.16+, ต้องมี
-   Fabric API) หรือ `mc-ai-mcp-fabric-26.X-v0.13.0.jar` (Loader 0.20+, ไม่ต้องใช้ Fabric
-   API); `mc-ai-mcp-neoforge-1.21.1-v0.13.0.jar` หรือ `mc-ai-mcp-neoforge-26.X-v0.13.0.jar`
+1. เลือกไฟล์ตามรุ่นเกม: `mc-ai-mcp-fabric-1.21.1-v0.14.0.jar` (Loader 0.16+, ต้องมี
+   Fabric API) หรือ `mc-ai-mcp-fabric-26.X-v0.14.0.jar` (Loader 0.20+, ไม่ต้องใช้ Fabric
+   API); `mc-ai-mcp-neoforge-1.21.1-v0.14.0.jar` หรือ `mc-ai-mcp-neoforge-26.X-v0.14.0.jar`
    ใส่ใน `mods/`
 2. เริ่มเซิร์ฟเวอร์หนึ่งครั้งเพื่อสร้าง `config/mc-ai-mcp/config.properties`
    ตั้ง `embedded-mcp=true` (เพิ่ม `embedded-host=0.0.0.0` หากแอป AI อยู่อีกเครื่อง)
@@ -130,7 +134,7 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ), `search_registry` (คลัง block/entity id แบบแบ่งหน้า ไม่ต้องมี session), `scan_region` (palette top-12, min/max height, water/lava — ข้อความ ไม่ใช้ภาพ), `get_block` (id + states ของบล็อกเดียว), `find_blocks` (ทุกพิกัดของ 1-16 id ในกล่อง, ตำแหน่ง ≤256 + total/truncated), `get_entities` (entity ที่ไม่ใช่ผู้เล่นในกล่อง: type/uuid/pos, ≤256), `get_biome` (biome เด่น + top-3 counts, สุ่มรายคอลัมน์), `verify_plan` (PASS/FAIL เทียบ ops/cells, mismatch ≤10, ตอบ ≤2KB) |
 | คู่มือช่างก่อ | `build_guide` (เช็กลิสต์ความสวยงามแบบอ่านอย่างเดียว: composition, palette, lighting, proportions, detailing, build loop; ไม่ต้องมี session ไม่เรียก LLM) |
-| Building | `apply_ops` (รวม 1-256 ops ต่อ call, journal แยกต่อ op + undo, หยุดที่ op ผิดตัวแรก), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512), `replace_blocks` (แทนที่เฉพาะบล็อกที่ตรง), `wall_run` (กำแพง + ช่องหน้าต่าง/ประตู), `floor_slab` (พื้นบาง), `plan_layout` (planner โรงแรมหลายชั้นฝั่ง server: dry-run ops + `summary`, `apply:true` enqueue ผ่าน apply_ops, fit-check พร้อมคำแนะนำตัวเลข) |
+| Building | `apply_ops` (รวม 1-256 ops ต่อ call, journal แยกต่อ op + undo, หยุดที่ op ผิดตัวแรก), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512), `replace_blocks` (แทนที่เฉพาะบล็อกที่ตรง), `wall_run` (กำแพง + ช่องหน้าต่าง/ประตู), `floor_slab` (พื้นบาง), `plan_layout` (planner โรงแรมหลายชั้นฝั่ง server: dry-run ops + `summary`, `apply:true` enqueue ผ่าน apply_ops, ขีดจำกัดแบบ advisory — เกินช่วงแนะนำต้อง `confirm:true`, เกินเพดานตอบ `too_large`, fit-check พร้อมคำแนะนำตัวเลข) |
 | Decoration | `spawn_armor_stand` (pose สำเร็จรูป), `spawn_display` (item/block/text, เซิร์ฟเวอร์ 1.19.4+), `spawn_item_frame`, `summon_mob` — ติดตามต่อ session สำหรับ `undo_last` / `session_end`, cap 512 entities/session |
 | Actions (opt-in) | `teleport_player`, `give_item` (1-64, inventory เต็มถูกปฏิเสธ), `send_message` (≤256 ตัวอักษร, ส่วนตัว), `set_time` (day/night หรือ ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player หรือพิกัด) — **ปิดไว้จนตั้ง `enable-actions=true`**; รับเฉพาะ typed args ไม่มีคำสั่งอิสระ; audit หนึ่งบรรทัดต่อ call (`action audit: who/tool/args/result/dur`) |
 | Block states & guards | `set_block` / `fill_box` / `replace_blocks` รับ `states` / `to_states` แบบ optional; `fill_box` รับ `holes` (ข้าม 1..16 กล่องใน fill box เดียว) และ `wall_run` compile เป็น `fill_box`+`holes`; adapter ที่ไม่มี `block_states` จะปฏิเสธ states. Deny-list `denied-blocks` (ค่าเริ่มต้น `minecraft:bedrock,minecraft:barrier,minecraft:command_block`; ลิสต์ว่าง = ปิด) ปฏิเสธการวางที่ router + executor และบน Bedrock; `/aibuild config deny <list\|add <id>\|remove <id>>` มีผลทันทีไม่ต้องรีสตาร์ต |
@@ -179,7 +183,7 @@ Gradle 9.9.3 (wrapper) รันบน daemon **Java 25**; โมดูลคอ
 Java 21 — CI ติดตั้ง JDK 21 และ 25
 
 ```bash
-npm test                                        # 133 เทสต์ JS (รวม stdio bridge)
+npm test                                        # 141 เทสต์ JS (รวม stdio bridge)
 bash ./gradlew build --no-daemon                # Java ทุกโมดูล
 bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
 bash ./gradlew :java:platform-fabric:build           # Fabric 1.21.1

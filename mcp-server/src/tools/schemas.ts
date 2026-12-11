@@ -14,10 +14,11 @@ const yaw = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)
 
 export const TOOLS: ToolDef[] = [
   { name: "session_start", mutating: false,
-    description: "Reserve an absolute build region (origin+rotation+extent). Returns session_id and adapter capabilities. Required before any write.",
+    description: "Reserve an absolute build region (origin+rotation+extent). Returns session_id and adapter capabilities. Required before any write. access-mode=askeverytime requires requester (online player name that receives the in-game ACCEPT/DENY prompt); other modes keep it optional (validated when present).",
     input: z.object({ name: z.string().min(1).max(64), origin: pos, rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
       extent: z.object({ dx: z.number().int().positive(), dy: z.number().int().positive(), dz: z.number().int().positive() }),
       fine_edit: z.boolean().optional(),
+      requester: z.string().min(1).max(32).regex(/^[A-Za-z0-9_]+$/, "requester must be an online player name").optional(),
       adapter_id: z.string().min(1).max(64).optional() }) },
   { name: "session_end", mutating: true,
     description: "Close a session. keep_blocks=false reverts the whole session from snapshots. Always releases the footprint lock.",
@@ -213,9 +214,37 @@ TOOLS.push({ name: "build_guide", mutating: false,
   description: `READ-ONLY CHECKLIST, no session_id, no LLM. Curated aesthetics playbook for builds covering ${BUILD_GUIDE_TOPICS.join("|")}: silhouette and scale, palette discipline, lighting spacing, proportions, the detailing pass and the canonical build loop (plan_layout dry run -> apply_ops -> verify_plan -> detail -> polish). Omit topic to return every topic. Unknown topic returns code invalid_topic listing valid topics.`,
   input: z.object({ topic: z.string().min(1).max(32).optional() }) });
 
+/** One typed action call inside a plan (action tool + its validated args, no session_id). */
+const planActionVariants = ACTION_TOOL_NAMES.map((name) => {
+  const def = TOOLS.find((t) => t.name === name)!;
+  return z.object({ tool: z.literal(name), args: def.input });
+});
+
+export const PLAN_MAX_OPS_PER_BATCH = 256;
+export const PLAN_MAX_BATCHES = 64;
+export const PLAN_MAX_ACTIONS = 16;
+
+TOOLS.push({
+  name: "submit_plan", mutating: true,
+  description: "PLAN APPROVAL (v0.15). Submit a build plan: summary (1..512), ops (1..256 batch ops) OR ops_batches (1..64 batches, each 1..256 ops), and/or up to 16 typed actions. access-mode=askeverytime: requires requester (arg or session_start requester, online), stores a pending plan, messages the requester with ACCEPT/DENY (TTL 120s) and returns {plan_id,status:'pending',expires_in_s}; poll plan_status. access-mode=autoapprove|fullaccess: executes immediately - ops batches first, then actions - and returns {plan_id,status,executed,remaining,batches,first_error?}. Execution uses the apply_ops journal and stops at the first error. This broker bridge has no in-game chat approval: askeverytime returns code approval_unsupported (use the embedded adapter or /aibuild access autoapprove|fullaccess).",
+  input: z.object({
+    session_id: sessionId,
+    requester: z.string().min(1).max(32).regex(/^[A-Za-z0-9_]+$/).optional(),
+    summary: z.string().min(1).max(512),
+    ops: z.array(z.discriminatedUnion("op", batchVariants as any)).min(1).max(PLAN_MAX_OPS_PER_BATCH).optional(),
+    ops_batches: z.array(z.array(z.discriminatedUnion("op", batchVariants as any)).min(1).max(PLAN_MAX_OPS_PER_BATCH))
+      .min(1).max(PLAN_MAX_BATCHES).optional(),
+    actions: z.array(z.discriminatedUnion("tool", planActionVariants as any)).min(1).max(PLAN_MAX_ACTIONS).optional(),
+  }) });
+
+TOOLS.push({
+  name: "plan_status", mutating: false,
+  description: "Read-only plan status by plan_id: pending|approved|denied|expired|executed|failed plus executed/remaining/batches/actions counters and the first error. Replies are bounded and never echo op payloads.",
+  input: z.object({ plan_id: z.string().min(1).max(64) }) });
+
 /** Direct calls are allowed only in access-mode=fullaccess; other modes return needs_plan. */
 const ACCESS_NOTE = " Direct calls require access-mode=fullaccess; askeverytime|autoapprove return"
-  + " code needs_plan until an approved plan runs (plan flow lands in v0.15.0 T-100).";
+  + " code needs_plan - submit the same work through submit_plan and poll plan_status.";
 const ACCESS_GATED_DESCRIPTIONS = new Set([
   "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",

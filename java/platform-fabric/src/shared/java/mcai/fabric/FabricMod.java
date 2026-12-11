@@ -100,6 +100,8 @@ public final class FabricMod implements ModInitializer {
         router.setRegistryProvider(this::registryIds);
         router.setActions(new FabricActions(() -> server), config.enableActions());
         router.setActionAudit(LOG::info);
+        router.setPlanPrompt(this::sendPlanPrompt);
+        router.setPlanAudit(LOG::info);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         if (config.embeddedEnabled()) {
             try {
@@ -432,6 +434,42 @@ public final class FabricMod implements ModInitializer {
         } catch (IOException e) {
             return "mc-ai-mcp: failed to write config: " + e.getMessage();
         }
+    }
+
+    /** /aibuild plan approve|deny and the requester-accessible /aibuildplan: router enforces requester-or-op. */
+    public String decidePlan(String actor, boolean op, String planId, boolean approve) {
+        if (router == null) return "mc-ai-mcp: plans need embedded mode (embedded-mcp=true)";
+        mcai.core.control.ToolRouter.Result r = approve
+            ? router.approvePlan(planId, actor, op)
+            : router.denyPlan(planId, actor, op);
+        if (!r.ok()) return "mc-ai-mcp: " + r.code() + ": " + r.error();
+        com.fasterxml.jackson.databind.JsonNode body = r.body();
+        if (!approve) return "mc-ai-mcp: plan " + planId + " denied - nothing was built";
+        int executed = body.path("executed").asInt(0);
+        if ("executed".equals(body.path("status").asText())) {
+            return "mc-ai-mcp: plan approved - executed " + executed + " ops, "
+                + body.path("actions_executed").asInt(0) + " actions";
+        }
+        return "mc-ai-mcp: plan failed - executed " + executed + ", remaining "
+            + body.path("remaining").asInt(0) + " (" + body.path("first_error").asText("") + ")";
+    }
+
+    /** askeverytime prompt (plain chat; clickable buttons need version-specific text APIs). */
+    private boolean sendPlanPrompt(String playerName, String planId, String summary,
+                                   int batches, int actions, long ttlSeconds) {
+        if (server == null) return false;
+        net.minecraft.server.network.ServerPlayerEntity player = server.getPlayerManager().getPlayer(playerName);
+        if (player == null) return false;
+        String text = summary.length() > 120 ? summary.substring(0, 120) + "..." : summary;
+        String shortId = planId.substring(0, Math.min(8, planId.length()));
+        server.execute(() -> {
+            player.sendMessage(Text.literal("mc-ai-mcp: plan " + shortId + " - " + text));
+            player.sendMessage(Text.literal("mc-ai-mcp: " + batches + " batch(es), " + actions
+                + " action(s) - decide within " + ttlSeconds + "s"));
+            player.sendMessage(Text.literal("mc-ai-mcp: /aibuildplan approve " + planId
+                + "  |  /aibuildplan deny " + planId));
+        });
+        return true;
     }
 
     public String modeLabel() {

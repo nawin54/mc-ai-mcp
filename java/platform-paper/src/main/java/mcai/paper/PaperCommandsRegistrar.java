@@ -44,7 +44,8 @@ public final class PaperCommandsRegistrar {
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
             event.registrar().register(
                 Commands.literal("aibuild")
-                    .requires(src -> src.getSender().hasPermission(adminPermission()))
+                    .requires(src -> src.getSender().hasPermission(adminPermission())
+                        || (src.getSender() instanceof org.bukkit.entity.Player p && plugin.hasPendingPlanFor(p.getName())))
                     .executes(ctx -> run(plugin, ctx, new String[] { "status" }))
                     .then(leaf(plugin, "status"))
                     .then(leaf(plugin, "version"))
@@ -102,6 +103,14 @@ public final class PaperCommandsRegistrar {
                                 ("build " + StringArgumentType.getString(ctx, "prompt")).split("\\s+")))))
                     .then(Commands.literal("plan")
                         .executes(ctx -> run(plugin, ctx, new String[] { "plan" }))
+                        .then(Commands.literal("approve")
+                            .then(Commands.argument("plan_id", StringArgumentType.word())
+                                .executes(ctx -> run(plugin, ctx,
+                                    new String[] { "plan", "approve", StringArgumentType.getString(ctx, "plan_id") }))))
+                        .then(Commands.literal("deny")
+                            .then(Commands.argument("plan_id", StringArgumentType.word())
+                                .executes(ctx -> run(plugin, ctx,
+                                    new String[] { "plan", "deny", StringArgumentType.getString(ctx, "plan_id") }))))
                         .then(Commands.literal("accept")
                             .executes(ctx -> run(plugin, ctx, new String[] { "plan", "accept" })))
                         .then(Commands.literal("cancel")

@@ -12,6 +12,5 @@ permissions:
     default: op
 commands:
   aibuild:
-    description: mc-ai-mcp emergency control panel (admin only)
-    permission: mc-ai-mcp.admin
-    usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <key> <value>|build "<prompt>"|status|version>
+    description: mc-ai-mcp control panel (admin only; plan approve/deny is requester-or-op)
+    usage: /aibuild <setup [rotate]|config json [flavor]|test|ai <key> <value>|build "<prompt>"|plan <approve|deny> <id>|status|version>

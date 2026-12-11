@@ -4,6 +4,7 @@ import { DEFAULT_DENIED_BLOCKS } from "../config.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
 import type { RegistryPage, RegistryRequest } from "../connector/protocol.js";
+import type { PlanStore } from "../plans/planStore.js";
 
 export type Limits = {
   fineEditMaxCalls: number;
@@ -42,7 +43,12 @@ export type AdapterHubLike = {
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
-export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike; auditWho?: () => string };
+export type Ctx = { sessions: SessionManager; queue: OpQueue; now: number; config: Limits; hub?: AdapterHubLike; auditWho?: () => string;
+  /** Plan store (v0.15 plan approval); a process-local default is used when omitted. */
+  plans?: PlanStore;
+  /** Wall-clock supplier for plan TTL (tests inject a fake); defaults to Date.now. */
+  clock?: () => number;
+};
 type Result = { ok: true; value: any } | { ok: false; error: string; code: string };
 
 const BULK = new Set(["fill_box", "replace_blocks", "clone_region", "paste_template", "clear_foundation"]);
@@ -82,7 +88,8 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   if (!parsed.success) return { ok: false, error: parsed.error.message, code: "schema" };
   const v: any = parsed.data;
 
-  if (tool === "session_start" || tool === "list_templates" || tool === "get_status" || tool === "search_registry") return { ok: true, value: v };
+  if (tool === "session_start" || tool === "list_templates" || tool === "get_status" || tool === "search_registry"
+    || tool === "plan_status") return { ok: true, value: v };
 
   if (tool === "build_guide") {
     if (v.topic && !(BUILD_GUIDE_TOPICS as readonly string[]).includes(v.topic)) {

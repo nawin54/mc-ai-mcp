@@ -67,7 +67,7 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(40, tools.size());
+        assertEquals(42, tools.size());
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;
@@ -75,6 +75,8 @@ class McpHttpEndpointTest {
         boolean hasBuildGuide = false;
         boolean hasOptInAction = false;
         boolean hasPlanAdvisory = false;
+        boolean hasSubmitPlan = false;
+        boolean hasPlanStatus = false;
         JsonNode planSchema = null;
         for (JsonNode t : tools) {
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
@@ -94,6 +96,12 @@ class McpHttpEndpointTest {
                 hasPlanAdvisory = true;
                 planSchema = t.path("inputSchema");
             }
+            if ("submit_plan".equals(t.path("name").asText()) && t.path("description").asText().contains("PLAN APPROVAL")) {
+                hasSubmitPlan = true;
+            }
+            if ("plan_status".equals(t.path("name").asText()) && t.path("description").asText().contains("Read-only plan status")) {
+                hasPlanStatus = true;
+            }
         }
         assertTrue(hasBulk);
         assertTrue(hasApplyOps);
@@ -101,6 +109,8 @@ class McpHttpEndpointTest {
         assertTrue(hasSlab);
         assertTrue(hasBuildGuide);
         assertTrue(hasOptInAction);
+        assertTrue(hasSubmitPlan, "submit_plan must be advertised");
+        assertTrue(hasPlanStatus, "plan_status must be advertised");
         assertTrue(hasPlanAdvisory, "plan_layout description must state advisory limits + confirm");
         assertEquals(1024, planSchema.path("properties").path("footprint")
             .path("properties").path("dx").path("maximum").asInt(), "raised hard maxima reach the endpoint schema");

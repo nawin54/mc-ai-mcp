@@ -9,6 +9,7 @@ import { handleTool } from "./tools/handlers.js";
 import { SessionManager } from "./sessions/manager.js";
 import { OpQueue } from "./queue/opQueue.js";
 import { AdapterHub } from "./connector/hub.js";
+import { PlanStore } from "./plans/planStore.js";
 import { DEFAULT_DENIED_BLOCKS, loadConfig, type ServerConfig } from "./config.js";
 import { logToolTiming } from "./timing.js";
 
@@ -85,6 +86,8 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
     sessions,
     queue,
     now: Date.now(),
+    plans: new PlanStore(),
+    clock: () => Date.now(),
     config: {
       fineEditMaxCalls: cfg.limits?.fineEditMaxCalls ?? 512,
       bulkOpsPerCall: cfg.limits?.bulkOpsPerCall ?? 262144,

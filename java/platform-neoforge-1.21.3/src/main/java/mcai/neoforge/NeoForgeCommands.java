@@ -70,12 +70,26 @@ public final class NeoForgeCommands {
                         mod.runDirectBuild(ctx.getSource(), StringArgumentType.getString(ctx, "prompt"));
                         return 1;
                     })))
+            .then(literal("plan")
+                .then(literal("approve")
+                    .then(argument("id", StringArgumentType.word())
+                        .executes(ctx -> decidePlan(ctx, true, StringArgumentType.getString(ctx, "id")))))
+                .then(literal("deny")
+                    .then(argument("id", StringArgumentType.word())
+                        .executes(ctx -> decidePlan(ctx, false, StringArgumentType.getString(ctx, "id"))))))
             .then(literal("queue").executes(ctx ->
                 reply(ctx, "mc-ai-mcp: queue is controlled MCP-side (queue_control tool)")))
             .then(literal("session").executes(ctx ->
                 reply(ctx, "mc-ai-mcp: session is controlled MCP-side (session_start/session_end tools)")))
             .then(literal("undo").executes(ctx ->
                 reply(ctx, "mc-ai-mcp: undo is controlled MCP-side (undo_last tool)"))));
+        dispatcher.register(literal("aibuildplan")
+            .then(literal("approve")
+                .then(argument("id", StringArgumentType.word())
+                    .executes(ctx -> decidePlan(ctx, true, StringArgumentType.getString(ctx, "id")))))
+            .then(literal("deny")
+                .then(argument("id", StringArgumentType.word())
+                    .executes(ctx -> decidePlan(ctx, false, StringArgumentType.getString(ctx, "id"))))));
     }
 
     private int setup(CommandContext<CommandSourceStack> ctx, boolean rotate) {
@@ -175,6 +189,14 @@ public final class NeoForgeCommands {
             return reply(ctx, "mc-ai-mcp: access mode must be askeverytime, autoapprove or fullaccess");
         }
         return reply(ctx, mod.saveAccessMode(mode, ctx.getSource().getTextName()));
+    }
+
+    /** /aibuild plan approve|deny and the requester-accessible /aibuildplan: router enforces requester-or-op. */
+    private int decidePlan(CommandContext<CommandSourceStack> ctx, boolean approve, String id) {
+        CommandSourceStack src = ctx.getSource();
+        String actor = src.getEntity() == null ? "console" : src.getEntity().getName().getString();
+        boolean op = src.getEntity() == null || src.hasPermission(2);
+        return reply(ctx, mod.decidePlan(actor, op, id, approve));
     }
 
     private int testEndpoint(CommandContext<CommandSourceStack> ctx) {

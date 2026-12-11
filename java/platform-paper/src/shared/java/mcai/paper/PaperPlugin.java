@@ -150,6 +150,8 @@ public final class PaperPlugin extends JavaPlugin {
         } else {
             getLogger().info("opt-in actions are not wired on Folia; the actions capability stays false");
         }
+        router.setPlanPrompt(this::sendPlanPrompt);
+        router.setPlanAudit(getLogger()::info);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         String token = loadOrCreateToken();
         embedded = new McpHttpEndpoint(config.embeddedHost(), config.embeddedPort(), Set.of(token), router,
@@ -609,9 +611,89 @@ public final class PaperPlugin extends JavaPlugin {
             new net.md_5.bungee.api.chat.TextComponent("  (auto-cancel 60s)"));
     }
 
-    /** Click or /aibuild plan accept|cancel: resolves only the caller's own plan. */
-    public void decidePlan(org.bukkit.command.CommandSender sender, boolean accept) {
+    /** True while the player still has a pending submit_plan (Brigadier root predicate). */
+    public boolean hasPendingPlanFor(String playerName) {
+        return router != null && router.hasPendingRequester(playerName);
+    }
+
+    /** /aibuild plan approve|deny <plan_id> — requester or op only (router enforces). */
+    public void decidePendingPlan(org.bukkit.command.CommandSender sender, String planId, boolean approve) {
         if (router == null) {
+            sender.sendMessage("mc-ai-mcp: plans need embedded mode (MC_AI_EMBEDDED=true)");
+            return;
+        }
+        boolean op = !(sender instanceof org.bukkit.entity.Player)
+            || sender.isOp() || sender.hasPermission(Commands.PERMISSION);
+        String actor = sender instanceof org.bukkit.entity.Player player ? player.getName() : "console";
+        ToolRouter.Result r = approve
+            ? router.approvePlan(planId, actor, op)
+            : router.denyPlan(planId, actor, op);
+        if (!r.ok()) {
+            sender.sendMessage("mc-ai-mcp: " + r.code() + ": " + r.error());
+            return;
+        }
+        com.fasterxml.jackson.databind.JsonNode body = r.body();
+        if (!approve) {
+            sender.sendMessage("mc-ai-mcp: plan " + planId + " denied - nothing was built");
+            return;
+        }
+        int executed = body.path("executed").asInt(0);
+        if ("executed".equals(body.path("status").asText())) {
+            sender.sendMessage("mc-ai-mcp: plan approved - executed " + executed + " ops, "
+                + body.path("actions_executed").asInt(0) + " actions");
+        } else {
+            sender.sendMessage("mc-ai-mcp: plan failed - executed " + executed + ", remaining "
+                + body.path("remaining").asInt(0) + " (" + body.path("first_error").asText("") + ")");
+        }
+    }
+
+    /** askeverytime chat prompt with ACCEPT/DENY buttons to the requesting player. */
+    private boolean sendPlanPrompt(String playerName, String planId, String summary,
+                                   int batches, int actions, long ttlSeconds) {
+        org.bukkit.entity.Player player = getServer().getPlayerExact(playerName);
+        if (player == null || !player.isOnline()) return false;
+        String text = summary.length() > 120 ? summary.substring(0, 120) + "..." : summary;
+        String shortId = planId.substring(0, Math.min(8, planId.length()));
+        Runnable task = () -> {
+            if (!player.isOnline()) return;
+            net.md_5.bungee.api.chat.TextComponent head = new net.md_5.bungee.api.chat.TextComponent(
+                "mc-ai-mcp: plan " + shortId + " - " + text);
+            head.setColor(net.md_5.bungee.api.ChatColor.GOLD);
+            net.md_5.bungee.api.chat.TextComponent info = new net.md_5.bungee.api.chat.TextComponent(
+                "mc-ai-mcp: " + batches + " batch(es), " + actions + " action(s) - decide within " + ttlSeconds + "s");
+            info.setColor(net.md_5.bungee.api.ChatColor.GRAY);
+            net.md_5.bungee.api.chat.TextComponent accept = new net.md_5.bungee.api.chat.TextComponent("[ACCEPT]");
+            accept.setColor(net.md_5.bungee.api.ChatColor.GREEN);
+            accept.setBold(true);
+            accept.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
+                net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND, "/aibuild plan approve " + planId));
+            accept.setHoverEvent(new net.md_5.bungee.api.chat.HoverEvent(
+                net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
+                new net.md_5.bungee.api.chat.ComponentBuilder("run this plan now (server-side)").create()));
+            net.md_5.bungee.api.chat.TextComponent deny = new net.md_5.bungee.api.chat.TextComponent("[DENY]");
+            deny.setColor(net.md_5.bungee.api.ChatColor.RED);
+            deny.setBold(true);
+            deny.setClickEvent(new net.md_5.bungee.api.chat.ClickEvent(
+                net.md_5.bungee.api.chat.ClickEvent.Action.RUN_COMMAND, "/aibuild plan deny " + planId));
+            deny.setHoverEvent(new net.md_5.bungee.api.chat.HoverEvent(
+                net.md_5.bungee.api.chat.HoverEvent.Action.SHOW_TEXT,
+                new net.md_5.bungee.api.chat.ComponentBuilder("discard this plan").create()));
+            net.md_5.bungee.api.chat.TextComponent sep = new net.md_5.bungee.api.chat.TextComponent("  ");
+            player.spigot().sendMessage(head);
+            player.spigot().sendMessage(info);
+            player.spigot().sendMessage(sep, accept, sep, deny,
+                new net.md_5.bungee.api.chat.TextComponent("  (or /aibuild plan approve|deny " + planId + ")"));
+        };
+        if (FOLIA) {
+            FoliaSched.runDelayedGlobal(this, task, 1L);
+        } else {
+            getServer().getScheduler().runTask(this, task);
+        }
+        return true;
+    }
+
+    /** Click or /aibuild plan accept|cancel: resolves only the caller's own plan. */
+    public void decidePlan(org.bukkit.command.CommandSender sender, boolean accept) {        if (router == null) {
             sender.sendMessage("mc-ai-mcp: plans need embedded mode (MC_AI_EMBEDDED=true)");
             return;
         }

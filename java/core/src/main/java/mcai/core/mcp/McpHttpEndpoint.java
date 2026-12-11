@@ -26,7 +26,9 @@ public final class McpHttpEndpoint implements AutoCloseable {
     private static final String PROTOCOL_VERSION = "2025-06-18";
 
     private static final Map<String, String> DESCRIPTIONS = Map.ofEntries(
-        Map.entry("session_start", "Reserve an absolute build region (origin+rotation+extent). Required before writes."),
+        Map.entry("session_start", "Reserve an absolute build region (origin+rotation+extent). Required before writes. v0.15 access modes: askeverytime requires requester (online player name that receives the in-game approval prompt); autoapprove/fullaccess keep it optional (validated when present)."),
+        Map.entry("submit_plan", "PLAN APPROVAL (v0.15). Submit a build plan: summary (<=512), ops (<=256 batch ops) or ops_batches (<=64 batches, each <=256), and up to 16 typed actions. askeverytime: stores a pending plan, messages the requester with [ACCEPT]/[DENY] buttons (TTL 120s), returns {plan_id,status:'pending',expires_in_s}; poll plan_status. autoapprove/fullaccess: executes immediately (ops batches first, then actions) and returns executed/remaining/batches counters. Execution uses the same journal as apply_ops and stops at the first error (first_error, remaining). Direct mutating calls still return needs_plan outside fullaccess."),
+        Map.entry("plan_status", "Read-only plan status by plan_id: pending|approved|denied|expired|executed|failed plus executed/remaining/batches/actions counters and the first error. Never echoes op or NBT payloads."),
         Map.entry("session_end", "Close a session; keep_blocks=false reverts from snapshots."),
         Map.entry("get_status", "Read-only: sessions, queue depth, adapter info."),
         Map.entry("get_heightmap", "Compact top-down height grid (base36) for review."),

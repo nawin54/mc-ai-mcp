@@ -6,6 +6,67 @@ import { renderHeightPng } from "./png.js";
 import { compileSugar, compileWallRuns } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
 import { logActionAudit } from "../timing.js";
+import { PlanError, PlanStore, type Plan } from "../plans/planStore.js";
+
+/** Process-local fallback store for callers (tests) that do not pass ctx.plans. */
+const defaultPlanStore = new PlanStore();
+const plansOf = (ctx: Ctx): PlanStore => ctx.plans ?? defaultPlanStore;
+const planNow = (ctx: Ctx): number => (ctx.clock ? ctx.clock() : Date.now());
+const REQUESTER_NAME = /^[A-Za-z0-9_]{1,32}$/;
+
+/** Online check for a requester name; skips when no hub is attached (unit-test contexts). */
+async function validateRequesterOnline(ctx: Ctx, adapterId: string, name: string): Promise<void> {
+  if (!REQUESTER_NAME.test(name)) {
+    throw Object.assign(new Error("requester must be an online player name (1..32 [A-Za-z0-9_])"), { code: "requester_unknown" });
+  }
+  if (!ctx.hub) return;
+  let players: any[];
+  try {
+    players = await ctx.hub.requestPlayers(adapterId, "", 5000) as any[];
+  } catch {
+    throw Object.assign(new Error(`requester ${name} is not online on this adapter`), { code: "requester_offline" });
+  }
+  if (!players.some((p) => String(p?.name ?? "").toLowerCase() === name.toLowerCase())) {
+    throw Object.assign(new Error(`requester ${name} is not online on this adapter; ask the owner for an online player name`),
+      { code: "requester_offline" });
+  }
+}
+
+/** Bounded plan view: status + counters + first error, never op/action payloads. */
+function planView(plan: Plan, store: PlanStore, now: number): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    plan_id: plan.id,
+    status: plan.status,
+    ops_total: store.opsTotal(plan),
+    batches: plan.opsBatches.length,
+    executed: plan.executed,
+    remaining: plan.remaining,
+    actions_total: plan.actions.length,
+    actions_executed: plan.actionsExecuted,
+  };
+  if (plan.requester) out.requester = plan.requester;
+  out.summary = plan.summary.length > 200 ? plan.summary.slice(0, 200) : plan.summary;
+  if (plan.status === "pending") out.expires_in_s = Math.max(0, Math.round((plan.expiresAt - now) / 1000));
+  if (plan.errorIndex >= 0) out.error_index = plan.errorIndex;
+  if (plan.firstError) out.first_error = plan.firstError;
+  return out;
+}
+
+/** One typed action from a plan (same adapter/policy checks as the direct action tools). */
+async function requestPlanAction(ctx: Ctx, adapterId: string, call: { tool: string; args: Record<string, unknown> }) {
+  if (!ctx.hub?.requestAction) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+  const m = ctx.hub.metrics();
+  const list: any[] = Array.isArray(m) ? m : m ? [m] : [];
+  const online = list.filter((x) => x?.online);
+  const target = online.find((x) => x.adapterId === adapterId) ?? online.find((x) => x.adapterId === "paper-1") ?? online[0];
+  if (!target) throw Object.assign(new Error("no online adapter for actions"), { code: "adapter_offline" });
+  if (target.capabilities?.actions !== true) {
+    throw Object.assign(new Error("actions_disabled: opt-in actions are turned off on this adapter"), { code: "actions_disabled" });
+  }
+  const res = await ctx.hub.requestAction(String(target.adapterId), { tool: call.tool, args: call.args });
+  if (!res.ok) throw Object.assign(new Error(res.error ?? "action failed on adapter"), { code: res.code ?? "action_failed" });
+  return res.result ?? { ok: true };
+}
 
 /** Curated aesthetics checklist per build_guide topic; mirrors the Java BUILD_GUIDE map 1:1. */
 export const BUILD_GUIDE: Record<(typeof BUILD_GUIDE_TOPICS)[number], string> = {
@@ -177,6 +238,75 @@ function sugarPayloads(name: string, value: any): any[] {
   }));
 }
 
+/**
+ * Journals one ops array through the apply_ops path (1..256 world ops, sugar
+ * compiled, chunked). Stops at the first invalid op and reports
+ * {executed, error_index, error, code, remaining}; used by apply_ops and plans.
+ */
+function enqueueOps(sid: string, ops: any[], ctx: Ctx): any {
+  const s = ctx.sessions.get(sid);
+  let first = 0;
+  let last = 0;
+  for (let i = 0; i < ops.length; i++) {
+    const { op, ...args } = ops[i];
+    const inner = validateCall(op, { ...args, session_id: sid }, ctx);
+    if (!inner.ok) {
+      return {
+        executed: i, error_index: i, error: inner.error, code: inner.code, remaining: ops.length - i - 1,
+        ...(first ? { seq: first, seq_end: last } : {}),
+      };
+    }
+    const opName = isSugar(op) ? "fill_box" : op;
+    const opValues = isSugar(op) ? sugarPayloads(op, { ...inner.value, session_id: sid }) : [inner.value];
+    for (const opValue of opValues) {
+      for (const payload of chunkPayload(opName, opValue)) {
+        const queued = ctx.queue.enqueue(sid, opName, payload);
+        if (!first) first = queued.seq;
+        last = queued.seq;
+      }
+    }
+  }
+  ctx.hub?.dispatchPending?.(sid, s.adapterId);
+  return { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: ops.length, remaining: 0 };
+}
+
+/** Executes a stored plan: ops batches in order, then actions; stops at the first error. */
+async function executePlan(plan: Plan, ctx: Ctx): Promise<Record<string, unknown>> {
+  const store = plansOf(ctx);
+  const now = planNow(ctx);
+  store.approve(plan, now);
+  let executed = 0;
+  for (let bi = 0; bi < plan.opsBatches.length; bi++) {
+    let res: any;
+    try {
+      res = enqueueOps(plan.sessionId, plan.opsBatches[bi] as any[], ctx);
+    } catch (e: any) {
+      store.failed(plan, executed, 0, -1, `session_inactive: ${e.message}`, planNow(ctx));
+      return planView(plan, store, planNow(ctx));
+    }
+    executed += res.executed ?? 0;
+    if (res.error_index !== undefined) {
+      const absolute = executed - (res.executed ?? 0) + res.error_index;
+      store.failed(plan, executed, 0, absolute, `op[${absolute}] ${res.code}: ${res.error}`, planNow(ctx));
+      return planView(plan, store, planNow(ctx));
+    }
+  }
+  let actionsExecuted = 0;
+  for (let i = 0; i < plan.actions.length; i++) {
+    const call = plan.actions[i];
+    try {
+      const s = ctx.sessions.get(plan.sessionId);
+      await requestPlanAction(ctx, s.adapterId, call);
+    } catch (e: any) {
+      store.failed(plan, executed, actionsExecuted, -1, `action[${i}] ${e.code ?? "internal"}: ${e.message}`, planNow(ctx));
+      return planView(plan, store, planNow(ctx));
+    }
+    actionsExecuted++;
+  }
+  store.executed(plan, executed, actionsExecuted, planNow(ctx));
+  return planView(plan, store, planNow(ctx));
+}
+
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   accessGate(name, raw, ctx);
   const r = validateCall(name, raw, ctx);
@@ -206,7 +336,16 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   }
   if (name === "build_guide") return buildGuideReply(r.value.topic);
   if (name === "session_start") {
-    const s = ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId: (raw as any).adapter_id ?? "paper-1", now: ctx.now });
+    const adapterId = (raw as any).adapter_id ?? "paper-1";
+    const requester: string | undefined = r.value.requester;
+    const mode = ctx.config.accessMode ?? "fullaccess";
+    if (requester) {
+      await validateRequesterOnline(ctx, adapterId, requester);
+    } else if (mode === "askeverytime") {
+      throw Object.assign(new Error("access mode askeverytime requires requester "
+        + "(online player name that receives the approval prompt)"), { code: "requester_required" });
+    }
+    const s = ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId, now: ctx.now });
     const m = (ctx.hub?.metrics(s.adapterId) ?? {}) as any;
     return { ...s, capabilities: {
       topdown_png: !!m?.capabilities?.topdown_png,
@@ -218,6 +357,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       read_map: !!m?.capabilities?.read_map,
       read_entities: !!m?.capabilities?.read_entities,
       actions: !!m?.capabilities?.actions,
+      plan_approval: mode !== "askeverytime",
     } };
   }
   if (name === "session_end") {
@@ -227,6 +367,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       ctx.queue.enqueue(s.id, "session_end", { session_id: s.id, keep_blocks: r.value.keep_blocks });
       ctx.hub.dispatchPending?.(s.id, s.adapterId);
     }
+    plansOf(ctx).clear(s.id);
     return ctx.sessions.end(s.id, r.value.keep_blocks);
   }
   if (name === "get_status") {
@@ -362,32 +503,48 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (name === "list_templates") return { templates: [...TEMPLATES.keys()], builtin: BUILTIN_TEMPLATES };
   if (name === "save_template") registerTemplate(r.value.name);
   if (name === "apply_ops") {
+    return enqueueOps(r.value.session_id, r.value.ops, ctx);
+  }
+  if (name === "submit_plan") {
     const sid: string = r.value.session_id;
     const s = ctx.sessions.get(sid);
-    const ops: any[] = r.value.ops;
-    let first = 0;
-    let last = 0;
-    for (let i = 0; i < ops.length; i++) {
-      const { op, ...args } = ops[i];
-      const inner = validateCall(op, { ...args, session_id: sid }, ctx);
-      if (!inner.ok) {
-        return {
-          executed: i, error_index: i, error: inner.error, code: inner.code, remaining: ops.length - i - 1,
-          ...(first ? { seq: first, seq_end: last } : {}),
-        };
-      }
-      const opName = isSugar(op) ? "fill_box" : op;
-      const opValues = isSugar(op) ? sugarPayloads(op, { ...inner.value, session_id: sid }) : [inner.value];
-      for (const opValue of opValues) {
-        for (const payload of chunkPayload(opName, opValue)) {
-          const queued = ctx.queue.enqueue(sid, opName, payload);
-          if (!first) first = queued.seq;
-          last = queued.seq;
-        }
-      }
+    const mode = ctx.config.accessMode ?? "fullaccess";
+    const ops: any[] | undefined = r.value.ops;
+    const batchesIn: any[][] | undefined = r.value.ops_batches;
+    const actionsIn: Array<{ tool: string; args: Record<string, unknown> }> | undefined = r.value.actions;
+    if (ops && batchesIn) throw Object.assign(new Error("use ops or ops_batches, not both"), { code: "schema" });
+    if (!ops && !batchesIn && !actionsIn) {
+      throw Object.assign(new Error("plan must include ops, ops_batches or actions"), { code: "schema" });
     }
-    ctx.hub?.dispatchPending?.(sid, s.adapterId);
-    return { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: ops.length, remaining: 0 };
+    const batches: any[][] = batchesIn ?? (ops ? [ops] : []);
+    const requester: string = r.value.requester ?? s.requester ?? "";
+    if (!requester && mode === "askeverytime") {
+      throw Object.assign(new Error("access mode askeverytime requires requester "
+        + "(online player name) or session_start(requester)"), { code: "requester_required" });
+    }
+    if (requester) await validateRequesterOnline(ctx, s.adapterId, requester);
+    if (mode === "askeverytime") {
+      // The broker bridge has no in-game chat channel, so a pending plan could never be decided.
+      throw Object.assign(new Error("approval_unsupported: this broker bridge has no in-game chat approval; "
+        + "use the embedded adapter (Paper/Fabric/NeoForge) or set /aibuild access autoapprove|fullaccess"), { code: "approval_unsupported" });
+    }
+    const store = plansOf(ctx);
+    let plan: Plan;
+    try {
+      plan = store.create({
+        sessionId: sid, requester, summary: r.value.summary,
+        opsBatches: batches, actions: actionsIn ?? [], now: planNow(ctx),
+      });
+    } catch (e: any) {
+      throw Object.assign(new Error(e.message), { code: e instanceof PlanError ? e.code : "internal" });
+    }
+    return await executePlan(plan, ctx);
+  }
+  if (name === "plan_status") {
+    const store = plansOf(ctx);
+    const plan = store.get(r.value.plan_id, planNow(ctx));
+    if (!plan) throw Object.assign(new Error(`unknown plan: ${r.value.plan_id}`), { code: "plan_not_found" });
+    return planView(plan, store, planNow(ctx));
   }
   if (name === "compose_zone") {
     let first = 0;

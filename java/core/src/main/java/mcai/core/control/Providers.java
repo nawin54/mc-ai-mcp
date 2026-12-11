@@ -20,6 +20,14 @@ public interface Providers {
         List<String> ids(String kind);
     }
 
+    /** Recent failed ops per session (bounded ring kept by the adapter executor; newest last). */
+    interface Errors {
+        List<RecentError> recent(String sessionId);
+    }
+
+    /** One failed op for get_status; no payload/args data survives into the reply. */
+    record RecentError(long seq, String op, String code, String message) {}
+
     /**
      * Deep block reads backing scan_region/get_block/verify_plan. Implementations
      * must be safe to call from the MCP endpoint thread (platforms marshal to the

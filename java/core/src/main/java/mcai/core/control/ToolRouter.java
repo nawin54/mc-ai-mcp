@@ -61,6 +61,7 @@ public final class ToolRouter {
     private volatile boolean blockStates;
     private volatile boolean registrySearch;
     private volatile Providers.Registry registryProvider = kind -> List.of();
+    private volatile Providers.Errors errorProvider = sid -> List.of();
     private volatile Providers.Deep deepReader;
     private volatile Providers.MapRead mapReader;
     private volatile Providers.Actions actions;
@@ -125,6 +126,11 @@ public final class ToolRouter {
     public void setRegistryProvider(Providers.Registry provider) {
         this.registryProvider = provider == null ? kind -> List.of() : provider;
         this.registrySearch = provider != null;
+    }
+
+    /** Wires recent op failures surfaced by get_status; null restores the empty default. */
+    public void setErrorProvider(Providers.Errors provider) {
+        this.errorProvider = provider == null ? sid -> List.of() : provider;
     }
 
     /** Wires deep block readback; enables read_deep (scan_region/get_block/verify_plan). */
@@ -308,6 +314,14 @@ public final class ToolRouter {
             n.put("name", s.name());
             n.put("adapterId", s.adapterId());
             queue.addObject().put("session_id", s.id()).put("depth", journal.depth(s.id()));
+            List<Providers.RecentError> errors = errorProvider.recent(s.id());
+            if (errors != null && !errors.isEmpty()) {
+                ArrayNode errs = n.putArray("recent_errors");
+                for (Providers.RecentError e : errors.subList(Math.max(0, errors.size() - 3), errors.size())) {
+                    errs.addObject().put("seq", e.seq()).put("op", e.op())
+                        .put("code", e.code()).put("message", e.message());
+                }
+            }
         }
         out.putArray("adapters").addObject().put("adapterId", "embedded").put("online", true);
         return Result.ok(out);

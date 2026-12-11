@@ -1143,6 +1143,9 @@ public final class ToolRouter {
         if (planId.isEmpty() || planId.length() > 64) return Result.err("schema", "plan_id is required");
         PlanRegistry.Plan plan = plans.get(planId, clock.getAsLong());
         if (plan == null) return Result.err("plan_not_found", "unknown plan: " + planId);
+        if (plan.consumeExpiryNotice()) {
+            planAudit("plan audit: expire plan=" + plan.id() + " session=" + plan.sessionId());
+        }
         return Result.ok(planView(plan, clock.getAsLong()));
     }
 

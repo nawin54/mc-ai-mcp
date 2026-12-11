@@ -65,6 +65,7 @@ public final class PlanRegistry {
         private int actionsExecuted;
         private String firstError;
         private long updatedAt;
+        private boolean expiryNotice;
 
         private Plan(String id, String sessionId, String requester, String summary,
                      List<JsonNode> opsBatches, List<ActionCall> actions, int opsTotal,
@@ -115,6 +116,14 @@ public final class PlanRegistry {
             status = Status.EXPIRED;
             remaining = opsTotal - executed;
             updatedAt = now;
+            expiryNotice = true;
+        }
+
+        /** True once after a lazy TTL expiry (audit hook); later calls return false. */
+        public boolean consumeExpiryNotice() {
+            boolean notice = expiryNotice;
+            expiryNotice = false;
+            return notice;
         }
 
         private void markExecuted(int executedOps, int executedActions, long now) {

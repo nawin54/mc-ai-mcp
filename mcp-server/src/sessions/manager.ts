@@ -6,6 +6,8 @@ export type Session = {
   id: string; name: string; adapterId: string; origin: Vec3;
   rotation: 0 | 90 | 180 | 270; extent: { dx: number; dy: number; dz: number };
   fineEdit: boolean; state: "active" | "ended"; createdAt: number; lockExpiresAt: number;
+  /** In-game player that approves askeverytime plans (validated online at session_start). */
+  requester?: string;
 };
 type StartInput = Omit<Session, "id" | "state" | "createdAt" | "lockExpiresAt"> & { now: number };
 

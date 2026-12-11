@@ -67,7 +67,7 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(42, tools.size());
+        assertEquals(44, tools.size());
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;
@@ -77,8 +77,12 @@ class McpHttpEndpointTest {
         boolean hasPlanAdvisory = false;
         boolean hasSubmitPlan = false;
         boolean hasPlanStatus = false;
+        boolean hasGetNbt = false;
+        boolean hasSetNbt = false;
         JsonNode planSchema = null;
         for (JsonNode t : tools) {
+            if ("get_nbt".equals(t.path("name").asText())) hasGetNbt = true;
+            if ("set_nbt".equals(t.path("name").asText())) hasSetNbt = true;
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
                 hasBulk = true;
             }
@@ -111,6 +115,8 @@ class McpHttpEndpointTest {
         assertTrue(hasOptInAction);
         assertTrue(hasSubmitPlan, "submit_plan must be advertised");
         assertTrue(hasPlanStatus, "plan_status must be advertised");
+        assertTrue(hasGetNbt, "get_nbt must be advertised");
+        assertTrue(hasSetNbt, "set_nbt must be advertised");
         assertTrue(hasPlanAdvisory, "plan_layout description must state advisory limits + confirm");
         assertEquals(1024, planSchema.path("properties").path("footprint")
             .path("properties").path("dx").path("maximum").asInt(), "raised hard maxima reach the endpoint schema");

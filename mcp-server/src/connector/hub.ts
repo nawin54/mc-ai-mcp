@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, ActionRequest, ActionResponse, ActionResultMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, ActionRequest, ActionResponse, ActionResultMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, NbtReadResultMsg, NbtTargetInput, NbtWriteResultMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -23,6 +23,8 @@ export type VerifyOutcome = {
 export type FindOutcome = { positions: FindPosition[]; total: number; truncated: boolean };
 export type EntitiesOutcome = { entities: EntityInfo[]; total: number; truncated: boolean };
 export type BiomeOutcome = { biome: string | null; counts: BiomeCount[]; sampled: number };
+export type NbtReadOutcome = { nbt: string; format?: string; bytes?: number; hash?: string; target?: string; path?: string };
+export type NbtWriteOutcome = { target?: string; merge?: boolean; bytes?: number; hash?: string };
 
 type AdapterState = {
   ws: WebSocket;
@@ -50,6 +52,8 @@ export class AdapterHub {
   private pendingEntities = new Map<string, { resolve: (r: EntitiesOutcome) => void; reject: (e: Error) => void }>();
   private pendingBiomes = new Map<string, { resolve: (r: BiomeOutcome) => void; reject: (e: Error) => void }>();
   private pendingActions = new Map<string, { resolve: (r: ActionResponse) => void; reject: (e: Error) => void }>();
+  private pendingNbtReads = new Map<string, { resolve: (r: NbtReadOutcome) => void; reject: (e: Error) => void }>();
+  private pendingNbtWrites = new Map<string, { resolve: (r: NbtWriteOutcome) => void; reject: (e: Error) => void }>();
 
   constructor(private queue: OpQueue, private opts: { adapterTokens: Record<string, string> }) {}
 
@@ -249,6 +253,37 @@ export class AdapterHub {
           code: res.code,
         });
       }
+    }
+    if (msg.kind === "get_nbt_result") {
+      const res = msg as NbtReadResultMsg;
+      const pending = this.pendingNbtReads.get(res.requestId);
+      if (!pending) return;
+      this.pendingNbtReads.delete(res.requestId);
+      if (res.error || !res.result?.nbt) {
+        pending.reject(Object.assign(new Error(res.error ?? "nbt read failed"),
+          { code: res.code ?? "nbt_unsupported" }));
+        return;
+      }
+      pending.resolve({
+        nbt: res.result.nbt,
+        format: res.result.format,
+        bytes: res.result.bytes ?? res.result.nbt.length,
+        hash: res.result.hash,
+        target: res.result.target,
+        path: res.result.path,
+      });
+      return;
+    }
+    if (msg.kind === "set_nbt_result") {
+      const res = msg as NbtWriteResultMsg;
+      const pending = this.pendingNbtWrites.get(res.requestId);
+      if (!pending) return;
+      this.pendingNbtWrites.delete(res.requestId);
+      if (res.error) {
+        pending.reject(Object.assign(new Error(res.error), { code: res.code ?? "nbt_failed" }));
+        return;
+      }
+      pending.resolve(res.result ?? {});
     }
   }
 
@@ -456,6 +491,48 @@ export class AdapterHub {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       this.send(st, { v: 1, kind: "request_action", requestId, action });
+    });
+  }
+
+  requestNbtRead(adapterId: string, sessionId: string, target: NbtTargetInput, path: string,
+                 timeoutMs = 10000): Promise<NbtReadOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<NbtReadOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingNbtReads.delete(requestId);
+        reject(Object.assign(new Error("get_nbt request timed out"), { code: "timeout" }));
+      }, timeoutMs);
+      this.pendingNbtReads.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, {
+        v: 1, kind: "request_get_nbt", sessionId, requestId,
+        target: target.target, uuid: target.uuid, pos: target.pos, path: path || undefined,
+      });
+    });
+  }
+
+  requestNbtWrite(adapterId: string, sessionId: string, target: NbtTargetInput, nbt: string, merge: boolean,
+                  timeoutMs = 10000): Promise<NbtWriteOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<NbtWriteOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingNbtWrites.delete(requestId);
+        reject(Object.assign(new Error("set_nbt request timed out"), { code: "timeout" }));
+      }, timeoutMs);
+      this.pendingNbtWrites.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, {
+        v: 1, kind: "request_set_nbt", sessionId, requestId,
+        target: target.target, uuid: target.uuid, pos: target.pos, nbt, merge,
+      });
     });
   }
 

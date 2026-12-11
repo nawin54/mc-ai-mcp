@@ -86,6 +86,7 @@ public final class ConnectorClient implements AutoCloseable {
     private volatile boolean registrySearch;
     private volatile mcai.core.control.Providers.Actions actionsResponder;
     private volatile boolean actionsEnabled;
+    private volatile mcai.core.control.Providers.Nbt nbtResponder;
     private volatile java.util.function.Consumer<String> actionAudit = line -> { };
 
     /** Adapter capability flags advertised in heartbeats (set once the writer is wired). */
@@ -93,6 +94,26 @@ public final class ConnectorClient implements AutoCloseable {
         this.entityDecor = entityDecor;
         this.blockStates = blockStates;
         this.registrySearch = registrySearch;
+    }
+
+    /** Wires NBT read/write; broker heartbeats then advertise nbt_read/nbt_write. */
+    public void setNbtResponder(mcai.core.control.Providers.Nbt responder) {
+        this.nbtResponder = responder;
+    }
+
+    /** Session lookup for NBT/broker requests that need the extent (embedded mode wires the registry). */
+    public interface SessionLookup {
+        mcai.core.control.SessionRegistry.Session byId(String sessionId);
+    }
+
+    private volatile SessionLookup sessionLookup = id -> {
+        throw new IllegalStateException("session lookup not wired");
+    };
+
+    public void setSessionLookup(SessionLookup lookup) {
+        this.sessionLookup = lookup == null ? id -> {
+            throw new IllegalStateException("session lookup not wired");
+        } : lookup;
     }
 
     /** Wires opt-in live actions; heartbeats advertise `actions` only when enabled. */
@@ -222,6 +243,8 @@ public final class ConnectorClient implements AutoCloseable {
         caps.put("read_map", mapResponder != null);
         caps.put("read_entities", mapResponder != null);
         caps.put("actions", actionsEnabled && actionsResponder != null);
+        caps.put("nbt_read", nbtResponder != null);
+        caps.put("nbt_write", nbtResponder != null);
         send(msg.toString());
     }
 
@@ -452,6 +475,56 @@ public final class ConnectorClient implements AutoCloseable {
                     reply.put("sampled", result.path("sampled").asInt());
                 }
                 send(reply.toString());
+            } else if ("request_get_nbt".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "get_nbt_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.Nbt responder = nbtResponder;
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                    reply.put("code", "nbt_unsupported");
+                } else {
+                    try {
+                        mcai.core.control.NbtOps.Target t = nbtTarget(msg);
+                        mcai.core.control.SessionRegistry.Session s = sessionView(msg.path("session_id").asText());
+                        ObjectNode result = responder.read(t, msg.path("path").asText(""), s);
+                        reply.set("result", result);
+                    } catch (mcai.core.control.NbtOps.NbtError e) {
+                        reply.put("error", e.getMessage());
+                        reply.put("code", e.code());
+                    } catch (RuntimeException e) {
+                        reply.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                        reply.put("code", "nbt_failed");
+                    }
+                }
+                send(reply.toString());
+            } else if ("request_set_nbt".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "set_nbt_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.Nbt responder = nbtResponder;
+                if (responder == null) {
+                    reply.put("error", "unsupported");
+                    reply.put("code", "nbt_unsupported");
+                } else {
+                    try {
+                        mcai.core.control.NbtOps.Target t = nbtTarget(msg);
+                        String snbt = msg.path("nbt").asText("");
+                        mcai.core.control.NbtOps.validate(snbt);
+                        mcai.core.control.SessionRegistry.Session s = sessionView(msg.path("session_id").asText());
+                        ObjectNode result = responder.write(t, snbt, msg.path("merge").asBoolean(true), s);
+                        reply.set("result", result);
+                    } catch (mcai.core.control.NbtOps.NbtError e) {
+                        reply.put("error", e.getMessage());
+                        reply.put("code", e.code());
+                    } catch (RuntimeException e) {
+                        reply.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                        reply.put("code", "nbt_failed");
+                    }
+                }
+                send(reply.toString());
             } else if ("request_action".equals(kind)) {
                 handleAction(msg);
             }
@@ -460,9 +533,22 @@ public final class ConnectorClient implements AutoCloseable {
         }
     }
 
+    /** Broker frame target -> validated NbtOps.Target. */
+    private static mcai.core.control.NbtOps.Target nbtTarget(JsonNode msg) {
+        return mcai.core.control.NbtOps.target(msg);
+    }
+
+    /** Broker frame session_id -> live session (adapter-side extent contract). */
+    private mcai.core.control.SessionRegistry.Session sessionView(String sessionId) {
+        mcai.core.control.SessionRegistry.Session s = sessionLookup.byId(sessionId);
+        if (s == null || !"active".equals(s.state())) {
+            throw new mcai.core.control.NbtOps.NbtError("session_inactive", "session is not active");
+        }
+        return s;
+    }
+
     /** Broker action request: re-gate by config, re-validate typed args, execute, audit. */
-    private void handleAction(JsonNode msg) {
-        long startNanos = System.nanoTime();
+    private void handleAction(JsonNode msg) {        long startNanos = System.nanoTime();
         JsonNode request = msg.path("action");
         String tool = request.path("tool").asText("");
         JsonNode args = request.path("args");

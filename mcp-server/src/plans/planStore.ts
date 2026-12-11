@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 
 export type PlanStatus = "pending" | "approved" | "denied" | "expired" | "executed" | "failed";
 export type PlanAction = { tool: string; args: Record<string, unknown> };
+/** One validated plan NBT write (target + SNBT payload); contents are never echoed. */
+export type PlanNbtWrite = {
+  target: "entity" | "block_entity";
+  uuid?: string;
+  pos?: [number, number, number];
+  nbt: string;
+  merge: boolean;
+};
 export type Plan = {
   id: string;
   sessionId: string;
@@ -9,6 +17,7 @@ export type Plan = {
   summary: string;
   opsBatches: unknown[][];
   actions: PlanAction[];
+  nbtWrites: PlanNbtWrite[];
   status: PlanStatus;
   createdAt: number;
   expiresAt: number;
@@ -16,6 +25,7 @@ export type Plan = {
   executed: number;
   remaining: number;
   actionsExecuted: number;
+  nbtExecuted: number;
   /** Absolute ops index of the first failed op, or -1 for action/other failures. */
   errorIndex: number;
   firstError?: string;
@@ -27,6 +37,7 @@ export const PLAN_LIMITS = {
   maxOpsPerBatch: 256,
   maxBatches: 64,
   maxActions: 16,
+  maxNbtWrites: 16,
   maxSummary: 512,
   ttlMs: 120_000,
 } as const;
@@ -45,7 +56,7 @@ export class PlanStore {
 
   create(input: {
     sessionId: string; requester: string; summary: string;
-    opsBatches: unknown[][]; actions: PlanAction[]; now: number;
+    opsBatches: unknown[][]; actions: PlanAction[]; nbtWrites?: PlanNbtWrite[]; now: number;
   }): Plan {
     let count = 0;
     let pending = false;
@@ -62,9 +73,10 @@ export class PlanStore {
     const opsTotal = input.opsBatches.reduce((n, b) => n + b.length, 0);
     const plan: Plan = {
       id: randomUUID(), sessionId: input.sessionId, requester: input.requester, summary: input.summary,
-      opsBatches: input.opsBatches, actions: input.actions, status: "pending",
+      opsBatches: input.opsBatches, actions: input.actions, nbtWrites: input.nbtWrites ?? [],
+      status: "pending",
       createdAt: input.now, expiresAt: input.now + PLAN_LIMITS.ttlMs, updatedAt: input.now,
-      executed: 0, remaining: opsTotal, actionsExecuted: 0, errorIndex: -1,
+      executed: 0, remaining: opsTotal, actionsExecuted: 0, nbtExecuted: 0, errorIndex: -1,
     };
     this.plans.set(plan.id, plan);
     return plan;
@@ -86,18 +98,21 @@ export class PlanStore {
     p.updatedAt = now;
   }
 
-  executed(p: Plan, executedOps: number, actionsExecuted: number, now: number): void {
+  executed(p: Plan, executedOps: number, nbtExecuted: number, actionsExecuted: number, now: number): void {
     p.status = "executed";
     p.executed = executedOps;
     p.remaining = Math.max(0, this.opsTotal(p) - executedOps);
+    p.nbtExecuted = nbtExecuted;
     p.actionsExecuted = actionsExecuted;
     p.updatedAt = now;
   }
 
-  failed(p: Plan, executedOps: number, actionsExecuted: number, errorIndex: number, error: string, now: number): void {
+  failed(p: Plan, executedOps: number, nbtExecuted: number, actionsExecuted: number,
+         errorIndex: number, error: string, now: number): void {
     p.status = "failed";
     p.executed = executedOps;
     p.remaining = Math.max(0, this.opsTotal(p) - executedOps);
+    p.nbtExecuted = nbtExecuted;
     p.actionsExecuted = actionsExecuted;
     p.errorIndex = errorIndex;
     p.firstError = error.length > 300 ? error.slice(0, 300) : error;

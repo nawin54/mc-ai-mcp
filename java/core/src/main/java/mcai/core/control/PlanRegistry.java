@@ -21,6 +21,7 @@ public final class PlanRegistry {
     public static final int MAX_OPS_PER_BATCH = 256;
     public static final int MAX_BATCHES = 64;
     public static final int MAX_ACTIONS = 16;
+    public static final int MAX_NBT_WRITES = NbtOps.MAX_PLAN_WRITES;
     public static final int MAX_SUMMARY = 512;
     public static final long TTL_MS = 120_000L;
 
@@ -56,6 +57,7 @@ public final class PlanRegistry {
         private final String summary;
         private final List<JsonNode> opsBatches;
         private final List<ActionCall> actions;
+        private final List<NbtOps.Write> nbtWrites;
         private final int opsTotal;
         private final long createdAt;
         private final long expiresAt;
@@ -63,20 +65,22 @@ public final class PlanRegistry {
         private int executed;
         private int remaining;
         private int actionsExecuted;
+        private int nbtExecuted;
         private int errorIndex = -1;
         private String firstError;
         private long updatedAt;
         private boolean expiryNotice;
 
         private Plan(String id, String sessionId, String requester, String summary,
-                     List<JsonNode> opsBatches, List<ActionCall> actions, int opsTotal,
-                     long createdAt, long expiresAt) {
+                     List<JsonNode> opsBatches, List<ActionCall> actions, List<NbtOps.Write> nbtWrites,
+                     int opsTotal, long createdAt, long expiresAt) {
             this.id = id;
             this.sessionId = sessionId;
             this.requester = requester;
             this.summary = summary;
             this.opsBatches = List.copyOf(opsBatches);
             this.actions = List.copyOf(actions);
+            this.nbtWrites = List.copyOf(nbtWrites);
             this.opsTotal = opsTotal;
             this.createdAt = createdAt;
             this.expiresAt = expiresAt;
@@ -90,9 +94,11 @@ public final class PlanRegistry {
         public String summary() { return summary; }
         public List<JsonNode> opsBatches() { return opsBatches; }
         public List<ActionCall> actions() { return actions; }
+        public List<NbtOps.Write> nbtWrites() { return nbtWrites; }
         public int opsTotal() { return opsTotal; }
         public int batches() { return opsBatches.size(); }
         public int actionsTotal() { return actions.size(); }
+        public int nbtTotal() { return nbtWrites.size(); }
         public long createdAt() { return createdAt; }
         public long expiresAt() { return expiresAt; }
         public long updatedAt() { return updatedAt; }
@@ -100,6 +106,7 @@ public final class PlanRegistry {
         public int executed() { return executed; }
         public int remaining() { return remaining; }
         public int actionsExecuted() { return actionsExecuted; }
+        public int nbtExecuted() { return nbtExecuted; }
         /** Absolute ops index of the first failed op, or -1 (actions/other failures). */
         public int errorIndex() { return errorIndex; }
         public String firstError() { return firstError; }
@@ -129,18 +136,21 @@ public final class PlanRegistry {
             return notice;
         }
 
-        private void markExecuted(int executedOps, int executedActions, long now) {
+        private void markExecuted(int executedOps, int nbtDone, int executedActions, long now) {
             status = Status.EXECUTED;
             executed = executedOps;
             remaining = opsTotal - executedOps;
+            nbtExecuted = nbtDone;
             actionsExecuted = executedActions;
             updatedAt = now;
         }
 
-        private void markFailed(int executedOps, int executedActions, int failedIndex, String error, long now) {
+        private void markFailed(int executedOps, int nbtDone, int executedActions, int failedIndex,
+                                String error, long now) {
             status = Status.FAILED;
             executed = executedOps;
             remaining = opsTotal - executedOps;
+            nbtExecuted = nbtDone;
             actionsExecuted = executedActions;
             errorIndex = failedIndex;
             firstError = error;
@@ -152,7 +162,8 @@ public final class PlanRegistry {
 
     /** Creates a pending plan after enforcing the per-session pending/total limits. */
     public synchronized Plan create(String sessionId, String requester, String summary,
-                                    List<JsonNode> opsBatches, List<ActionCall> actions, long now) {
+                                    List<JsonNode> opsBatches, List<ActionCall> actions,
+                                    List<NbtOps.Write> nbtWrites, long now) {
         int count = 0;
         boolean pending = false;
         for (Plan p : plans.values()) {
@@ -170,7 +181,7 @@ public final class PlanRegistry {
         int opsTotal = 0;
         for (JsonNode batch : opsBatches) opsTotal += batch.size();
         Plan p = new Plan(UUID.randomUUID().toString(), sessionId, requester == null ? "" : requester,
-            summary, opsBatches, actions, opsTotal, now, now + TTL_MS);
+            summary, opsBatches, actions, nbtWrites, opsTotal, now, now + TTL_MS);
         plans.put(p.id(), p);
         return p;
     }
@@ -208,13 +219,13 @@ public final class PlanRegistry {
         p.markDenied(now);
     }
 
-    public synchronized void executed(Plan p, int executedOps, int executedActions, long now) {
-        p.markExecuted(executedOps, executedActions, now);
+    public synchronized void executed(Plan p, int executedOps, int nbtDone, int executedActions, long now) {
+        p.markExecuted(executedOps, nbtDone, executedActions, now);
     }
 
-    public synchronized void failed(Plan p, int executedOps, int executedActions, int failedIndex,
+    public synchronized void failed(Plan p, int executedOps, int nbtDone, int executedActions, int failedIndex,
                                     String error, long now) {
-        p.markFailed(executedOps, executedActions, failedIndex, error, now);
+        p.markFailed(executedOps, nbtDone, executedActions, failedIndex, error, now);
     }
 
     /** True when an online-plan requester still has a pending plan (used by command gating). */

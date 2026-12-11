@@ -89,6 +89,7 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
       fineEditMaxCalls: cfg.limits?.fineEditMaxCalls ?? 512,
       bulkOpsPerCall: cfg.limits?.bulkOpsPerCall ?? 262144,
       deniedBlocks: new Set(cfg.deniedBlocks ?? DEFAULT_DENIED_BLOCKS),
+      accessMode: cfg.accessMode ?? "fullaccess",
     },
     hub,
   };

@@ -1200,4 +1200,60 @@ class ToolRouterTest {
         assertEquals("denied_block", out.path("code").asText());
         assertEquals(1, out.path("remaining").asInt());
     }
+
+    @Test
+    void accessModeDefaultsToFullAccessSoDirectCallsWork() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        assertEquals(mcai.core.AccessMode.FULL_ACCESS, h.router.getAccessMode());
+        String sid = h.start("access-default", 0);
+        h.ok("set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0],\"block\":\"minecraft:stone\"}");
+        h.ok("fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,1],\"max\":[1,64,1]},"
+            + "\"block\":\"minecraft:stone\"}");
+        h.router.drain(sid);
+        assertEquals(2, h.applied.get());
+    }
+
+    @Test
+    void nonFullAccessModesReturnNeedsPlanForMutatingTools() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("access-gate", 0);
+        h.router.setAccessMode(mcai.core.AccessMode.ASK_EVERY_TIME);
+
+        for (String[] call : new String[][] {
+            {"set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0],\"block\":\"minecraft:stone\"}"},
+            {"fill_box", "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"block\":\"minecraft:stone\"}"},
+            {"wall_run", "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[3,64,0],\"axis\":\"x\",\"height\":3,\"material\":\"minecraft:stone\"}"},
+            {"apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":[{\"op\":\"set_block\",\"pos\":[0,64,0],\"block\":\"minecraft:stone\"}]}"},
+            {"spawn_armor_stand", "{\"session_id\":\"" + sid + "\",\"pos\":[0,64,0]}"},
+            {"summon_mob", "{\"session_id\":\"" + sid + "\",\"type\":\"minecraft:pig\",\"pos\":[0,64,0]}"},
+            {"teleport_player", "{\"player\":\"Alice\",\"pos\":[0,64,0]}"},
+            {"save_template", "{\"session_id\":\"" + sid + "\",\"name\":\"hut\",\"region\":{\"min\":[0,64,0],\"max\":[2,66,2]}}"},
+            {"compose_zone", "{\"session_id\":\"" + sid + "\",\"placements\":[{\"template\":\"hut-8x8\",\"anchor\":[0,64,0]}]}"},
+        }) {
+            ToolRouter.Result r = h.err(call[0], call[1]);
+            assertFalse(r.ok(), call[0] + " must be gated");
+            assertEquals("needs_plan", r.code(), call[0]);
+            assertTrue(r.error().contains("askeverytime"), call[0]);
+        }
+        assertEquals(0, h.applied.get(), "gated calls must not execute");
+        assertEquals(0, h.journal.depth(sid));
+
+        assertTrue(h.err("plan_layout", "{\"origin\":[0,64,0],\"footprint\":{\"dx\":8,\"dz\":8},\"floors\":2,"
+            + "\"floor_height\":4,\"materials\":{\"wall\":\"minecraft:stone\",\"floor\":\"minecraft:oak_planks\"},"
+            + "\"corridor_width\":2,\"room\":{\"dx\":3,\"dz\":3}}").ok(),
+            "dry-run plan_layout stays read-only");
+        assertEquals("needs_plan", h.err("plan_layout", "{\"origin\":[0,64,0],\"footprint\":{\"dx\":8,\"dz\":8},"
+            + "\"floors\":2,\"floor_height\":4,\"materials\":{\"wall\":\"minecraft:stone\",\"floor\":\"minecraft:oak_planks\"},"
+            + "\"corridor_width\":2,\"room\":{\"dx\":3,\"dz\":3},\"apply\":true,\"session_id\":\"" + sid + "\"}").code(),
+            "apply=true is a direct mutation and needs a plan");
+
+        h.router.setAccessMode(mcai.core.AccessMode.AUTO_APPROVE);
+        assertEquals("needs_plan", h.err("set_block",
+            "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],\"block\":\"minecraft:stone\"}").code());
+
+        h.router.setAccessMode(mcai.core.AccessMode.FULL_ACCESS);
+        h.ok("set_block", "{\"session_id\":\"" + sid + "\",\"pos\":[2,64,2],\"block\":\"minecraft:stone\"}");
+        h.router.drain(sid);
+        assertEquals(1, h.applied.get(), "switching back to fullaccess restores direct calls");
+    }
 }

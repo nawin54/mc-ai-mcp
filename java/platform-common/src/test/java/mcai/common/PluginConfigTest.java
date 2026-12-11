@@ -99,4 +99,41 @@ class PluginConfigTest {
         assertTrue(PluginConfig.load(Map.of(), p).deniedBlocks().isEmpty());
         assertTrue(PluginConfig.load(Map.of("MC_AI_DENIED_BLOCKS", " "), file()).deniedBlocks().isEmpty());
     }
+
+    @Test
+    void accessModeDefaultsToFullAccessDuringDevelopment() {
+        PluginConfig.Values v = PluginConfig.load(Map.of(), file());
+        assertEquals(mcai.core.AccessMode.FULL_ACCESS, v.accessMode());
+        assertEquals("default", v.accessModeSource());
+    }
+
+    @Test
+    void accessModeFromFileIsCaseInsensitive() {
+        Properties p = file();
+        p.setProperty("access-mode", "AskEveryTime");
+        PluginConfig.Values v = PluginConfig.load(Map.of(), p);
+        assertEquals(mcai.core.AccessMode.ASK_EVERY_TIME, v.accessMode());
+        assertEquals("file", v.accessModeSource());
+    }
+
+    @Test
+    void accessModeEnvWinsOverFile() {
+        Properties p = file();
+        p.setProperty("access-mode", "askeverytime");
+        PluginConfig.Values v = PluginConfig.load(Map.of("MC_AI_ACCESS", "AUTOAPPROVE"), p);
+        assertEquals(mcai.core.AccessMode.AUTO_APPROVE, v.accessMode());
+        assertEquals("env", v.accessModeSource());
+    }
+
+    @Test
+    void unknownAccessModeFallsBackToDevelopmentDefault() {
+        Properties p = file();
+        p.setProperty("access-mode", "chaos");
+        PluginConfig.Values fromFile = PluginConfig.load(Map.of(), p);
+        assertEquals(mcai.core.AccessMode.FULL_ACCESS, fromFile.accessMode());
+        assertEquals("default", fromFile.accessModeSource());
+        PluginConfig.Values fromEnv = PluginConfig.load(Map.of("MC_AI_ACCESS", "chaos"), file());
+        assertEquals(mcai.core.AccessMode.FULL_ACCESS, fromEnv.accessMode());
+        assertEquals("default", fromEnv.accessModeSource());
+    }
 }

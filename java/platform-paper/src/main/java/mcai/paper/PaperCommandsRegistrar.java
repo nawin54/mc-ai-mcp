@@ -20,6 +20,11 @@ public final class PaperCommandsRegistrar {
         return b.buildFuture();
     };
 
+    private static final SuggestionProvider<CommandSourceStack> ACCESS_MODES = (ctx, b) -> {
+        for (String m : List.of("askeverytime", "autoapprove", "fullaccess")) b.suggest(m);
+        return b.buildFuture();
+    };
+
     private static final SuggestionProvider<CommandSourceStack> AI_KEYS = (ctx, b) -> {
         for (String k : List.of("mode", "base_url", "api_key", "model", "effort", "vision", "approval")) b.suggest(k);
         return b.buildFuture();
@@ -44,6 +49,12 @@ public final class PaperCommandsRegistrar {
                     .then(leaf(plugin, "status"))
                     .then(leaf(plugin, "version"))
                     .then(leaf(plugin, "test"))
+                    .then(Commands.literal("access")
+                        .executes(ctx -> run(plugin, ctx, new String[] { "access" }))
+                        .then(Commands.argument("mode", StringArgumentType.word())
+                            .suggests(ACCESS_MODES)
+                            .executes(ctx -> run(plugin, ctx,
+                                new String[] { "access", StringArgumentType.getString(ctx, "mode") }))))
                     .then(leaf(plugin, "queue"))
                     .then(leaf(plugin, "session"))
                     .then(leaf(plugin, "undo"))

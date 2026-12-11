@@ -99,6 +99,7 @@ public final class NeoForgeMod {
             this::heightmapNow,
             System::currentTimeMillis, config.fineEditMaxCalls(), ToolRouter.DEFAULT_BULK_CALL_CAP);
         router.setDeniedBlocks(config.deniedBlocks());
+        router.setAccessMode(config.accessMode());
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
@@ -388,12 +389,51 @@ public final class NeoForgeMod {
     public void reloadAdapterConfig() {
         config = loadConfig();
         if (executor != null) executor.setDeniedBlocks(config.deniedBlocks());
-        if (router != null) router.setDeniedBlocks(config.deniedBlocks());
+        if (router != null) {
+            router.setDeniedBlocks(config.deniedBlocks());
+            router.setAccessMode(config.accessMode());
+        }
         LOG.info("adapter config reloaded (restart server to reconnect with new values)");
     }
 
     public java.util.Set<String> deniedBlocks() {
         return config == null ? mcai.core.DeniedBlocks.DEFAULT : config.deniedBlocks();
+    }
+
+    public mcai.core.AccessMode accessMode() {
+        return config == null ? mcai.core.AccessMode.DEVELOPMENT_DEFAULT : config.accessMode();
+    }
+
+    public String accessModeSource() {
+        return config == null ? "default" : config.accessModeSource();
+    }
+
+    /** Persists access-mode, applies it live, and logs one audit line; returns the chat line. */
+    public String saveAccessMode(mcai.core.AccessMode mode, String actor) {
+        mcai.core.AccessMode old = router != null ? router.getAccessMode() : accessMode();
+        try {
+            Path dir = baseDir();
+            Files.createDirectories(dir);
+            Path file = dir.resolve("config.properties");
+            Properties props = new Properties();
+            if (Files.exists(file)) {
+                try (InputStream in = Files.newInputStream(file)) {
+                    props.load(in);
+                }
+            }
+            props.setProperty(mcai.core.AccessMode.CONFIG_KEY, mode.id());
+            try (var out = Files.newOutputStream(file)) {
+                props.store(out, "mc-ai-mcp config (PRIVATE - may contain direct-AI api_key)");
+            }
+            reloadAdapterConfig();
+            mcai.core.AccessMode effective = accessMode();
+            LOG.info("access mode {} -> {} by {}", old.id(), effective.id(), actor);
+            String line = "mc-ai-mcp: access mode = " + effective.id() + " (source: " + accessModeSource() + ")";
+            if (effective != mode) line += " - MC_AI_ACCESS overrides config.properties";
+            return line;
+        } catch (IOException e) {
+            return "mc-ai-mcp: failed to write config: " + e.getMessage();
+        }
     }
 
     /** Persists denied-blocks and applies it live; returns null on success, else a chat line. */

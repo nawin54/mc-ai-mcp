@@ -43,6 +43,16 @@ public final class NeoForgeCommands {
                     .then(argument("flavor", StringArgumentType.word())
                         .executes(ctx -> configJson(ctx, StringArgumentType.getString(ctx, "flavor"))))))
             .then(literal("test").executes(this::testEndpoint))
+            .then(literal("access")
+                .executes(ctx -> access(ctx, null))
+                .then(argument("mode", StringArgumentType.word())
+                    .suggests((c2, b) -> {
+                        b.suggest("askeverytime");
+                        b.suggest("autoapprove");
+                        b.suggest("fullaccess");
+                        return b.buildFuture();
+                    })
+                    .executes(ctx -> access(ctx, StringArgumentType.getString(ctx, "mode")))))
             .then(literal("ai")
                 .then(argument("key", StringArgumentType.word())
                     .then(argument("value", StringArgumentType.greedyString())
@@ -152,6 +162,19 @@ public final class NeoForgeCommands {
             reply(ctx, "mc-ai-mcp: direct mode enabled; set base_url, api_key, model, then /aibuild build \"...\"");
         }
         return 1;
+    }
+
+    /** /aibuild access [mode] - op-only policy switch; no arg prints mode + source. */
+    private int access(CommandContext<CommandSourceStack> ctx, String raw) {
+        if (raw == null) {
+            return reply(ctx, "mc-ai-mcp: access mode = " + mod.accessMode().id()
+                + " (source: " + mod.accessModeSource() + ")");
+        }
+        mcai.core.AccessMode mode = mcai.core.AccessMode.parse(raw);
+        if (mode == null) {
+            return reply(ctx, "mc-ai-mcp: access mode must be askeverytime, autoapprove or fullaccess");
+        }
+        return reply(ctx, mod.saveAccessMode(mode, ctx.getSource().getTextName()));
     }
 
     private int testEndpoint(CommandContext<CommandSourceStack> ctx) {

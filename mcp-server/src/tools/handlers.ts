@@ -68,6 +68,24 @@ const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
 const VERIFY_MAX_CELLS = 262_144;
 const ACTION_TOOLS = new Set<string>(ACTION_TOOL_NAMES);
 
+/** Direct-call tools that need an approved plan outside fullaccess (parity with ToolRouter). */
+const ACCESS_GATED_TOOLS = new Set<string>([
+  "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
+  "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
+  "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
+  ...ACTION_TOOL_NAMES,
+]);
+
+/** Access policy gate; runs before validation/side effects, like the Java router. */
+function accessGate(name: string, raw: any, ctx: Ctx): void {
+  const mode = ctx.config.accessMode ?? "fullaccess";
+  if (mode === "fullaccess") return;
+  const gated = ACCESS_GATED_TOOLS.has(name) || (name === "plan_layout" && raw?.apply === true);
+  if (!gated) return;
+  throw Object.assign(new Error(`access mode ${mode} requires an approved plan for ${name}; `
+    + "set /aibuild access fullaccess to allow direct calls"), { code: "needs_plan" });
+}
+
 /** Compact, secret-free audit summary of typed action args. */
 export function summarizeAction(name: string, v: any): string {
   switch (name) {
@@ -160,6 +178,7 @@ function sugarPayloads(name: string, value: any): any[] {
 }
 
 export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
+  accessGate(name, raw, ctx);
   const r = validateCall(name, raw, ctx);
   if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
   if (ACTION_TOOLS.has(name)) {

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_DENIED_BLOCKS, loadConfig, parseDeniedBlocks } from "./config.js";
+import {
+  DEFAULT_DENIED_BLOCKS, DEVELOPMENT_DEFAULT_ACCESS_MODE, loadConfig, parseAccessMode, parseDeniedBlocks,
+} from "./config.js";
 
 const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv =>
   ({ MCP_AUTH_TOKENS: "tok", ...extra }) as NodeJS.ProcessEnv;
@@ -18,5 +20,24 @@ describe("config denied blocks", () => {
   it("an explicitly empty value disables the list", () => {
     expect(loadConfig(env({ MCP_DENIED_BLOCKS: "" })).deniedBlocks).toEqual([]);
     expect(loadConfig(env({ MCP_DENIED_BLOCKS: " , " })).deniedBlocks).toEqual([]);
+  });
+});
+
+describe("config access mode", () => {
+  it("defaults to fullaccess during development", () => {
+    expect(DEVELOPMENT_DEFAULT_ACCESS_MODE).toBe("fullaccess");
+    expect(loadConfig(env()).accessMode).toBe("fullaccess");
+  });
+
+  it("parses MC_AI_ACCESS case-insensitively with trim", () => {
+    expect(loadConfig(env({ MC_AI_ACCESS: "AskEveryTime" })).accessMode).toBe("askeverytime");
+    expect(loadConfig(env({ MC_AI_ACCESS: " autoapprove " })).accessMode).toBe("autoapprove");
+    expect(loadConfig(env({ MC_AI_ACCESS: "FULLACCESS" })).accessMode).toBe("fullaccess");
+  });
+
+  it("unknown values fall back to the development default", () => {
+    expect(parseAccessMode("chaos")).toBeNull();
+    expect(parseAccessMode(undefined)).toBeNull();
+    expect(loadConfig(env({ MC_AI_ACCESS: "chaos" })).accessMode).toBe("fullaccess");
   });
 });

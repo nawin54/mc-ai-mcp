@@ -167,4 +167,10 @@ describe("tool contracts", () => {
       expect(typeof (t.input as any).parse).toBe("function");
     }
   });
+  it("mutating tools mention the access-mode gate", () => {
+    for (const name of ["set_block", "fill_box", "apply_ops", "plan_layout", "teleport_player"]) {
+      expect(getTool(name).description).toContain("access-mode=fullaccess");
+    }
+    expect(getTool("get_status").description).not.toContain("access-mode=fullaccess");
+  });
 });

@@ -1,5 +1,19 @@
 export const DEFAULT_DENIED_BLOCKS = ["minecraft:bedrock", "minecraft:barrier", "minecraft:command_block"];
 
+export type AccessMode = "askeverytime" | "autoapprove" | "fullaccess";
+
+/** Development default keeps v0.14.x direct-call behavior; T-103 flips the release default. */
+export const DEVELOPMENT_DEFAULT_ACCESS_MODE: AccessMode = "fullaccess";
+
+export const ACCESS_MODES: readonly AccessMode[] = ["askeverytime", "autoapprove", "fullaccess"];
+
+/** Case-insensitive; null for null/unknown values (parity with mcai.core.AccessMode.parse). */
+export function parseAccessMode(raw: string | undefined): AccessMode | null {
+  if (raw === undefined) return null;
+  const v = raw.trim().toLowerCase();
+  return (ACCESS_MODES as readonly string[]).includes(v) ? (v as AccessMode) : null;
+}
+
 export type ServerConfig = {
   mcpHost?: string;
   mcpPort: number;
@@ -8,6 +22,8 @@ export type ServerConfig = {
   dbPath: string;
   /** Comma env MCP_DENIED_BLOCKS; omitted -> DEFAULT_DENIED_BLOCKS. */
   deniedBlocks?: string[];
+  /** Env MC_AI_ACCESS; omitted or unknown -> DEVELOPMENT_DEFAULT_ACCESS_MODE. */
+  accessMode?: AccessMode;
   limits?: { fineEditMaxCalls?: number; bulkOpsPerCall?: number };
 };
 
@@ -35,5 +51,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     adapterTokens,
     dbPath: env.MCP_DB_PATH || ":memory:",
     deniedBlocks: parseDeniedBlocks(env.MCP_DENIED_BLOCKS),
+    accessMode: parseAccessMode(env.MC_AI_ACCESS) ?? DEVELOPMENT_DEFAULT_ACCESS_MODE,
   };
 }

@@ -3,10 +3,10 @@ import { SessionManager } from "../sessions/manager.js";
 import { OpQueue } from "../queue/opQueue.js";
 import { handleTool } from "./handlers.js";
 
-const setup = () => {
+const setup = (accessMode: "askeverytime" | "autoapprove" | "fullaccess" = "fullaccess") => {
   const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
   const queue = new OpQueue(":memory:");
-  return { sessions, queue, ctx: { sessions, queue, now: 0, config: { fineEditMaxCalls: 3, bulkOpsPerCall: 100000 } } };
+  return { sessions, queue, ctx: { sessions, queue, now: 0, config: { fineEditMaxCalls: 3, bulkOpsPerCall: 100000, accessMode } } };
 };
 
 describe("handlers", () => {
@@ -644,5 +644,63 @@ describe("handlers", () => {
     const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
     await expect(handleTool("apply_ops", { session_id: s.id, ops: [{ op: "teleport_player", player: "Steve", pos: [0, 64, 0] }] }, ctx))
       .rejects.toMatchObject({ code: "schema" });
+  });
+
+  it("non-fullaccess modes return needs_plan for direct build, entity and action calls", async () => {
+    const { ctx, sessions, queue } = setup("askeverytime");
+    const s = sessions.start({ name: "gate", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const gated: Array<[string, any]> = [
+      ["set_block", { session_id: s.id, pos: [0,64,0], block: "minecraft:stone" }],
+      ["fill_box", { session_id: s.id, box: { min: [0,64,0], max: [1,64,1] }, block: "minecraft:stone" }],
+      ["wall_run", { session_id: s.id, from: [0,64,0], to: [3,64,0], axis: "x", height: 3, material: "minecraft:stone" }],
+      ["apply_ops", { session_id: s.id, ops: [{ op: "set_block", pos: [0,64,0], block: "minecraft:stone" }] }],
+      ["spawn_armor_stand", { session_id: s.id, pos: [0,64,0] }],
+      ["summon_mob", { session_id: s.id, type: "minecraft:pig", pos: [0,64,0] }],
+      ["save_template", { session_id: s.id, name: "hut", region: { min: [0,64,0], max: [2,66,2] } }],
+      ["compose_zone", { session_id: s.id, placements: [{ template: "hut-8x8", anchor: [0,64,0] }] }],
+      ["teleport_player", { player: "Alice", pos: [0,64,0] }],
+      ["send_message", { player: "Alice", message: "hi" }],
+    ];
+    for (const [tool, args] of gated) {
+      await expect(handleTool(tool, args, ctx)).rejects.toMatchObject({ code: "needs_plan" });
+    }
+    expect(queue.depth(s.id)).toBe(0);
+    ctx.config.accessMode = "autoapprove";
+    await expect(handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [1,64,1] }, block: "minecraft:stone" }, ctx))
+      .rejects.toMatchObject({ code: "needs_plan" });
+  });
+
+  it("plan_layout dry run stays allowed; apply=true needs a plan", async () => {
+    const { ctx, sessions } = setup("askeverytime");
+    const s = sessions.start({ name: "plan", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 64, dy: 32, dz: 32 }, fineEdit: false, now: 0 });
+    const base = {
+      origin: [0,64,0], footprint: { dx: 16, dz: 10 }, floors: 2, floor_height: 4,
+      materials: { wall: "minecraft:stone", floor: "minecraft:oak_planks" }, corridor_width: 2, room: { dx: 4, dz: 3 },
+    };
+    const plan: any = await handleTool("plan_layout", base, ctx);
+    expect(plan.ok).toBe(true);
+    await expect(handleTool("plan_layout", { ...base, apply: true, session_id: s.id }, ctx))
+      .rejects.toMatchObject({ code: "needs_plan" });
+  });
+
+  it("fullaccess keeps today's direct-call behavior and deny-list", async () => {
+    const { ctx, sessions, queue } = setup("fullaccess");
+    const s = sessions.start({ name: "full", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const r: any = await handleTool("fill_box", { session_id: s.id, box: { min: [0,64,0], max: [1,64,1] }, block: "minecraft:stone" }, ctx);
+    expect(r.ticket_id).toBe(`${s.id}:1`);
+    expect(queue.depth(s.id)).toBe(1);
+    await expect(handleTool("set_block", { session_id: s.id, pos: [2,64,2], block: "minecraft:command_block" }, ctx))
+      .rejects.toMatchObject({ code: "denied_block" });
+  });
+
+  it("a gated set_block does not consume the fine-edit quota", async () => {
+    const { ctx, sessions } = setup("askeverytime");
+    const s = sessions.start({ name: "quota", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    ctx.config.fineEditMaxCalls = 1;
+    await expect(handleTool("set_block", { session_id: s.id, pos: [0,64,0], block: "minecraft:stone" }, ctx))
+      .rejects.toMatchObject({ code: "needs_plan" });
+    ctx.config.accessMode = "fullaccess";
+    const r: any = await handleTool("set_block", { session_id: s.id, pos: [0,64,0], block: "minecraft:stone" }, ctx);
+    expect(r.seq).toBe(1);
   });
 });

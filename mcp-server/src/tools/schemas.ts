@@ -213,6 +213,20 @@ TOOLS.push({ name: "build_guide", mutating: false,
   description: `READ-ONLY CHECKLIST, no session_id, no LLM. Curated aesthetics playbook for builds covering ${BUILD_GUIDE_TOPICS.join("|")}: silhouette and scale, palette discipline, lighting spacing, proportions, the detailing pass and the canonical build loop (plan_layout dry run -> apply_ops -> verify_plan -> detail -> polish). Omit topic to return every topic. Unknown topic returns code invalid_topic listing valid topics.`,
   input: z.object({ topic: z.string().min(1).max(32).optional() }) });
 
+/** Direct calls are allowed only in access-mode=fullaccess; other modes return needs_plan. */
+const ACCESS_NOTE = " Direct calls require access-mode=fullaccess; askeverytime|autoapprove return"
+  + " code needs_plan until an approved plan runs (plan flow lands in v0.15.0 T-100).";
+const ACCESS_GATED_DESCRIPTIONS = new Set([
+  "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
+  "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
+  "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
+  "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
+  "plan_layout",
+]);
+for (const tool of TOOLS) {
+  if (ACCESS_GATED_DESCRIPTIONS.has(tool.name)) tool.description += ACCESS_NOTE;
+}
+
 export function getTool(name: string): ToolDef {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) throw new Error(`unknown tool: ${name}`);

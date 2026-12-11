@@ -6,11 +6,11 @@
 หรือ MCP host ใด ๆ) เรียก **40 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.14.1** — plugin jar หลักของตระกูล Paper + legacy
+รุ่นที่เผยแพร่ล่าสุด: **v0.15.0** — plugin jar หลักของตระกูล Paper + legacy
 1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
 ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
-offline) — v0.14.1 เป็นรุ่นแก้บั๊กด้านความทนทานต่อจาก `plan_layout` แบบ
+offline) — v0.15.0 เป็นรุ่นแก้บั๊กด้านความทนทานต่อจาก `plan_layout` แบบ
 advisory ของ v0.14.0: ตรวจ envelope ก่อนคำนวณ, รายงาน `blocks_estimate`
 แบบ analytic พร้อม `ops_batches` (ไม่เกิน 256 ops ต่อชุด) ที่ `apply`
 ทำงานทีละชุด, `summon_mob` ค้นหา entity id ได้ทนทานขึ้น และ `wall_run`
@@ -22,14 +22,14 @@ advisory ของ v0.14.0: ตรวจ envelope ก่อนคำนวณ, �
 บังคับที่ router, executor และ pack ของ Bedrock) และ **plan preview +
 Accept/Cancel** สำหรับ direct-AI (auto-cancel 60 วินาที); `apply_ops`,
 sugar ops และ `search_registry` ของ v0.12.1 ยังอยู่ — ไฟล์ทุกตัวใส่ `v` หน้า
-version (`mc-ai-mcp-<loader>-<mc>-v0.14.1.jar`)
+version (`mc-ai-mcp-<loader>-<mc>-v0.15.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.14.1.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.15.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -54,9 +54,9 @@ script ของ Bedrock เปิดพอร์ตเองไม่ได้
 
 MCP server และชุด tool เหมือนกัน เปลี่ยนแค่นามสกุล jar ของ adapter
 
-1. เลือกไฟล์ตามรุ่นเกม: `mc-ai-mcp-fabric-1.21.1-v0.14.1.jar` (Loader 0.16+, ต้องมี
-   Fabric API) หรือ `mc-ai-mcp-fabric-26.X-v0.14.1.jar` (Loader 0.20+, ไม่ต้องใช้ Fabric
-   API); `mc-ai-mcp-neoforge-1.21.1-v0.14.1.jar` หรือ `mc-ai-mcp-neoforge-26.X-v0.14.1.jar`
+1. เลือกไฟล์ตามรุ่นเกม: `mc-ai-mcp-fabric-1.21.1-v0.15.0.jar` (Loader 0.16+, ต้องมี
+   Fabric API) หรือ `mc-ai-mcp-fabric-26.X-v0.15.0.jar` (Loader 0.20+, ไม่ต้องใช้ Fabric
+   API); `mc-ai-mcp-neoforge-1.21.1-v0.15.0.jar` หรือ `mc-ai-mcp-neoforge-26.X-v0.15.0.jar`
    ใส่ใน `mods/`
 2. เริ่มเซิร์ฟเวอร์หนึ่งครั้งเพื่อสร้าง `config/mc-ai-mcp/config.properties`
    ตั้ง `embedded-mcp=true` (เพิ่ม `embedded-host=0.0.0.0` หากแอป AI อยู่อีกเครื่อง)

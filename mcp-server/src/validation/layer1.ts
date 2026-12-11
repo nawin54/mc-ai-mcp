@@ -12,7 +12,7 @@ export type Limits = {
   bulkOpsPerCall: number;
   /** Adapter deny-list snapshot; omitted -> the default three blocked ids. */
   deniedBlocks?: ReadonlySet<string>;
-  /** Direct-call policy; omitted -> fullaccess (development default). */
+  /** Direct-call policy; omitted -> release default (askeverytime since v0.15.0). */
   accessMode?: "askeverytime" | "autoapprove" | "fullaccess";
 };
 export type AdapterHubLike = {

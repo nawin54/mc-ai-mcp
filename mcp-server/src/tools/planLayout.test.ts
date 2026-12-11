@@ -228,7 +228,7 @@ describe("plan_layout handler", () => {
   const setup = () => {
     const sessions = new SessionManager({ maxExtent: { dx: 256, dy: 128, dz: 256 }, lockTtlMs: 60000 });
     const queue = new OpQueue(":memory:");
-    return { sessions, queue, ctx: { sessions, queue, now: 0, config: { fineEditMaxCalls: 3, bulkOpsPerCall: 262144 } } };
+    return { sessions, queue, ctx: { sessions, queue, now: 0, config: { fineEditMaxCalls: 3, bulkOpsPerCall: 262144, accessMode: "fullaccess" } } };
   };
 
   it("dry run needs no session and journals nothing", async () => {

@@ -6,6 +6,7 @@ import { renderHeightPng } from "./png.js";
 import { compileSugar, compileWallRuns } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
 import { logActionAudit } from "../timing.js";
+import { DEVELOPMENT_DEFAULT_ACCESS_MODE } from "../config.js";
 import { PlanError, PlanStore, type Plan } from "../plans/planStore.js";
 import { allowlistViolation, deniedKeyViolation, nbtBytes, nbtHash, summarizeNbtWrite, validateNbt }
   from "./nbt.js";
@@ -145,7 +146,7 @@ const ACCESS_GATED_TOOLS = new Set<string>([
 
 /** Access policy gate; runs before validation/side effects, like the Java router. */
 function accessGate(name: string, raw: any, ctx: Ctx): void {
-  const mode = ctx.config.accessMode ?? "fullaccess";
+  const mode = ctx.config.accessMode ?? DEVELOPMENT_DEFAULT_ACCESS_MODE;
   if (mode === "fullaccess") return;
   const gated = ACCESS_GATED_TOOLS.has(name) || (name === "plan_layout" && raw?.apply === true);
   if (!gated) return;
@@ -376,7 +377,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (name === "session_start") {
     const adapterId = (raw as any).adapter_id ?? "paper-1";
     const requester: string | undefined = r.value.requester;
-    const mode = ctx.config.accessMode ?? "fullaccess";
+    const mode = ctx.config.accessMode ?? DEVELOPMENT_DEFAULT_ACCESS_MODE;
     if (requester) {
       await validateRequesterOnline(ctx, adapterId, requester);
     } else if (mode === "askeverytime") {
@@ -572,7 +573,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (name === "submit_plan") {
     const sid: string = r.value.session_id;
     const s = ctx.sessions.get(sid);
-    const mode = ctx.config.accessMode ?? "fullaccess";
+    const mode = ctx.config.accessMode ?? DEVELOPMENT_DEFAULT_ACCESS_MODE;
     const ops: any[] | undefined = r.value.ops;
     const batchesIn: any[][] | undefined = r.value.ops_batches;
     const actionsIn: Array<{ tool: string; args: Record<string, unknown> }> | undefined = r.value.actions;

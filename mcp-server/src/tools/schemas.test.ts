@@ -104,11 +104,11 @@ describe("tool contracts", () => {
     expect((guide.input as any).safeParse({ topic: 7 }).success).toBe(false);
     expect((guide.input as any).safeParse({ topic: "x".repeat(33) }).success).toBe(false);
   });
-  it("action tools are opt-in and validate typed args at the schema layer", () => {
+  it("action tools default on and validate typed args at the schema layer", () => {
     for (const name of ["teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"]) {
       const t = getTool(name);
-      expect(t.description.toLowerCase()).toContain("opt-in");
-      expect(t.description).toContain("enable-actions=true");
+      expect(t.description.toLowerCase()).toContain("on by default");
+      expect(t.description).toContain("enable-actions=false");
     }
     const tp = getTool("teleport_player");
     expect(tp.mutating).toBe(true);

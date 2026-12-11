@@ -454,7 +454,7 @@ public final class ToolRouter {
     }
 
     /**
-     * Opt-in action dispatch: config gate first (enable-actions=false default),
+     * Action dispatch: config gate first (enable-actions default true since v0.15.0),
      * then layer-2 typed-arg validation, then the platform provider. Every call
      * emits exactly one audit line via the platform INFO sink.
      */

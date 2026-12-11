@@ -21,8 +21,8 @@ class AccessModeTest {
     }
 
     @Test
-    void developmentDefaultStaysFullAccessUntilReleaseFlip() {
-        assertEquals(AccessMode.FULL_ACCESS, AccessMode.DEVELOPMENT_DEFAULT);
+    void releaseDefaultIsAskEveryTimeSinceV0150() {
+        assertEquals(AccessMode.ASK_EVERY_TIME, AccessMode.DEVELOPMENT_DEFAULT);
         assertEquals("askeverytime", AccessMode.ASK_EVERY_TIME.id());
         assertEquals("autoapprove", AccessMode.AUTO_APPROVE.id());
         assertEquals("fullaccess", AccessMode.FULL_ACCESS.id());

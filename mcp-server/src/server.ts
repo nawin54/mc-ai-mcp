@@ -10,7 +10,7 @@ import { SessionManager } from "./sessions/manager.js";
 import { OpQueue } from "./queue/opQueue.js";
 import { AdapterHub } from "./connector/hub.js";
 import { PlanStore } from "./plans/planStore.js";
-import { DEFAULT_DENIED_BLOCKS, loadConfig, type ServerConfig } from "./config.js";
+import { DEFAULT_DENIED_BLOCKS, DEVELOPMENT_DEFAULT_ACCESS_MODE, loadConfig, type ServerConfig } from "./config.js";
 import { logToolTiming } from "./timing.js";
 
 type RunningServer = {
@@ -22,7 +22,7 @@ type RunningServer = {
 };
 
 export function createMcpServer(ctx: Parameters<typeof handleTool>[2], auditWho?: () => string): McpServer {
-  const server = new McpServer({ name: "mc-ai-mcp", version: "0.14.1" });
+  const server = new McpServer({ name: "mc-ai-mcp", version: "0.15.0" });
   const toolCtx = auditWho ? { ...ctx, auditWho } : ctx;
   for (const def of TOOLS) {
     server.registerTool(
@@ -92,7 +92,7 @@ export async function startServer(cfg: ServerConfig): Promise<RunningServer> {
       fineEditMaxCalls: cfg.limits?.fineEditMaxCalls ?? 512,
       bulkOpsPerCall: cfg.limits?.bulkOpsPerCall ?? 262144,
       deniedBlocks: new Set(cfg.deniedBlocks ?? DEFAULT_DENIED_BLOCKS),
-      accessMode: cfg.accessMode ?? "fullaccess",
+      accessMode: cfg.accessMode ?? DEVELOPMENT_DEFAULT_ACCESS_MODE,
     },
     hub,
   };

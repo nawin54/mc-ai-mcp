@@ -2,8 +2,8 @@ export const DEFAULT_DENIED_BLOCKS = ["minecraft:bedrock", "minecraft:barrier", 
 
 export type AccessMode = "askeverytime" | "autoapprove" | "fullaccess";
 
-/** Development default keeps v0.14.x direct-call behavior; T-103 flips the release default. */
-export const DEVELOPMENT_DEFAULT_ACCESS_MODE: AccessMode = "fullaccess";
+/** Release default since v0.15.0: mutating calls require an approved plan unless an op sets a looser mode. */
+export const DEVELOPMENT_DEFAULT_ACCESS_MODE: AccessMode = "askeverytime";
 
 export const ACCESS_MODES: readonly AccessMode[] = ["askeverytime", "autoapprove", "fullaccess"];
 

@@ -101,9 +101,9 @@ class PluginConfigTest {
     }
 
     @Test
-    void accessModeDefaultsToFullAccessDuringDevelopment() {
+    void accessModeDefaultsToAskEveryTimeSinceV0150() {
         PluginConfig.Values v = PluginConfig.load(Map.of(), file());
-        assertEquals(mcai.core.AccessMode.FULL_ACCESS, v.accessMode());
+        assertEquals(mcai.core.AccessMode.ASK_EVERY_TIME, v.accessMode());
         assertEquals("default", v.accessModeSource());
     }
 
@@ -130,10 +130,10 @@ class PluginConfigTest {
         Properties p = file();
         p.setProperty("access-mode", "chaos");
         PluginConfig.Values fromFile = PluginConfig.load(Map.of(), p);
-        assertEquals(mcai.core.AccessMode.FULL_ACCESS, fromFile.accessMode());
+        assertEquals(mcai.core.AccessMode.ASK_EVERY_TIME, fromFile.accessMode());
         assertEquals("default", fromFile.accessModeSource());
         PluginConfig.Values fromEnv = PluginConfig.load(Map.of("MC_AI_ACCESS", "chaos"), file());
-        assertEquals(mcai.core.AccessMode.FULL_ACCESS, fromEnv.accessMode());
+        assertEquals(mcai.core.AccessMode.ASK_EVERY_TIME, fromEnv.accessMode());
         assertEquals("default", fromEnv.accessModeSource());
     }
 }

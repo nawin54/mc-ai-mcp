@@ -6,31 +6,31 @@ MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor
 Qoder, any MCP host) call **40 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.14.0** — one Paper-family plugin jar plus legacy Paper
+Current release: **v0.14.1** — one Paper-family plugin jar plus legacy Paper
 1.16.5/1.18.2/1.20.1, exact-version Fabric and NeoForge jars (legacy islands +
 every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
-(offline structure delivery). v0.14.0 makes `plan_layout` size limits
-**advisory**: plans within the recommended envelope work as before, larger
-ones return `needs_confirmation` (the agent asks you, then re-calls with
-`confirm:true`) and succeed with `warnings`, while the raised hard ceilings
-still answer `too_large`; fit-check arithmetic is unchanged and very long
-builds should compose several smaller plans. Everything from the v0.13.0
-capability wave stays (40 tools): deep text reads (`find_blocks`/`get_entities`/
+(offline structure delivery). v0.14.1 is a reliability bugfix on top of
+v0.14.0's advisory `plan_layout`: envelope checks run before compute, plans
+report an analytic `blocks_estimate` and `ops_batches` (<=256 ops each) that
+`apply` executes batch by batch, `summon_mob` resolves entity ids robustly,
+and `wall_run` splits walls with more than 16 openings into contiguous
+segments (now including negative coordinates). Everything from the
+v0.14.0/v0.13.0 capability wave stays (40 tools): deep text reads (`find_blocks`/`get_entities`/
 `get_biome`), a `build_guide` aesthetics checklist, six **opt-in action tools**
 (teleport/give/message/time/weather/sound) with a per-call audit line, a
 configurable **block deny-list** (bedrock/barrier/command_block by default,
 enforced in the router, the executor and the Bedrock pack), and a direct-AI
 **plan preview with Accept/Cancel** approval (60 s auto-cancel); v0.12.1's
 `apply_ops`, sugar ops and `search_registry` are all still here. Every release
-file carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.14.0.jar`).
+file carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.14.1.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-v0.14.0.jar` from
+1. Drop `mc-ai-mcp-paper-v0.14.1.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -56,12 +56,12 @@ because Bedrock scripts cannot listen on a port.
 The MCP server and tool set are the same; only the adapter jar changes.
 
 1. Pick the jar for your exact game version into `mods/`.
-   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.14.0.jar` for every MC 1.21.x
+   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.14.1.jar` for every MC 1.21.x
    patch (1.21.1 through 1.21.11; each needs Fabric API), or
-   `mc-ai-mcp-fabric-26.X-v0.14.0.jar` for MC 26.1–26.3 (loader-only).
-   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.14.0.jar` for MC 1.21.1,
+   `mc-ai-mcp-fabric-26.X-v0.14.1.jar` for MC 26.1–26.3 (loader-only).
+   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.14.1.jar` for MC 1.21.1,
    1.21.3, 1.21.4, 1.21.5, 1.21.8, 1.21.10, or 1.21.11 (NeoForge never shipped
-   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.14.0.jar` for
+   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.14.1.jar` for
    MC 26.1–26.3. Only the 26.X files are series jars (marked by `v`); everything
    else is an exact-version build.
 2. Start once to generate `config/mc-ai-mcp/config.properties`, set

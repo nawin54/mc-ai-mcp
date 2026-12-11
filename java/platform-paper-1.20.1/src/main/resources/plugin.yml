@@ -1,5 +1,5 @@
 name: mc-ai-mcp
-version: "0.14.0"
+version: "0.14.1"
 main: mcai.paper.PaperPlugin
 api-version: "1.20"
 description: AI-driven world building over MCP (legacy Paper 1.20.1 build)

@@ -428,8 +428,9 @@ public final class ToolRouter {
 
     private Result searchRegistry(JsonNode a) {
         String kind = a.path("kind").asText("");
-        if (!kind.equals("block") && !kind.equals("entity")) {
-            return Result.err("schema", "kind must be block|entity");
+        if (!kind.equals("block") && !kind.equals("entity")
+            && !kind.equals("item") && !kind.equals("dimension")) {
+            return Result.err("schema", "kind must be block|entity|item|dimension");
         }
         RegistrySearch.Page page = RegistrySearch.search(
             registryProvider.ids(kind), a.path("query").asText(""),

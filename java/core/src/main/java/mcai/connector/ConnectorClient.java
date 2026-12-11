@@ -356,7 +356,7 @@ public final class ConnectorClient implements AutoCloseable {
                     ? responder.world() : java.util.Map.of("time", 0L, "weather", "clear")));
                 send(reply.toString());
             } else if ("request_registry".equals(kind)) {
-                String registryKind = "entity".equals(msg.path("registry_kind").asText("block")) ? "entity" : "block";
+                String registryKind = brokerRegistryKind(msg.path("registry_kind").asText("block"));
                 mcai.core.control.Providers.Registry responder = registryResponder;
                 java.util.List<String> all = responder == null ? java.util.List.of() : responder.ids(registryKind);
                 mcai.core.control.RegistrySearch.Page page = mcai.core.control.RegistrySearch.search(
@@ -536,6 +536,14 @@ public final class ConnectorClient implements AutoCloseable {
     /** Broker frame target -> validated NbtOps.Target. */
     private static mcai.core.control.NbtOps.Target nbtTarget(JsonNode msg) {
         return mcai.core.control.NbtOps.target(msg);
+    }
+
+    /** Broker registry_kind -> catalog kind; unknown values fall back to block. */
+    private static String brokerRegistryKind(String raw) {
+        return switch (raw) {
+            case "entity", "item", "dimension" -> raw;
+            default -> "block";
+        };
     }
 
     /** Broker frame session_id -> live session (adapter-side extent contract). */

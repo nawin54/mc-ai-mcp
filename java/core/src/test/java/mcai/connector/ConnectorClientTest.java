@@ -188,6 +188,49 @@ class ConnectorClientTest {
     }
 
     @Test
+    void registryItemAndDimensionKindsReachTheResponder() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send("{\"v\":1,\"kind\":\"request_registry\",\"requestId\":\"i1\","
+                    + "\"registry_kind\":\"item\",\"query\":\"sword\",\"limit\":5,\"page\":0}");
+                webSocket.send("{\"v\":1,\"kind\":\"request_registry\",\"requestId\":\"d1\","
+                    + "\"registry_kind\":\"dimension\",\"query\":\"\",\"limit\":10,\"page\":0}");
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                frames.add(text);
+            }
+        }));
+        server.start();
+
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0,
+            60_000, 100, 1_000);
+        client.setRegistryResponder(kind -> switch (kind) {
+            case "item" -> List.of("minecraft:diamond_sword", "minecraft:stone_sword");
+            case "dimension" -> List.of("minecraft:overworld", "minecraft:the_end");
+            default -> List.of();
+        });
+        client.start();
+
+        boolean sawItem = false;
+        boolean sawDimension = false;
+        long deadline = System.currentTimeMillis() + 5_000;
+        while ((!sawItem || !sawDimension) && System.currentTimeMillis() < deadline) {
+            String frame = frames.poll(500, TimeUnit.MILLISECONDS);
+            if (frame == null || !frame.contains("\"kind\":\"registry_result\"")) continue;
+            if (frame.contains("\"requestId\":\"i1\"") && frame.contains("\"minecraft:diamond_sword\"")) sawItem = true;
+            if (frame.contains("\"requestId\":\"d1\"") && frame.contains("\"minecraft:the_end\"")) sawDimension = true;
+        }
+        assertTrue(sawItem, "item kind must reach the responder");
+        assertTrue(sawDimension, "dimension kind must reach the responder");
+    }
+
+    @Test
     void heartbeatCarriesWatermarks() throws Exception {
         BlockingQueue<String> frames = new LinkedBlockingQueue<>();
         server = new MockWebServer();

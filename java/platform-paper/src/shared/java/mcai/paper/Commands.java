@@ -30,7 +30,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
                 case "setup" -> filter(args[1], "rotate");
                 case "config" -> filter(args[1], "reload", "json", "deny");
                 case "ai" -> filter(args[1], "mode", "base_url", "api_key", "model", "effort", "vision", "approval");
-                case "plan" -> filter(args[1], "accept", "cancel", "demo");
+                case "plan" -> filter(args[1], "approve", "deny", "accept", "cancel", "demo");
                 case "access" -> filter(args[1], "askeverytime", "autoapprove", "fullaccess");
                 default -> List.of();
             };
@@ -84,7 +84,10 @@ public final class Commands implements CommandExecutor, TabCompleter {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.hasPermission(PERMISSION)) {
+        // Plan decisions are requester-or-op; every other subcommand stays admin-only.
+        boolean planDecision = args.length >= 2 && "plan".equalsIgnoreCase(args[0])
+            && ("approve".equalsIgnoreCase(args[1]) || "deny".equalsIgnoreCase(args[1]));
+        if (!planDecision && !sender.hasPermission(PERMISSION)) {
             sender.sendMessage("mc-ai-mcp: permission denied");
             return true;
         }
@@ -119,7 +122,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
             case "access" -> access(sender, args);
             case "queue", "session", "undo" ->
                 sender.sendMessage("mc-ai-mcp: " + sub + " is controlled MCP-side in v1 (server: queue_control/session_end/undo_last tools)");
-            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config <reload|json [flavor]|deny <list|add <id>|remove <id>>>|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <accept|cancel|demo>|access <askeverytime|autoapprove|fullaccess>|status|version>");
+            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config <reload|json [flavor]|deny <list|add <id>|remove <id>>>|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <approve <id>|deny <id>|accept|cancel|demo>|access <askeverytime|autoapprove|fullaccess>|status|version>");
         }
         return true;
     }
@@ -249,17 +252,31 @@ public final class Commands implements CommandExecutor, TabCompleter {
         }
     }
 
-    /** /aibuild plan accept|cancel|demo - the fallback UX next to the clickable buttons. */
+    /** /aibuild plan accept|cancel|approve <id>|deny <id>|demo - approval UX + command fallback. */
     private void planControl(CommandSender sender, String[] args) {
         if (args.length < 2) {
-            sender.sendMessage("usage: /aibuild plan <accept|cancel|demo>");
+            sender.sendMessage("usage: /aibuild plan <approve <plan_id>|deny <plan_id>|accept|cancel|demo>");
             return;
         }
         switch (args[1].toLowerCase()) {
+            case "approve" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("usage: /aibuild plan approve <plan_id>");
+                    return;
+                }
+                plugin.decidePendingPlan(sender, args[2], true);
+            }
+            case "deny" -> {
+                if (args.length < 3) {
+                    sender.sendMessage("usage: /aibuild plan deny <plan_id>");
+                    return;
+                }
+                plugin.decidePendingPlan(sender, args[2], false);
+            }
             case "accept" -> plugin.decidePlan(sender, true);
             case "cancel" -> plugin.decidePlan(sender, false);
             case "demo" -> plugin.runDemoPlan(sender);
-            default -> sender.sendMessage("usage: /aibuild plan <accept|cancel|demo>");
+            default -> sender.sendMessage("usage: /aibuild plan <approve <plan_id>|deny <plan_id>|accept|cancel|demo>");
         }
     }
 

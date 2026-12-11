@@ -220,6 +220,7 @@ public final class PlanLayout {
             int altRoom = (iz - cw) / 2;
             boolean altOk = (iz - cw) % 2 == 0 && altRoom >= 2;
             if (altOk) sug.put("room_dz", altRoom);
+            if (dz > REC_FOOTPRINT) sug.put("compose", "split along z into segments with footprint.dz<=256");
             return fail("interior depth " + iz + " must equal corridor_width " + cw + " + 2*room.dz " + rdz + " = " + needZ
                 + " (suggest footprint.dz=" + (needZ + 2) + (altOk ? " or room.dz=" + altRoom : "") + ")", sug);
         }
@@ -227,10 +228,12 @@ public final class PlanLayout {
         int cols = ix / rdx;
         if (cols < 1) {
             ObjectNode sug = MAPPER.createObjectNode().put("room_dx", ix).put("footprint_dx", rdx + 2);
+            if (dx > REC_FOOTPRINT) sug.put("compose", "split along x into segments with footprint.dx<=256");
             return fail("interior width " + ix + " fits no room of " + rdx, sug);
         }
         if (cols > WINDOW_MAX_OPENINGS) {
             ObjectNode sug = MAPPER.createObjectNode().put("room_dx", (int) Math.ceil((double) ix / WINDOW_MAX_OPENINGS));
+            if (dx > REC_FOOTPRINT) sug.put("compose", "split along x into segments with footprint.dx<=256");
             return fail("interior width " + ix + " fits " + cols + " rooms; corridor walls allow <= " + WINDOW_MAX_OPENINGS + " doors", sug);
         }
 
@@ -241,11 +244,13 @@ public final class PlanLayout {
         if (frontWin.size() > WINDOW_MAX_OPENINGS) {
             ObjectNode sug = MAPPER.createObjectNode().put("window_spacing",
                 (int) Math.ceil((double) (dx - 2) / WINDOW_MAX_OPENINGS));
+            if (dx > REC_FOOTPRINT) sug.put("compose", "split along x into segments with footprint.dx<=256");
             return fail("front wall windows " + frontWin.size() + " exceed " + WINDOW_MAX_OPENINGS, sug);
         }
         if (sideWin.size() > WINDOW_MAX_OPENINGS) {
             ObjectNode sug = MAPPER.createObjectNode().put("window_spacing",
                 (int) Math.ceil((double) (dz - 2) / WINDOW_MAX_OPENINGS));
+            if (dz > REC_FOOTPRINT) sug.put("compose", "split along z into segments with footprint.dz<=256");
             return fail("side wall windows " + sideWin.size() + " exceed " + WINDOW_MAX_OPENINGS, sug);
         }
 
@@ -298,13 +303,68 @@ public final class PlanLayout {
             return fail("stair_core removes every room slot", sug);
         }
 
-        int opsPerFloor = 1 + 4 + 2 + 2 * (cols - 1) + (hasStair ? 2 : 0) + 4;
-        int opsCount = floors * opsPerFloor + (roof ? 1 : 0);
-        if (opsCount > OPS_MAX) {
-            ObjectNode sug = MAPPER.createObjectNode()
-                .put("floors", (OPS_MAX - (roof ? 1 : 0)) / opsPerFloor);
-            return fail("plan needs " + opsCount + " ops > apply_ops limit " + OPS_MAX, sug);
+        java.util.List<Opening> corridorDoors = new java.util.ArrayList<>();
+        for (int i = 0; i < cols; i++) {
+            corridorDoors.add(new Opening(i * rdx + (rdx - doorW) / 2, doorW, doorH, "door"));
         }
+        java.util.List<Opening> frontGround = new java.util.ArrayList<>(frontWinGround);
+        frontGround.add(new Opening(doorStart, doorW, doorH, "door"));
+        frontGround.sort((p, q) -> Integer.compare(p.offset(), q.offset()));
+
+        // Analytic block estimate computed BEFORE any op generation or advisory/ops gating.
+        long blocksEstimate = 0;
+        for (int f = 0; f < floors; f++) {
+            blocksEstimate += (long) dx * dz;
+            blocksEstimate += wallVolume(dx, fh, f == 0 ? frontGround : frontWin);
+            blocksEstimate += wallVolume(dx, fh, frontWin);
+            blocksEstimate += wallVolume(dz, fh, sideWin);
+            blocksEstimate += wallVolume(dz, fh, sideWin);
+            blocksEstimate += wallVolume(ix, fh, corridorDoors);
+            blocksEstimate += wallVolume(ix, fh, corridorDoors);
+            for (int row = 0; row < 2; row++) {
+                int zLo = row == 0 ? iz0 : cz1 + 1;
+                int zHi = row == 0 ? cz0 - 1 : iz1;
+                for (int b = 1; b < cols; b++) {
+                    int x = ix0 + b * rdx;
+                    boolean inStair = hasStair && northRow == (row == 0) && x >= sx0 && x <= sx1;
+                    if (inStair) continue;
+                    blocksEstimate += wallVolume(zHi - zLo + 1, fh, null);
+                }
+            }
+            if (hasStair) {
+                blocksEstimate += wallVolume(sz1 - sz0 + 1, fh, null);
+                int faceZ = northRow ? cz0 - 1 : cz1 + 1;
+                int faceAt = northRow ? sz1 + 1 : sz0 - 1;
+                if (faceAt != faceZ) {
+                    blocksEstimate += wallVolume(sdx, fh,
+                        java.util.List.of(new Opening((sdx - 1) / 2, 1, doorH, "door")));
+                }
+            }
+            blocksEstimate += 4L * fh;
+        }
+        if (roof) blocksEstimate += (long) dx * dz;
+
+        if (blocksEstimate > HARD_BLOCKS) {
+            return tooLarge("plan needs " + blocksEstimate + " blocks > hard limit " + HARD_BLOCKS
+                + "; confirm cannot bypass - split the build into smaller plans", blocksEstimate);
+        }
+
+        ArrayNode beyond = MAPPER.createArrayNode();
+        addBeyond(beyond, "footprint.dx", dx, REC_FOOTPRINT);
+        addBeyond(beyond, "footprint.dz", dz, REC_FOOTPRINT);
+        addBeyond(beyond, "floors", floors, REC_FLOORS);
+        addBeyond(beyond, "floor_height", fh, REC_FLOOR_HEIGHT);
+        addBeyond(beyond, "corridor_width", cw, REC_CORRIDOR);
+        addBeyond(beyond, "room.dx", rdx, REC_ROOM);
+        addBeyond(beyond, "room.dz", rdz, REC_ROOM);
+        if (hasSpacing) addBeyond(beyond, "window_spacing", spacing, REC_WINDOW_SPACING);
+        if (hasStair) {
+            addBeyond(beyond, "stair_core.dx", sdx, REC_STAIR);
+            addBeyond(beyond, "stair_core.dz", sdz, REC_STAIR);
+        }
+        addBeyond(beyond, "blocks_estimate", blocksEstimate, REC_BLOCKS);
+
+        if (beyond.size() > 0 && !confirm) return needsConfirmation(beyond, blocksEstimate);
 
         ArrayNode ops = MAPPER.createArrayNode();
         long blocks = 0;
@@ -313,14 +373,7 @@ public final class PlanLayout {
             ops.add(floorSlab(ox, y, oz, ox + dx - 1, oz + dz - 1, mFloor));
             blocks += (long) dx * dz;
 
-            java.util.List<Opening> frontOpenings;
-            if (f == 0) {
-                frontOpenings = new java.util.ArrayList<>(frontWinGround);
-                frontOpenings.add(new Opening(doorStart, doorW, doorH, "door"));
-                frontOpenings.sort((p, q) -> Integer.compare(p.offset(), q.offset()));
-            } else {
-                frontOpenings = frontWin;
-            }
+            java.util.List<Opening> frontOpenings = f == 0 ? frontGround : frontWin;
             ops.add(wallRun(ox, y, oz, ox + dx - 1, oz, "x", fh, mWall, frontOpenings));
             blocks += wallVolume(dx, fh, frontOpenings);
             ops.add(wallRun(ox, y, oz + dz - 1, ox + dx - 1, oz + dz - 1, "x", fh, mWall, frontWin));
@@ -330,10 +383,6 @@ public final class PlanLayout {
             ops.add(wallRun(ox + dx - 1, y, oz, ox + dx - 1, oz + dz - 1, "z", fh, mWall, sideWin));
             blocks += wallVolume(dz, fh, sideWin);
 
-            java.util.List<Opening> corridorDoors = new java.util.ArrayList<>();
-            for (int i = 0; i < cols; i++) {
-                corridorDoors.add(new Opening(i * rdx + (rdx - doorW) / 2, doorW, doorH, "door"));
-            }
             ops.add(wallRun(ix0, y, cz0 - 1, ix1, cz0 - 1, "x", fh, mWall, corridorDoors));
             blocks += wallVolume(ix, fh, corridorDoors);
             ops.add(wallRun(ix0, y, cz1 + 1, ix1, cz1 + 1, "x", fh, mWall, corridorDoors));
@@ -383,31 +432,20 @@ public final class PlanLayout {
             blocks += (long) dx * dz;
         }
 
-        if (blocks > HARD_BLOCKS) {
-            return tooLarge("plan needs " + blocks + " blocks > hard limit " + HARD_BLOCKS
-                + "; confirm cannot bypass - split the build into smaller plans", blocks);
-        }
-
-        ArrayNode beyond = MAPPER.createArrayNode();
-        addBeyond(beyond, "footprint.dx", dx, REC_FOOTPRINT);
-        addBeyond(beyond, "footprint.dz", dz, REC_FOOTPRINT);
-        addBeyond(beyond, "floors", floors, REC_FLOORS);
-        addBeyond(beyond, "floor_height", fh, REC_FLOOR_HEIGHT);
-        addBeyond(beyond, "corridor_width", cw, REC_CORRIDOR);
-        addBeyond(beyond, "room.dx", rdx, REC_ROOM);
-        addBeyond(beyond, "room.dz", rdz, REC_ROOM);
-        if (hasSpacing) addBeyond(beyond, "window_spacing", spacing, REC_WINDOW_SPACING);
-        if (hasStair) {
-            addBeyond(beyond, "stair_core.dx", sdx, REC_STAIR);
-            addBeyond(beyond, "stair_core.dz", sdz, REC_STAIR);
-        }
-        addBeyond(beyond, "blocks_estimate", blocks, REC_BLOCKS);
-
-        if (beyond.size() > 0 && !confirm) return needsConfirmation(beyond, blocks);
-
         ObjectNode out = MAPPER.createObjectNode();
         out.put("ok", true);
-        out.set("ops", ops);
+        int total = ops.size();
+        int batches = (total + OPS_MAX - 1) / OPS_MAX;
+        if (total <= OPS_MAX) {
+            out.set("ops", ops);
+        } else {
+            ArrayNode opsBatches = out.putArray("ops_batches");
+            for (int i = 0; i < total; i += OPS_MAX) {
+                ArrayNode b = MAPPER.createArrayNode();
+                for (int j = i; j < Math.min(total, i + OPS_MAX); j++) b.add(ops.get(j));
+                opsBatches.add(b);
+            }
+        }
         ObjectNode summary = out.putObject("summary");
         summary.put("floors", floors);
         summary.put("floor_height", fh);
@@ -417,7 +455,8 @@ public final class PlanLayout {
         summary.put("rooms_skipped_for_stair", skipped);
         summary.put("corridor_width", cw);
         summary.put("height", floors * fh + (roof ? 1 : 0));
-        summary.put("ops_count", ops.size());
+        summary.put("ops_count", total);
+        summary.put("batches", batches);
         summary.put("blocks_estimate", blocks);
         if (beyond.size() > 0) out.set("warnings", beyond);
         return out;

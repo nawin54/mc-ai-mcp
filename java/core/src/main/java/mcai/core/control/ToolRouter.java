@@ -913,11 +913,60 @@ public final class ToolRouter {
         if (!sessions.contains(s, bb)) return Result.err("out_of_extent", "layout outside session extent");
         ObjectNode batch = MAPPER.createObjectNode();
         batch.put("session_id", s.id());
-        batch.set("ops", plan.get("ops"));
-        Result applied = applyOps(batch);
-        if (!applied.ok()) return applied;
+        ObjectNode applied = MAPPER.createObjectNode();
+        JsonNode opsNode = plan.get("ops");
+        JsonNode batchesNode = plan.get("ops_batches");
+        if (opsNode != null && opsNode.isArray()) {
+            batch.set("ops", opsNode);
+            Result r = applyOps(batch);
+            if (!r.ok()) return r;
+            applied = (ObjectNode) r.body();
+        } else if (batchesNode != null && batchesNode.isArray()) {
+            long seq = 0;
+            long seqEnd = 0;
+            long executed = 0;
+            long totalOps = 0;
+            for (JsonNode b : batchesNode) totalOps += b.size();
+            String ticket = null;
+            int n = 0;
+            Long errorIndex = null;
+            String error = null;
+            String errorCode = null;
+            for (JsonNode b : batchesNode) {
+                batch.set("ops", b);
+                Result r = applyOps(batch);
+                if (!r.ok()) return r;
+                JsonNode body = r.body();
+                if (ticket == null && body.has("ticket_id")) ticket = body.path("ticket_id").asText();
+                if (seq == 0 && body.has("seq")) seq = body.path("seq").asLong();
+                if (body.has("seq_end")) seqEnd = body.path("seq_end").asLong();
+                long batchExecuted = body.path("executed").asLong();
+                long offset = executed;
+                executed += batchExecuted;
+                n++;
+                if (body.has("error_index")) {
+                    errorIndex = offset + body.path("error_index").asLong();
+                    error = body.path("error").asText();
+                    errorCode = body.path("code").asText("");
+                    break;
+                }
+            }
+            applied.put("ticket_id", ticket == null ? "" : ticket);
+            applied.put("executed", executed);
+            applied.put("remaining", totalOps - executed);
+            applied.put("seq", seq);
+            applied.put("seq_end", seqEnd);
+            applied.put("batches", n);
+            if (errorIndex != null) {
+                applied.put("error_index", errorIndex);
+                applied.put("error", error);
+                if (!errorCode.isEmpty()) applied.put("code", errorCode);
+            }
+        } else {
+            return Result.err("internal", "plan produced no ops");
+        }
         ObjectNode out = plan.deepCopy();
-        out.set("applied", applied.body());
+        out.set("applied", applied);
         return Result.ok(out);
     }
 

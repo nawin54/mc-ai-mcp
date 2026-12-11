@@ -23,7 +23,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!sender.hasPermission(PERMISSION)) return List.of();
         if (args.length == 1) {
-            return filter(args[0], "setup", "status", "version", "config", "test", "ai", "build", "plan", "queue", "session", "undo");
+            return filter(args[0], "setup", "status", "version", "config", "test", "ai", "build", "plan", "access", "queue", "session", "undo");
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase()) {
@@ -31,6 +31,7 @@ public final class Commands implements CommandExecutor, TabCompleter {
                 case "config" -> filter(args[1], "reload", "json", "deny");
                 case "ai" -> filter(args[1], "mode", "base_url", "api_key", "model", "effort", "vision", "approval");
                 case "plan" -> filter(args[1], "accept", "cancel", "demo");
+                case "access" -> filter(args[1], "askeverytime", "autoapprove", "fullaccess");
                 default -> List.of();
             };
         }
@@ -115,9 +116,10 @@ public final class Commands implements CommandExecutor, TabCompleter {
                 }
             }
             case "plan" -> planControl(sender, args);
+            case "access" -> access(sender, args);
             case "queue", "session", "undo" ->
                 sender.sendMessage("mc-ai-mcp: " + sub + " is controlled MCP-side in v1 (server: queue_control/session_end/undo_last tools)");
-            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config <reload|json [flavor]|deny <list|add <id>|remove <id>>>|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <accept|cancel|demo>|status|version>");
+            default -> sender.sendMessage("usage: /aibuild <setup [rotate]|config <reload|json [flavor]|deny <list|add <id>|remove <id>>>|test|ai <mode|base_url|api_key|model|effort|vision|approval> <value>|build \"<prompt>\"|plan <accept|cancel|demo>|access <askeverytime|autoapprove|fullaccess>|status|version>");
         }
         return true;
     }
@@ -259,6 +261,21 @@ public final class Commands implements CommandExecutor, TabCompleter {
             case "demo" -> plugin.runDemoPlan(sender);
             default -> sender.sendMessage("usage: /aibuild plan <accept|cancel|demo>");
         }
+    }
+
+    /** /aibuild access [mode] - op-only policy switch; no arg prints mode + source. */
+    private void access(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            sender.sendMessage("mc-ai-mcp: access mode = " + plugin.accessMode().id()
+                + " (source: " + plugin.accessModeSource() + ")");
+            return;
+        }
+        mcai.core.AccessMode mode = mcai.core.AccessMode.parse(args[1]);
+        if (mode == null) {
+            sender.sendMessage("mc-ai-mcp: access mode must be askeverytime, autoapprove or fullaccess");
+            return;
+        }
+        sender.sendMessage(plugin.saveAccessMode(mode, sender.getName()));
     }
 
     private void testEndpoint(CommandSender sender) {

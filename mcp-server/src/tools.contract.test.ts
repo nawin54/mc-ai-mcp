@@ -79,6 +79,7 @@ beforeAll(async () => {
     adapterTokens: { "paper-1": ADAPTER_TOKEN },
     dbPath: ":memory:",
     limits: { fineEditMaxCalls: 2, bulkOpsPerCall: 256 },
+    accessMode: "fullaccess",
   });
   adapter = new MockAdapter({ url: `ws://127.0.0.1:${srv.port}/adapter`, adapterId: "paper-1", token: ADAPTER_TOKEN });
   await adapter.start();

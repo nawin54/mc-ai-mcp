@@ -14,18 +14,20 @@ Six typed MCP tools act on the live server instead of the build queue:
 There is no free-form command path: every argument is schema-validated in the
 MCP layer and re-validated by the adapter (layer 2).
 
-## Gating (default: OFF)
+## Gating (Java adapters: ON by default since v0.15.0)
 
-All adapters gate actions behind `enable-actions`:
-
-- Java adapters (Paper/Fabric/NeoForge): `config.properties` key `enable-actions=true`,
-  or env `MC_AI_ENABLE_ACTIONS=true`. Restart required.
-- Bedrock behavior pack: `enable_actions: true` in `scripts/config.js`, or the pack
-  property `mcai:enable_actions` = `true`.
+- Java adapters (Paper/Fabric/NeoForge): actions are allowed by default; set
+  `enable-actions=false` in `config.properties`, or env `MC_AI_ENABLE_ACTIONS=false`,
+  to disable them. Restart required.
+- Bedrock behavior pack: still opt-in — `enable_actions: true` in `scripts/config.js`,
+  or the pack property `mcai:enable_actions` = `true`.
 
 The adapter advertises `capabilities.actions` in heartbeats and `session_start`.
-When off (or the adapter has no capability), tools fail with `actions_disabled`
-and a message naming the config key; nothing is executed.
+When disabled (or the adapter has no capability), tools fail with
+`actions_disabled` and a message naming the config key; nothing is executed.
+Access modes apply on top: in `askeverytime`/`autoapprove` the six actions are
+plan items (`submit_plan.actions`); `fullaccess` executes them directly. See
+[access.md](access.md).
 
 Platform coverage: Paper (full, Folia excluded), Fabric 1.21.x (vanilla command
 backend), NeoForge 1.21.x (vanilla command backend), Bedrock (best-effort:

@@ -24,9 +24,9 @@ describe("config denied blocks", () => {
 });
 
 describe("config access mode", () => {
-  it("defaults to fullaccess during development", () => {
-    expect(DEVELOPMENT_DEFAULT_ACCESS_MODE).toBe("fullaccess");
-    expect(loadConfig(env()).accessMode).toBe("fullaccess");
+  it("defaults to askeverytime since v0.15.0", () => {
+    expect(DEVELOPMENT_DEFAULT_ACCESS_MODE).toBe("askeverytime");
+    expect(loadConfig(env()).accessMode).toBe("askeverytime");
   });
 
   it("parses MC_AI_ACCESS case-insensitively with trim", () => {
@@ -38,6 +38,6 @@ describe("config access mode", () => {
   it("unknown values fall back to the development default", () => {
     expect(parseAccessMode("chaos")).toBeNull();
     expect(parseAccessMode(undefined)).toBeNull();
-    expect(loadConfig(env({ MC_AI_ACCESS: "chaos" })).accessMode).toBe("fullaccess");
+    expect(loadConfig(env({ MC_AI_ACCESS: "chaos" })).accessMode).toBe("askeverytime");
   });
 });

@@ -54,6 +54,7 @@ beforeAll(async () => {
     authTokens: [AUTH],
     adapterTokens: { "paper-1": ADAPTER_TOKEN, "fabric-1": "actions-fabric-secret" },
     dbPath: ":memory:",
+    accessMode: "fullaccess",
   });
   on = new MockAdapter({ url: `ws://127.0.0.1:${srv.port}/adapter`, adapterId: "paper-1", token: ADAPTER_TOKEN, capabilities: CAPS_ON });
   off = new MockAdapter({ url: `ws://127.0.0.1:${srv.port}/adapter`, adapterId: "fabric-1", token: "actions-fabric-secret", capabilities: CAPS_OFF });
@@ -74,15 +75,16 @@ afterAll(async () => {
   await srv?.close().catch(() => undefined);
 }, 15000);
 
-describe("opt-in action tools contract", () => {
-  it("advertises all 44 tools; action descriptions mention opt-in", async () => {
+describe("action tools contract", () => {
+  it("advertises all 44 tools; action descriptions mention the v0.15.0 default", async () => {
     const r = await client.callTool({ name: "get_status", arguments: {} });
     expect(r.isError).not.toBe(true);
     const { TOOLS } = await import("./tools/schemas.js");
     expect(TOOLS).toHaveLength(44);
     for (const name of ["teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"]) {
       const def = TOOLS.find((t) => t.name === name)!;
-      expect(def.description.toLowerCase()).toContain("opt-in");
+      expect(def.description.toLowerCase()).toContain("on by default");
+      expect(def.description).toContain("enable-actions=false");
     }
   }, 15000);
 

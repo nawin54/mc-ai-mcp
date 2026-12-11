@@ -36,6 +36,8 @@ class PlanLayoutTest {
             };
             ToolRouter.HeightmapProvider hm = s -> List.of("zz", "zz");
             router = new ToolRouter(sessions, journal, applier, sid -> kicks.incrementAndGet(), hm, () -> 0L, 3, 262_144);
+            // v0.15.0 flipped the release default to askeverytime; direct-call fixtures stay on fullaccess.
+            router.setAccessMode(mcai.core.AccessMode.FULL_ACCESS);
         }
 
         JsonNode ok(String tool, String json) throws Exception {

@@ -41,8 +41,8 @@ public final class PluginConfig {
         String aiEffort = env.getOrDefault("MC_AI_AI_EFFORT", file.getProperty("ai-effort", "med"));
         String aiVision = env.getOrDefault("MC_AI_AI_VISION", file.getProperty("ai-vision", "ir"));
         boolean aiApproval = boolOf(env, "MC_AI_AI_APPROVAL", file, "ai-approval", true);
-        // Opt-in live actions (teleport/give/message/time/weather/sound); default OFF.
-        boolean enableActions = boolOf(env, "MC_AI_ENABLE_ACTIONS", file, "enable-actions", false);
+        // Live actions (teleport/give/message/time/weather/sound); default ON since v0.15.0.
+        boolean enableActions = boolOf(env, "MC_AI_ENABLE_ACTIONS", file, "enable-actions", true);
         // Blocks that build ops must never place (default bedrock/barrier/command_block).
         String deniedRaw = env.get(DeniedBlocks.ENV_KEY);
         if (deniedRaw == null) deniedRaw = file.getProperty(DeniedBlocks.CONFIG_KEY);

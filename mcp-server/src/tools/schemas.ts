@@ -181,29 +181,29 @@ TOOLS.push(
     input: z.object({ session_id: sessionId, box }) },
 );
 
-/** Opt-in live actions; every adapter gates them behind enable-actions (default false). */
+/** Live actions; adapters allow them by default since v0.15.0 (opt out with enable-actions=false). */
 const PLAYER = z.string().min(1).max(32).regex(/^[A-Za-z0-9_]+$/, "player must be an online player name");
 const ACTION_TOOL_NAMES = ["teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"] as const;
 export { ACTION_TOOL_NAMES };
 
 TOOLS.push(
   { name: "teleport_player", mutating: true,
-    description: "OPT-IN ACTION (off unless the adapter sets enable-actions=true). Teleport an online player by exact name to block coordinates. Typed args only; no free-form commands.",
+    description: "ACTION (on by default since v0.15.0; set enable-actions=false on the adapter to disable). Teleport an online player by exact name to block coordinates. Typed args only; no free-form commands.",
     input: z.object({ player: PLAYER, pos }) },
   { name: "give_item", mutating: true,
-    description: "OPT-IN ACTION (off unless the adapter sets enable-actions=true). Give 1..64 of a namespaced item id to an online player ('minecraft:diamond'); rejects when the inventory cannot hold the stack.",
+    description: "ACTION (on by default since v0.15.0; set enable-actions=false on the adapter to disable). Give 1..64 of a namespaced item id to an online player ('minecraft:diamond'); rejects when the inventory cannot hold the stack.",
     input: z.object({ player: PLAYER, item: BLOCK_ID, count: z.number().int().min(1).max(64) }) },
   { name: "send_message", mutating: false,
-    description: "OPT-IN ACTION (off unless the adapter sets enable-actions=true). Send a private chat message (<=256 chars) to one online player; not a broadcast.",
+    description: "ACTION (on by default since v0.15.0; set enable-actions=false on the adapter to disable). Send a private chat message (<=256 chars) to one online player; not a broadcast.",
     input: z.object({ player: PLAYER, message: z.string().min(1).max(256) }) },
   { name: "set_time", mutating: true,
-    description: "OPT-IN ACTION (off unless the adapter sets enable-actions=true). Set world time: day|noon|night|midnight or an explicit tick value 0..24000.",
+    description: "ACTION (on by default since v0.15.0; set enable-actions=false on the adapter to disable). Set world time: day|noon|night|midnight or an explicit tick value 0..24000.",
     input: z.object({ time: z.union([z.enum(["day", "noon", "night", "midnight"]), z.number().int().min(0).max(24000)]) }) },
   { name: "set_weather", mutating: true,
-    description: "OPT-IN ACTION (off unless the adapter sets enable-actions=true). Set world weather clear|rain|thunder with an optional duration_s (1..3600) after which clear is restored (best-effort per adapter).",
+    description: "ACTION (on by default since v0.15.0; set enable-actions=false on the adapter to disable). Set world weather clear|rain|thunder with an optional duration_s (1..3600) after which clear is restored (best-effort per adapter).",
     input: z.object({ weather: z.enum(["clear", "rain", "thunder"]), duration_s: z.number().int().min(1).max(3600).optional() }) },
   { name: "play_sound", mutating: false,
-    description: "OPT-IN ACTION (off unless the adapter sets enable-actions=true). Play a namespaced sound id ('minecraft:ui.button.click') for one online player (player) or at block coords (pos); exactly one of player|pos.",
+    description: "ACTION (on by default since v0.15.0; set enable-actions=false on the adapter to disable). Play a namespaced sound id ('minecraft:ui.button.click') for one online player (player) or at block coords (pos); exactly one of player|pos.",
     input: z.object({ sound: BLOCK_ID, player: PLAYER.optional(), pos: pos.optional() }) },
 );
 

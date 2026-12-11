@@ -30,6 +30,7 @@ describe("MCP streamable-http roundtrip", () => {
       authTokens: [AUTH],
       adapterTokens: { "paper-1": ADAPTER_TOKEN },
       dbPath: ":memory:",
+      accessMode: "fullaccess",
     });
     const adapter = new MockAdapter({
       url: `ws://127.0.0.1:${srv.port}/adapter`,

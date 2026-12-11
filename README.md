@@ -3,34 +3,37 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **40 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **44 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.14.1** — one Paper-family plugin jar plus legacy Paper
+Current release: **v0.15.0** — one Paper-family plugin jar plus legacy Paper
 1.16.5/1.18.2/1.20.1, exact-version Fabric and NeoForge jars (legacy islands +
 every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
-(offline structure delivery). v0.14.1 is a reliability bugfix on top of
-v0.14.0's advisory `plan_layout`: envelope checks run before compute, plans
-report an analytic `blocks_estimate` and `ops_batches` (<=256 ops each) that
-`apply` executes batch by batch, `summon_mob` resolves entity ids robustly,
-and `wall_run` splits walls with more than 16 openings into contiguous
-segments (now including negative coordinates). Everything from the
-v0.14.0/v0.13.0 capability wave stays (40 tools): deep text reads (`find_blocks`/`get_entities`/
-`get_biome`), a `build_guide` aesthetics checklist, six **opt-in action tools**
-(teleport/give/message/time/weather/sound) with a per-call audit line, a
-configurable **block deny-list** (bedrock/barrier/command_block by default,
-enforced in the router, the executor and the Bedrock pack), and a direct-AI
-**plan preview with Accept/Cancel** approval (60 s auto-cancel); v0.12.1's
-`apply_ops`, sugar ops and `search_registry` are all still here. Every release
-file carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.14.1.jar`).
+(offline structure delivery). v0.15.0 adds **access modes**
+(`/aibuild access askeverytime|autoapprove|fullaccess`; the default is now
+`askeverytime`, so mutating tool calls need an approved plan), **in-game plan
+approval** (`submit_plan`/`plan_status`, requester ACCEPT/CANCEL in chat, server
+execution, 120 s TTL), **NBT read/write** (`get_nbt`/`set_nbt`, Paper-first,
+mode-gated with a plan allowlist) and `search_registry` item/dimension kinds —
+44 tools total. Everything from v0.14.x stays, including the reliability
+fixes (advisory-first `plan_layout` with `ops_batches`, robust `summon_mob`,
+wall splits for >16 openings) and the v0.14.0/v0.13.0 capability wave: deep
+text reads (`find_blocks`/`get_entities`/`get_biome`), a `build_guide`
+aesthetics checklist, six **action tools** (teleport/give/message/time/weather/
+sound — **on by default since v0.15.0**; set `enable-actions=false` to
+disable) with a per-call audit line, a configurable **block deny-list**
+(bedrock/barrier/command_block by default, enforced in the router, the executor
+and the Bedrock pack), and a direct-AI **plan preview with Accept/Cancel**
+approval (60 s auto-cancel). Every release file carries `v` before the version
+(`mc-ai-mcp-<loader>-<mc>-v0.15.0.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-v0.14.1.jar` from
+1. Drop `mc-ai-mcp-paper-v0.15.0.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -51,17 +54,37 @@ file carries `v` before the version (`mc-ai-mcp-<loader>-<mc>-v0.14.1.jar`).
 All modes can run side by side. Bedrock (BDS) always needs the broker/bridge
 because Bedrock scripts cannot listen on a port.
 
+## Access modes (v0.15.0)
+
+Mutating tool calls follow one policy, switched live by an op:
+
+```
+/aibuild access askeverytime|autoapprove|fullaccess     # no-arg prints mode + source
+```
+
+- **`askeverytime` (default since v0.15.0)** — direct world ops, the six
+  actions and `set_nbt` return `needs_plan`; submit work with `submit_plan`,
+  the requesting player gets ACCEPT/CANCEL buttons in chat (120 s TTL) and the
+  **server** executes the stored plan. `session_start` needs `requester`.
+- **`autoapprove`** — the same plans execute immediately, no human click.
+- **`fullaccess`** — v0.14.x direct-call behavior.
+
+The block deny-list and the NBT deny floor apply in every mode. Env
+`MC_AI_ACCESS` overrides `config.properties`. Details:
+[docs/adapters/access.md](docs/adapters/access.md),
+[docs/adapters/nbt.md](docs/adapters/nbt.md).
+
 ## Install the mods (Fabric / NeoForge)
 
 The MCP server and tool set are the same; only the adapter jar changes.
 
 1. Pick the jar for your exact game version into `mods/`.
-   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.14.1.jar` for every MC 1.21.x
+   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.15.0.jar` for every MC 1.21.x
    patch (1.21.1 through 1.21.11; each needs Fabric API), or
-   `mc-ai-mcp-fabric-26.X-v0.14.1.jar` for MC 26.1–26.3 (loader-only).
-   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.14.1.jar` for MC 1.21.1,
+   `mc-ai-mcp-fabric-26.X-v0.15.0.jar` for MC 26.1–26.3 (loader-only).
+   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.15.0.jar` for MC 1.21.1,
    1.21.3, 1.21.4, 1.21.5, 1.21.8, 1.21.10, or 1.21.11 (NeoForge never shipped
-   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.14.1.jar` for
+   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.15.0.jar` for
    MC 26.1–26.3. Only the 26.X files are series jars (marked by `v`); everything
    else is an exact-version build.
 2. Start once to generate `config/mc-ai-mcp/config.properties`, set
@@ -134,16 +157,18 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (40)
+## MCP tools (44)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
+| Plans & approval | `submit_plan` (summary + up to 64 batches x 256 ops, 16 typed actions, 16 NBT writes; `askeverytime` -> requester ACCEPT/CANCEL in chat, TTL 120 s; `autoapprove` executes immediately), `plan_status` (pending/approved/denied/expired/executed/failed + counters + first error; never echoes payloads) — direct mutating calls outside `fullaccess` return `needs_plan` |
 | World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity/item/dimension id catalog, paged, no session needed), `scan_region` (top-12 palette, min/max height, water/lava flags — text, no screenshot), `get_block` (one id + state properties), `find_blocks` (every position of 1-16 ids in a box, ≤256 positions + total/truncated), `get_entities` (non-player entities in a box: type/uuid/pos, ≤256), `get_biome` (dominant biome + top-3 counts, per-column sampling), `verify_plan` (PASS/FAIL vs expected ops/cells, ≤10 mismatches, ≤2KB) |
+| NBT (Paper-first) | `get_nbt` (one entity by uuid/pos or a block entity by pos -> SNBT <=32KB, depth <=32, optional subtree path), `set_nbt` (merge/replace; deny-list + always-denied keys enforced in every mode; plan writes limited to an allowlist; audited by target/size/hash only) |
 | Builder guide | `build_guide` (read-only aesthetics checklist: composition, palette, lighting, proportions, detailing, the canonical build loop; no session, no LLM) |
 | Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace), `wall_run` (wall + window/door openings), `floor_slab` (thin floor), `plan_layout` (server-side multi-floor hotel planner: dry-run ops + `summary`, `apply:true` enqueues via apply_ops, advisory size limits - beyond the recommended envelope needs `confirm:true` and hard ceilings answer `too_large`, fit-check with numeric suggestions) |
 | Decoration | `spawn_armor_stand` (pose presets), `spawn_display` (item/block/text, 1.19.4+ servers), `spawn_item_frame`, `summon_mob` — tracked per session for `undo_last` / `session_end`, cap 512 entities/session |
-| Actions (opt-in) | `teleport_player`, `give_item` (1-64, rejects full inventory), `send_message` (≤256 chars, private), `set_time` (day/night or ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player or coords) — **off unless `enable-actions=true`**; typed args only, no free-form commands; one audit line per call (`action audit: who/tool/args/result/dur`) |
+| Actions | `teleport_player`, `give_item` (1-64, rejects full inventory), `send_message` (≤256 chars, private), `set_time` (day/night or ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player or coords) — **on by default since v0.15.0** (set `enable-actions=false` to disable); typed args only, no free-form commands; one audit line per call (`action audit: who/tool/args/result/dur`) |
 | Block states & guards | `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states`; `fill_box` also takes `holes` (1..16 boxes skipped inside the fill box) and `wall_run` compiles to `fill_box`+`holes` (walls with >16 openings split into contiguous segments, each <=16 holes); adapters without `block_states` reject states. Deny-list `denied-blocks` (default `minecraft:bedrock,minecraft:barrier,minecraft:command_block`; empty disables) rejects placements in the router + executor and on Bedrock; `/aibuild config deny <list\|add <id>\|remove <id>>` applies live |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter) |
 
@@ -192,7 +217,7 @@ Gradle 9.9.3 (wrapper) runs on a **Java 25** daemon; modules compile with the
 Java 21 toolchain. CI installs JDK 21 and 25.
 
 ```bash
-npm test                                        # 141 JS tests (incl. stdio bridge)
+npm test                                        # 185 JS tests (incl. stdio bridge)
 bash ./gradlew build --no-daemon                # all Java modules
 bash ./gradlew :java:platform-paper:shadowJar   # plugin jar
 bash ./gradlew :java:platform-fabric:build           # Fabric 1.21.1 mod jar

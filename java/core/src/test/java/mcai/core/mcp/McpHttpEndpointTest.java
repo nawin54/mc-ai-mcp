@@ -33,6 +33,8 @@ class McpHttpEndpointTest {
         ToolRouter router = new ToolRouter(sessions, journal,
             (sid, op, s) -> journal.ack(sid, op.seq(), "applied", null), sid -> { },
             s -> List.of("zz", "zz"), () -> 0L, 512, 100_000);
+        // v0.15.0 flipped the release default to askeverytime; endpoint fixtures stay on fullaccess.
+        router.setAccessMode(mcai.core.AccessMode.FULL_ACCESS);
         router.setRegistryProvider(kind -> switch (kind) {
             case "entity" -> List.of("minecraft:armor_stand", "minecraft:cow");
             case "item" -> List.of("minecraft:stone_sword", "minecraft:stick");
@@ -94,7 +96,8 @@ class McpHttpEndpointTest {
             if ("floor_slab".equals(t.path("name").asText())) hasSlab = true;
             if ("build_guide".equals(t.path("name").asText())) hasBuildGuide = true;
             if ("teleport_player".equals(t.path("name").asText())
-                && t.path("description").asText().contains("OPT-IN ACTION")) {
+                && t.path("description").asText().contains("on by default since v0.15.0")
+                && t.path("description").asText().contains("enable-actions=false")) {
                 hasOptInAction = true;
             }
             if ("plan_layout".equals(t.path("name").asText())

@@ -12,8 +12,8 @@ public enum AccessMode {
     public static final String CONFIG_KEY = "access-mode";
     public static final String ENV_KEY = "MC_AI_ACCESS";
 
-    /** Development default keeps v0.14.x direct-call behavior; T-103 flips the release default. */
-    public static final AccessMode DEVELOPMENT_DEFAULT = FULL_ACCESS;
+    /** Release default since v0.15.0: mutating calls require an approved plan unless the op opts into a looser mode. */
+    public static final AccessMode DEVELOPMENT_DEFAULT = ASK_EVERY_TIME;
 
     private final String id;
 

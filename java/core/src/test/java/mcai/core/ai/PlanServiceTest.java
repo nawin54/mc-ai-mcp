@@ -31,6 +31,8 @@ class PlanServiceTest {
                     applied.incrementAndGet();
                 },
                 sid -> { }, s -> List.of("zz"), () -> 0L, 512, 100_000);
+            // v0.15.0 flipped the release default to askeverytime; direct-call fixtures stay on fullaccess.
+            router.setAccessMode(mcai.core.AccessMode.FULL_ACCESS);
             session = sessions.start(new SessionRegistry.StartInput("ai", "paper-1", 0, 64, 0, Rotation.ZERO,
                 8, 4, 8, false, 0));
         }

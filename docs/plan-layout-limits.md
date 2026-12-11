@@ -101,6 +101,22 @@ arithmetic numbers, e.g.:
 The host should compose the site from several smaller plans (repeat a wing and
 apply each plan / batch), instead of forcing one oversized plan.
 
+## Walls with more than 16 openings
+
+`wall_run` and the planner allow up to 32 openings per wall, but `fill_box`
+carries at most 16 holes per op. The sugar compiler therefore splits a wall
+with 17–32 openings into **multiple contiguous `fill_box` segments** along the
+wall axis: boundaries sit after the last opening of each group, so no hole is
+ever cut, segments join with no gaps or overlaps, and the union of segments
+reproduces the wall exactly. Every segment is journaled separately, so
+`undo_last` still reverts one compiled op at a time.
+
+`summary.ops_count` and `applied.executed` keep counting **plan ops** (one per
+wall); the journal/queue can hold more entries because of the split. Example: a
+60-wide plan at `window_spacing: 3` gets a 21-opening ground front wall that
+compiles to 2 fill segments (20 windows + center door). Plans no longer need
+the old `window_spacing >= 10` workaround.
+
 ## Apply path
 
 `apply: true` still requires `session_id` and a live session whose extent
@@ -161,3 +177,12 @@ advisory envelope → สร้าง ops → ตอบ `ops`/`ops_batches` ด�
 กติกา fit-check เรขาคณิตเดิมไม่เปลี่ยน (ห้องต้องเรียงเต็มความลึกพอดี, ผนังละ
 ไม่เกิน 32 ช่องหน้าต่าง/ประตู) และ `apply: true` ยังต้องมี session ที่ครอบ
 พื้นที่ทั้งหมดตามเดิม
+
+**ผนังที่มีช่องเกิน 16:** `wall_run`/planner อนุญาตสูงสุด 32 ช่องต่อผนัง แต่
+`fill_box` รับ holes ได้ไม่เกิน 16 ต่อ op — compiler จะแบ่งผนังเป็นหลาย `fill_box`
+segment ที่ต่อเนื่องกันตามแนวผนัง (ขอบอยู่หลังช่องสุดท้ายของแต่ละกลุ่ม ไม่ตัด hole,
+ไม่มีช่องว่าง/ทับซ้อน) และ journal แยกต่อ segment เพื่อให้ `undo_last` ยังย้อนทีละ
+op; `summary.ops_count` / `applied.executed` ยังนับเป็น ops ของแผน (ผนังละ 1)
+ดังนั้นจำนวน op ที่ journal/queue อาจมากกว่า `ops_count` — และไม่ต้องใช้
+`window_spacing ~10` หลบข้อจำกัดเดิมอีก (เช่น plan กว้าง 60 ที่ spacing 3 ได้ผนังหน้า
+21 ช่อง แบ่งเป็น 2 segment)

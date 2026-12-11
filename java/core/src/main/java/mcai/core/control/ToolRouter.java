@@ -68,12 +68,22 @@ public final class ToolRouter {
     private volatile Providers.Actions actions;
     private volatile boolean actionsEnabled;
     private volatile java.util.function.Consumer<String> actionAudit = line -> { };
+    private volatile java.util.function.Consumer<String> planAudit = line -> { };
+    private volatile Providers.PlanPrompt planPrompt;
     private volatile Set<String> deniedBlocks = DeniedBlocks.DEFAULT;
     private volatile AccessMode accessMode = AccessMode.DEVELOPMENT_DEFAULT;
+    private final PlanRegistry plans = new PlanRegistry();
+    private final Map<String, String> sessionRequesters = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.regex.Pattern REQUESTER_NAME =
+        java.util.regex.Pattern.compile("[A-Za-z0-9_]{1,32}");
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
         "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob");
+
+    /** Typed live-action tools allowed inside a plan. */
+    private static final Set<String> ACTION_TOOLS = Set.of(
+        "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound");
 
     /** World ops allowed inside apply_ops (no session/control/spawn tools). */
     private static final Set<String> BATCH_OPS = Set.of(
@@ -154,6 +164,16 @@ public final class ToolRouter {
     /** Audit sink; platforms pass their INFO logger. One line per action call. */
     public void setActionAudit(java.util.function.Consumer<String> sink) {
         this.actionAudit = sink == null ? line -> { } : sink;
+    }
+
+    /** Audit sink for plan submit/approve/deny/expire lines. */
+    public void setPlanAudit(java.util.function.Consumer<String> sink) {
+        this.planAudit = sink == null ? line -> { } : sink;
+    }
+
+    /** Wires the askeverytime chat prompt (Paper buttons); null disables the out-of-band prompt. */
+    public void setPlanPrompt(Providers.PlanPrompt prompt) {
+        this.planPrompt = prompt;
     }
 
     /** User-configurable deny-list; null restores the default three blocked ids. */
@@ -266,6 +286,8 @@ public final class ToolRouter {
                 case "list_templates" -> listTemplates();
                 case "compose_zone" -> composeZone(args);
                 case "apply_ops" -> applyOps(args);
+                case "submit_plan" -> submitPlan(args);
+                case "plan_status" -> planStatus(args);
                 case "plan_layout" -> planLayout(args);
                 case "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"
                     -> action(tool, args, who);
@@ -289,15 +311,25 @@ public final class ToolRouter {
         int dz = extent.path("dz").asInt(0);
         if (dx <= 0 || dy <= 0 || dz <= 0) return Result.err("schema", "extent must be positive");
         int rotation = a.path("rotation").asInt(0);
+        String requester = a.path("requester").asText("").trim();
+        if (!requester.isEmpty()) {
+            String err = validateRequester(requester);
+            if (err != null) return requesterError(err, requester);
+        } else if (accessMode == AccessMode.ASK_EVERY_TIME) {
+            return Result.err("requester_required",
+                "access mode askeverytime requires requester (online player name that receives the approval prompt)");
+        }
         try {
             SessionRegistry.Session s = sessions.start(new SessionRegistry.StartInput(
                 a.path("name").asText("session"), a.path("adapter_id").asText("paper-1"),
                 origin.get(0).asInt(), origin.get(1).asInt(), origin.get(2).asInt(), Rotation.of(rotation),
                 dx, dy, dz, a.path("fine_edit").asBoolean(false), clock.getAsLong()));
+            if (!requester.isEmpty()) sessionRequesters.put(s.id(), requester);
             ObjectNode out = MAPPER.createObjectNode();
             out.put("id", s.id());
             out.put("name", s.name());
             out.put("adapterId", s.adapterId());
+            if (!requester.isEmpty()) out.put("requester", requester);
             ObjectNode caps = out.putObject("capabilities");
             caps.put("topdown_png", true);
             caps.put("native_templates", true);
@@ -308,6 +340,7 @@ public final class ToolRouter {
             caps.put("read_map", mapReader != null);
             caps.put("read_entities", mapReader != null);
             caps.put("actions", actionsEnabled && actions != null);
+            caps.put("plan_approval", accessMode != AccessMode.ASK_EVERY_TIME || planPrompt != null);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
         } catch (IllegalStateException e) {
@@ -325,6 +358,8 @@ public final class ToolRouter {
         payload.put("keep_blocks", keepBlocks);
         journal.enqueue(s.id(), "session_end", payload);
         sessions.end(s.id());
+        plans.clear(s.id());
+        sessionRequesters.remove(s.id());
         drainer.kick(s.id());
         ObjectNode out = MAPPER.createObjectNode();
         out.put("id", s.id());
@@ -957,6 +992,257 @@ public final class ToolRouter {
         out.put("seq", first);
         out.put("seq_end", last);
         return Result.ok(out);
+    }
+
+    /** Stable machine code + message for an online-requester check. */
+    private String validateRequester(String name) {
+        if (name == null || !REQUESTER_NAME.matcher(name).matches()) return "requester_unknown";
+        for (Map<String, Object> row : playerProvider.players()) {
+            Object candidate = row.get("name");
+            if (candidate != null && candidate.toString().equalsIgnoreCase(name)) return null;
+        }
+        return "requester_offline";
+    }
+
+    private static Result requesterError(String code, String name) {
+        if ("requester_unknown".equals(code)) {
+            return Result.err(code, "requester must be an online player name (1..32 [A-Za-z0-9_])");
+        }
+        return Result.err(code, "requester " + name + " is not online on this adapter; ask the owner for an online player name");
+    }
+
+    private void planAudit(String line) {
+        try {
+            planAudit.accept(line);
+        } catch (RuntimeException ignored) {
+            // logging must never break dispatch
+        }
+    }
+
+    /** Validates one ops batch shape (1..256 supported batch ops); null on success. */
+    private static String validateBatch(JsonNode batch) {
+        if (!batch.isArray() || batch.isEmpty() || batch.size() > PlanRegistry.MAX_OPS_PER_BATCH) {
+            return "each ops batch must be an array of 1.." + PlanRegistry.MAX_OPS_PER_BATCH + " ops";
+        }
+        for (JsonNode entry : batch) {
+            if (!entry.isObject()) return "each batch op must be an object with an op field";
+            String opName = entry.path("op").asText("");
+            if (!BATCH_OPS.contains(opName)) return "unsupported batch op: " + opName;
+        }
+        return null;
+    }
+
+    /**
+     * submit_plan: askeverytime stores a pending plan and prompts the requester;
+     * autoapprove/fullaccess execute immediately (ops batches first, then
+     * actions). Plans are the only way to mutate outside fullaccess.
+     */
+    private Result submitPlan(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        String summary = a.path("summary").asText("");
+        if (summary.isEmpty() || summary.length() > PlanRegistry.MAX_SUMMARY) {
+            return Result.err("schema", "summary must be 1.." + PlanRegistry.MAX_SUMMARY + " chars");
+        }
+        String requester = a.path("requester").asText("").trim();
+        if (requester.isEmpty()) requester = sessionRequesters.getOrDefault(s.id(), "");
+        if (!requester.isEmpty()) {
+            String err = validateRequester(requester);
+            if (err != null) return requesterError(err, requester);
+        }
+
+        JsonNode ops = a.get("ops");
+        JsonNode batchesNode = a.get("ops_batches");
+        if (ops != null && !ops.isNull() && batchesNode != null && !batchesNode.isNull()) {
+            return Result.err("schema", "use ops or ops_batches, not both");
+        }
+        List<JsonNode> batches = new ArrayList<>();
+        if (ops != null && !ops.isNull()) {
+            String err = validateBatch(ops);
+            if (err != null) return Result.err("schema", err);
+            batches.add(ops.deepCopy());
+        } else if (batchesNode != null && !batchesNode.isNull()) {
+            if (!batchesNode.isArray() || batchesNode.isEmpty() || batchesNode.size() > PlanRegistry.MAX_BATCHES) {
+                return Result.err("schema", "ops_batches must be an array of 1.." + PlanRegistry.MAX_BATCHES + " batches");
+            }
+            for (JsonNode batch : batchesNode) {
+                String err = validateBatch(batch);
+                if (err != null) return Result.err("schema", err);
+                batches.add(batch.deepCopy());
+            }
+        }
+
+        JsonNode actionsNode = a.get("actions");
+        List<PlanRegistry.ActionCall> actions = new ArrayList<>();
+        if (actionsNode != null && !actionsNode.isNull()) {
+            if (!actionsNode.isArray() || actionsNode.isEmpty() || actionsNode.size() > PlanRegistry.MAX_ACTIONS) {
+                return Result.err("schema", "actions must be an array of 1.." + PlanRegistry.MAX_ACTIONS + " typed calls");
+            }
+            for (int i = 0; i < actionsNode.size(); i++) {
+                JsonNode call = actionsNode.get(i);
+                String tool = call.path("tool").asText("");
+                if (!ACTION_TOOLS.contains(tool)) {
+                    return Result.err("schema", "actions[" + i + "] unknown action tool: " + tool);
+                }
+                JsonNode args = call.path("args");
+                if (!args.isObject()) return Result.err("schema", "actions[" + i + "] args must be an object");
+                String err = Actions.validate(tool, args);
+                if (err != null) return Result.err("schema", "actions[" + i + "] " + err);
+                actions.add(new PlanRegistry.ActionCall(tool, (ObjectNode) args.deepCopy()));
+            }
+        }
+        if (batches.isEmpty() && actions.isEmpty()) {
+            return Result.err("schema", "plan must include ops, ops_batches or actions");
+        }
+        if (accessMode == AccessMode.ASK_EVERY_TIME && requester.isEmpty()) {
+            return Result.err("requester_required",
+                "access mode askeverytime requires requester (online player name) or session_start(requester)");
+        }
+
+        long now = clock.getAsLong();
+        PlanRegistry.Plan plan;
+        try {
+            plan = plans.create(s.id(), requester, summary, batches, actions, now);
+        } catch (PlanRegistry.PlanException e) {
+            return Result.err(e.code(), e.getMessage());
+        }
+        int opsTotal = plan.opsTotal();
+        planAudit("plan audit: submit plan=" + plan.id() + " session=" + s.id() + " requester="
+            + (requester.isEmpty() ? "-" : requester) + " mode=" + accessMode.id() + " ops=" + opsTotal
+            + " batches=" + batches.size() + " actions=" + actions.size());
+
+        if (accessMode == AccessMode.ASK_EVERY_TIME) {
+            boolean promptSent = false;
+            Providers.PlanPrompt prompt = planPrompt;
+            if (prompt != null) {
+                try {
+                    promptSent = prompt.prompt(requester, plan.id(), summary, batches.size(), actions.size(),
+                        PlanRegistry.TTL_MS / 1000);
+                } catch (RuntimeException ignored) {
+                    // prompt delivery must not fail the plan; the command path still works
+                }
+            }
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("plan_id", plan.id());
+            out.put("status", PlanRegistry.Status.PENDING.id());
+            out.put("requester", requester);
+            out.put("expires_in_s", PlanRegistry.TTL_MS / 1000);
+            out.put("ops_total", opsTotal);
+            out.put("batches", batches.size());
+            out.put("actions_total", actions.size());
+            out.put("prompt_sent", promptSent);
+            return Result.ok(out);
+        }
+        return Result.ok(executePlan(plan, "plan:" + plan.id()));
+    }
+
+    /** plan_status: bounded view (status + counters + first error), never echoes payloads. */
+    private Result planStatus(JsonNode a) {
+        String planId = a.path("plan_id").asText("");
+        if (planId.isEmpty() || planId.length() > 64) return Result.err("schema", "plan_id is required");
+        PlanRegistry.Plan plan = plans.get(planId, clock.getAsLong());
+        if (plan == null) return Result.err("plan_not_found", "unknown plan: " + planId);
+        return Result.ok(planView(plan, clock.getAsLong()));
+    }
+
+    private ObjectNode planView(PlanRegistry.Plan plan, long now) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("plan_id", plan.id());
+        out.put("status", plan.status().id());
+        if (!plan.requester().isEmpty()) out.put("requester", plan.requester());
+        out.put("summary", plan.summary().length() > 200 ? plan.summary().substring(0, 200) : plan.summary());
+        out.put("ops_total", plan.opsTotal());
+        out.put("batches", plan.batches());
+        out.put("executed", plan.executed());
+        out.put("remaining", plan.remaining());
+        out.put("actions_total", plan.actionsTotal());
+        out.put("actions_executed", plan.actionsExecuted());
+        if (plan.status() == PlanRegistry.Status.PENDING) {
+            out.put("expires_in_s", Math.max(0, (plan.expiresAt() - now) / 1000));
+        }
+        if (plan.firstError() != null) out.put("first_error", plan.firstError());
+        return out;
+    }
+
+    /** Server-side plan execution: ops batches in order, then actions; stops at the first error. */
+    private ObjectNode executePlan(PlanRegistry.Plan plan, String who) {
+        long now = clock.getAsLong();
+        plans.approve(plan, now);
+        int executed = 0;
+        int actionsDone = 0;
+        for (JsonNode batch : plan.opsBatches()) {
+            ObjectNode batchArgs = MAPPER.createObjectNode();
+            batchArgs.put("session_id", plan.sessionId());
+            batchArgs.set("ops", batch);
+            ToolRouter.Result r = applyOps(batchArgs);
+            if (!r.ok()) {
+                return finishFailed(plan, executed, actionsDone, r.code() + ": " + r.error());
+            }
+            JsonNode body = r.body();
+            executed += body.path("executed").asInt(0);
+            if (body.has("error_index")) {
+                String code = body.path("code").asText("error");
+                String error = body.path("error").asText("batch failed");
+                return finishFailed(plan, executed, actionsDone,
+                    "op[" + (executed - body.path("executed").asInt(0) + body.path("error_index").asInt()) + "] "
+                        + code + ": " + error);
+            }
+        }
+        for (int i = 0; i < plan.actions().size(); i++) {
+            PlanRegistry.ActionCall call = plan.actions().get(i);
+            ToolRouter.Result r = action(call.tool(), call.args(), who);
+            if (!r.ok()) {
+                return finishFailed(plan, executed, actionsDone, "action[" + i + "] " + r.code() + ": " + r.error());
+            }
+            actionsDone++;
+        }
+        plans.executed(plan, executed, actionsDone, clock.getAsLong());
+        planAudit("plan audit: executed plan=" + plan.id() + " ops=" + executed + " actions=" + actionsDone);
+        return planView(plan, clock.getAsLong());
+    }
+
+    private ObjectNode finishFailed(PlanRegistry.Plan plan, int executed, int actionsDone, String error) {
+        String bounded = error.length() > 300 ? error.substring(0, 300) : error;
+        plans.failed(plan, executed, actionsDone, bounded, clock.getAsLong());
+        planAudit("plan audit: failed plan=" + plan.id() + " executed=" + executed + " remaining="
+            + (plan.opsTotal() - executed) + " error=" + bounded);
+        return planView(plan, clock.getAsLong());
+    }
+
+    /** Command path: approve and execute a stored pending plan (requester or op only). */
+    public Result approvePlan(String planId, String actor, boolean op) {
+        long now = clock.getAsLong();
+        PlanRegistry.Plan plan;
+        try {
+            plan = plans.requirePending(planId, actor, op, now);
+        } catch (PlanRegistry.PlanException e) {
+            return Result.err(e.code(), e.getMessage());
+        }
+        planAudit("plan audit: approve plan=" + planId + " by=" + actor);
+        return Result.ok(executePlan(plan, "plan-approve:" + actor));
+    }
+
+    /** Command path: deny a stored pending plan (requester or op only). */
+    public Result denyPlan(String planId, String actor, boolean op) {
+        long now = clock.getAsLong();
+        PlanRegistry.Plan plan;
+        try {
+            plan = plans.requirePending(planId, actor, op, now);
+        } catch (PlanRegistry.PlanException e) {
+            return Result.err(e.code(), e.getMessage());
+        }
+        plans.deny(plan, now);
+        planAudit("plan audit: deny plan=" + planId + " by=" + actor);
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("plan_id", plan.id());
+        out.put("status", PlanRegistry.Status.DENIED.id());
+        return Result.ok(out);
+    }
+
+    /** True when the player still has a pending plan (command gates use this per call). */
+    public boolean hasPendingRequester(String playerName) {
+        return plans.hasPendingRequester(playerName, clock.getAsLong());
     }
 
     /**

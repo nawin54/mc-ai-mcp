@@ -60,6 +60,15 @@ public interface Providers {
     }
 
     /**
+     * In-game approval prompt for askeverytime plans. Implementations message
+     * the requester (clickable buttons where supported) and return false when
+     * the player is offline or the platform has no chat prompt.
+     */
+    interface PlanPrompt {
+        boolean prompt(String player, String planId, String summary, int batches, int actions, long ttlSeconds);
+    }
+
+    /**
      * Opt-in live actions backing teleport_player/give_item/send_message/
      * set_time/set_weather/play_sound. Implementations marshal to the world
      * thread and throw {@link ActionError} for user-visible failures

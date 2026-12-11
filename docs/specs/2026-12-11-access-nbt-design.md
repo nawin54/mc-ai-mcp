@@ -53,8 +53,11 @@ Notes:
   `MC_AI_ACCESS=<mode>` wins over the file when set.
 - Live apply: switching the mode does not require a restart; the router reads the mode
   per call. Switching emits one INFO audit line with old/new mode and the actor.
-- Default on upgrade: **`askeverytime`** (safe default). This is a behavior change from
-  v0.14.x and must be called out in the release notes. See Open Questions.
+- Default on upgrade: **`askeverytime`** at release. Sequencing: during v0.15.0
+  development the effective default stays `fullaccess` so existing direct flows keep
+  working until the plan flow (T-100) is merged; the release commit flips the default to
+  `askeverytime` and the release notes call out the change. This is a behavior change
+  from v0.14.x. See Open Questions / Decisions.
 - Enforcement points: MCP layer-1 validation + router (Java) and the TS broker path must
   return the same codes.
 
@@ -161,11 +164,17 @@ Notes:
 - Backward compatibility: v0.14.x configs keep working; without `access-mode` the server
   uses the new default (`askeverytime`) and `enable-actions` defaults to true.
 
-## 13. Open questions (owner review)
+## 13. Decisions (2026-12-11 overnight, reversible on owner review)
 
-1. Default access mode: `askeverytime` (safe, recommended) vs `fullaccess` (compat).
-2. NBT allowlist: is the v0.15.0 list sufficient, or should only `custom name` be allowed
-   before allowing attributes/components?
-3. Plan TTL: 120 s vs 60 s (direct-AI preview uses 60 s).
-4. Actions inside plans for askeverytime/autoapprove: confirm this flow (vs requiring
-   `fullaccess` for actions).
+The owner asked to proceed with v0.15.0 overnight. The following recommended answers are
+adopted for implementation; change them in this section if the morning review disagrees:
+
+1. Default access mode: `fullaccess` during development, **`askeverytime` in the release
+   build** (safe default; release notes call it out).
+2. NBT allowlist for plan-based writes: the v0.15.0 list in section 2 (CustomName,
+   CustomNameVisible, PersistenceRequired, NoAI, Silent, Invulnerable, basic Attributes,
+   item display components); everything else needs `fullaccess`.
+3. Plan TTL: 120 s for access-mode approval; the direct-AI preview keeps its 60 s.
+4. Actions inside plans for `askeverytime`/`autoapprove`: yes (actions are plan items);
+   `fullaccess` executes them directly. `enable-actions` default flips to true only in the
+   release build (v0.15.0), together with the release notes.

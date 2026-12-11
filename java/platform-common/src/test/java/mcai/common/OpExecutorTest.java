@@ -7,7 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
+import mcai.core.control.Providers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -19,7 +21,11 @@ class OpExecutorTest {
     }
 
     private static JsonNode op(String type, String payloadJson) throws Exception {
-        return MAPPER.readTree("{\"seq\":1,\"type\":\"" + type + "\",\"payload\":" + payloadJson + "}");
+        return opSeq(1, type, payloadJson);
+    }
+
+    private static JsonNode opSeq(long seq, String type, String payloadJson) throws Exception {
+        return MAPPER.readTree("{\"seq\":" + seq + ",\"type\":\"" + type + "\",\"payload\":" + payloadJson + "}");
     }
 
     @Test
@@ -190,6 +196,53 @@ class OpExecutorTest {
             "{\"session_id\":\"s1\",\"kind\":\"text\",\"text\":\"hi\",\"pos\":[0,64,0]}"));
         assertFalse(out.ok());
         assertEquals("display_unsupported", out.reason());
+    }
+
+    @Test
+    void summonMobFailureNamesTheEntityTypeAndRecordsLastError(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        world.failSummon = true;
+        OpExecutor ex = executor(world, dir);
+        OpExecutor.Outcome out = ex.apply(op("summon_mob",
+            "{\"session_id\":\"s1\",\"pos\":[0,64,0],\"type\":\"minecraft:cow\"}"));
+        assertFalse(out.ok());
+        assertEquals("entity_decor_unsupported: minecraft:cow", out.reason());
+        List<Providers.RecentError> errors = ex.recentErrors("s1");
+        assertEquals(1, errors.size());
+        Providers.RecentError e = errors.get(0);
+        assertEquals(1L, e.seq());
+        assertEquals("summon_mob", e.op());
+        assertEquals("entity_decor_unsupported", e.code());
+        assertEquals("entity_decor_unsupported: minecraft:cow", e.message());
+        assertTrue(ex.recentErrors("other").isEmpty(), "errors are per session");
+    }
+
+    @Test
+    void summonMobSuccessReturnsTrackedRefAndRecordsNoError(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        assertTrue(ex.apply(op("summon_mob",
+            "{\"session_id\":\"s1\",\"pos\":[0,64,0],\"type\":\"minecraft:cow\",\"name\":\"Bessie\"}")).ok());
+        assertEquals(1, ex.entityCount("s1"));
+        assertEquals("summon_mob", world.spawned.get("fake-e1"));
+        assertTrue(ex.recentErrors("s1").isEmpty(), "applied ops never populate the error ring");
+    }
+
+    @Test
+    void recentErrorsRingKeepsNewestThreeAndSessionEndClears(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        world.failSummon = true;
+        OpExecutor ex = executor(world, dir);
+        for (int seq = 1; seq <= 5; seq++) {
+            ex.apply(opSeq(seq, "summon_mob",
+                "{\"session_id\":\"s1\",\"pos\":[0,64,0],\"type\":\"minecraft:cow\"}"));
+        }
+        List<Providers.RecentError> errors = ex.recentErrors("s1");
+        assertEquals(OpExecutor.RECENT_ERROR_MAX, errors.size());
+        assertEquals(List.of(3L, 4L, 5L), errors.stream().map(Providers.RecentError::seq).toList(),
+            "newest last, older entries dropped");
+        assertTrue(ex.apply(op("session_end", "{\"session_id\":\"s1\",\"keep_blocks\":true}")).ok());
+        assertTrue(ex.recentErrors("s1").isEmpty(), "session_end clears the ring");
     }
 
     @Test

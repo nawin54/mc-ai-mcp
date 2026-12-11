@@ -138,6 +138,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setDeniedBlocks(config.deniedBlocks());
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
+        router.setErrorProvider(executor::recentErrors);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         router.setRegistryProvider(this::registryIds);
         if (deep != null) router.setDeepReader(deep);

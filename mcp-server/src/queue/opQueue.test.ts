@@ -24,6 +24,22 @@ describe("OpQueue", () => {
     expect(q.get(op.seq)?.state).toBe("rejected");
     expect(q.get(op.seq)?.reason).toBe("out_of_extent");
   });
+  it("recentRejected keeps the newest three reasons without payloads", () => {
+    const q = new OpQueue(":memory:");
+    for (let i = 0; i < 5; i++) {
+      const op = q.enqueue("s1", i === 4 ? "summon_mob" : "fill_box", { nbt: "secret", box: i });
+      q.markRejected(op.seq, i === 4 ? "entity_decor_unsupported: minecraft:cow" : "out_of_extent");
+    }
+    const ok = q.enqueue("s1", "set_block", { block: "minecraft:stone" });
+    q.markApplied(ok.seq);
+    const recent = q.recentRejected("s1");
+    expect(recent.map((e) => e.seq)).toEqual([3, 4, 5]);
+    expect(recent[2]).toEqual({
+      seq: 5, op: "summon_mob", code: "entity_decor_unsupported", message: "entity_decor_unsupported: minecraft:cow",
+    });
+    expect(JSON.stringify(recent)).not.toContain("secret");
+    expect(q.recentRejected("other")).toEqual([]);
+  });
   it("cancelAll cancels queued ops but keeps history", () => {
     const q = new OpQueue(":memory:");
     q.enqueue("s1", "fill_box", {});

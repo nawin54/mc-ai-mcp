@@ -209,7 +209,10 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   if (name === "get_status") {
     const list = ctx.sessions.list();
     return {
-      sessions: list,
+      sessions: list.map((s) => {
+        const recent = ctx.queue.recentRejected(s.id);
+        return recent.length ? { ...s, recent_errors: recent } : s;
+      }),
       queue: list.map((s) => ({ session_id: s.id, depth: ctx.queue.depth(s.id) })),
       adapters: ctx.hub?.metrics() ?? [],
     };

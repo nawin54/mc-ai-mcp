@@ -94,6 +94,22 @@ describe("handlers", () => {
     sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
     const r: any = await handleTool("get_status", {}, ctx);
     expect(r.sessions).toHaveLength(1);
+    expect(r.sessions[0].recent_errors).toBeUndefined();
+  });
+
+  it("get_status surfaces async spawn rejections per session", async () => {
+    const { ctx, sessions, queue } = setup();
+    const s = sessions.start({ name: "cow", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    const ticket: any = await handleTool("summon_mob", { session_id: s.id, pos: [1,64,1], type: "minecraft:cow" }, ctx);
+    queue.markRejected(ticket.seq, "entity_decor_unsupported: minecraft:cow");
+    const r: any = await handleTool("get_status", {}, ctx);
+    expect(r.sessions).toHaveLength(1);
+    expect(r.sessions[0].recent_errors).toEqual([{
+      seq: ticket.seq,
+      op: "summon_mob",
+      code: "entity_decor_unsupported",
+      message: "entity_decor_unsupported: minecraft:cow",
+    }]);
   });
 
   it("queue_control cancel empties the queue", async () => {

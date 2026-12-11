@@ -323,6 +323,28 @@ class ToolRouterTest {
     }
 
     @Test
+    void statusExposesRecentErrorsFromProviderAndBoundsToThree() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        JsonNode before = h.ok("get_status", "{}");
+        assertFalse(before.path("sessions").get(0).has("recent_errors"), "no provider -> no field");
+
+        h.router.setErrorProvider(s -> List.of(
+            new Providers.RecentError(5, "set_block", "denied_block", "denied_block:minecraft:bedrock"),
+            new Providers.RecentError(6, "spawn_display", "display_unsupported", "display_unsupported"),
+            new Providers.RecentError(7, "summon_mob", "entity_decor_unsupported", "entity_decor_unsupported: minecraft:cow"),
+            new Providers.RecentError(8, "paste_template", "unknown_template", "unknown_template"),
+            new Providers.RecentError(9, "undo_last", "nothing_to_undo", "nothing_to_undo")));
+        JsonNode errs = h.ok("get_status", "{}").path("sessions").get(0).path("recent_errors");
+        assertEquals(3, errs.size(), "payload stays bounded to the newest three");
+        assertEquals(7, errs.get(0).path("seq").asLong());
+        assertEquals("summon_mob", errs.get(0).path("op").asText());
+        assertEquals("entity_decor_unsupported", errs.get(0).path("code").asText());
+        assertEquals("entity_decor_unsupported: minecraft:cow", errs.get(0).path("message").asText());
+        assertEquals(9, errs.get(2).path("seq").asLong());
+    }
+
+    @Test
     void heightmapAndPngFallback() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

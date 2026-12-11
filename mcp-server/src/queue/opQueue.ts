@@ -2,6 +2,8 @@ import Database from "better-sqlite3";
 
 export type OpState = "queued" | "dispatched" | "applied" | "rejected" | "canceled";
 export type Op = { seq: number; sessionId: string; type: string; payload: unknown; state: OpState; reason?: string };
+/** One failed op surfaced by get_status; never carries payload/args data. */
+export type RecentOpError = { seq: number; op: string; code: string; message: string };
 
 export class OpQueue {
   private db: Database.Database;
@@ -38,6 +40,17 @@ export class OpQueue {
   }
   cancelAll(sessionId: string): void {
     this.db.prepare("UPDATE ops SET state='canceled' WHERE session_id=? AND state IN ('queued','dispatched')").run(sessionId);
+  }
+  /** Recent rejected ops for one session, newest last, bounded to `limit` (get_status ring). */
+  recentRejected(sessionId: string, limit = 3): RecentOpError[] {
+    const rows = this.db.prepare(
+      "SELECT seq, type, reason FROM ops WHERE session_id=? AND state='rejected' ORDER BY seq DESC LIMIT ?")
+      .all(sessionId, limit) as Array<{ seq: number; type: string; reason: string | null }>;
+    return rows.map((r) => {
+      const message = String(r.reason ?? "rejected").slice(0, 160);
+      const colon = message.indexOf(":");
+      return { seq: r.seq, op: r.type, code: colon > 0 ? message.slice(0, colon) : message, message };
+    }).reverse();
   }
   private anySession(seq: number): string {
     const r = this.db.prepare("SELECT session_id FROM ops WHERE seq=? LIMIT 1").get(seq) as any;

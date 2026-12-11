@@ -13,6 +13,7 @@ final class FakeWorldOps implements WorldOps {
     final Map<String, String> world = new HashMap<>();
     final Map<String, String> spawned = new LinkedHashMap<>();
     boolean failDisplay = false;
+    boolean failSummon = false;
     private int entitySeq = 0;
 
     private static String key(int x, int y, int z) {
@@ -106,6 +107,7 @@ final class FakeWorldOps implements WorldOps {
     @Override
     public String spawnEntity(String opType, int x, int y, int z, JsonNode spec) {
         if (failDisplay && "spawn_display".equals(opType)) return null;
+        if (failSummon && "summon_mob".equals(opType)) return null;
         String ref = "fake-e" + (++entitySeq);
         spawned.put(ref, opType);
         return ref;

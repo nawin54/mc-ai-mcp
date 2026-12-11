@@ -303,15 +303,50 @@ public final class PaperWorldWriter implements WorldOps {
     }
 
     private String summonMob(int x, int y, int z, JsonNode spec) {
-        String typeId = spec.path("type").asText("");
-        EntityType type = resolveEntityType(typeId);
+        EntityType type = resolveEntityType(spec.path("type").asText(""));
         if (type == null) return null;
-        Class<? extends Entity> cls = type.getEntityClass();
-        if (cls == null) return null;
-        Entity entity = world.spawn(new Location(world, x + 0.5, y, z + 0.5), cls);
+        Location loc = new Location(world, x + 0.5, y, z + 0.5);
+        Entity entity = spawnByType(loc, type);
+        if (entity == null) entity = spawnByClass(loc, type);
+        if (entity == null) return null;
         String name = spec.path("name").asText("");
-        if (!name.isEmpty()) applyCustomName(entity, name);
+        if (!name.isEmpty()) {
+            try {
+                applyCustomName(entity, name);
+            } catch (RuntimeException | LinkageError ignored) {
+                // the name is cosmetic; a naming failure must not fail the spawn
+            }
+        }
         return entity.getUniqueId().toString();
+    }
+
+    /**
+     * World/RegionAccessor#spawnEntity(Location, EntityType) via reflection: the
+     * method moved to RegionAccessor in 1.17+ and EntityType became a registry
+     * interface on 1.21.3+, so a direct call breaks across server versions.
+     */
+    private Entity spawnByType(Location loc, EntityType type) {
+        try {
+            Method m = world.getClass().getMethod("spawnEntity", Location.class, EntityType.class);
+            Object spawned = m.invoke(world, loc, type);
+            return spawned instanceof Entity entity ? entity : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /** Class-based spawn fallback for servers without spawnEntity(Location, EntityType). */
+    private Entity spawnByClass(Location loc, EntityType type) {
+        try {
+            Method classGetter = EntityType.class.getMethod("getEntityClass");
+            Object cls = classGetter.invoke(type);
+            if (!(cls instanceof Class<?> entityClass)) return null;
+            Method m = world.getClass().getMethod("spawn", Location.class, Class.class);
+            Object spawned = m.invoke(world, loc, entityClass);
+            return spawned instanceof Entity entity ? entity : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return null;
+        }
     }
 
     private static void applyCustomName(Entity entity, String name) {
@@ -331,26 +366,49 @@ public final class PaperWorldWriter implements WorldOps {
         }
     }
 
-    /** Namespaced id ("minecraft:pig") to EntityType across the 1.16-1.21 registry eras. */
+    /** Namespaced id ("minecraft:pig" or "pig") to EntityType across the 1.16-1.21 registry eras. */
     private static EntityType resolveEntityType(String typeId) {
         if (typeId == null || typeId.isEmpty()) return null;
-        String path = typeId.contains(":") ? typeId.substring(typeId.indexOf(':') + 1) : typeId;
+        String path = (typeId.contains(":") ? typeId.substring(typeId.indexOf(':') + 1) : typeId)
+            .toLowerCase(Locale.ROOT);
+        if (path.isEmpty()) return null;
         String constant = path.toUpperCase(Locale.ROOT).replace('-', '_').replace('.', '_');
         try {
-            return (EntityType) EntityType.class.getField(constant).get(null);
-        } catch (ReflectiveOperationException ignored) {
+            Object field = EntityType.class.getField(constant).get(null);
+            if (field instanceof EntityType type) return type;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
             // 1.21.3+ keeps constants in the registry instead of fields
         }
+        return registryEntityType(path);
+    }
+
+    /** Registry lookup by key, then a key scan for Registry builds without get(NamespacedKey). */
+    private static EntityType registryEntityType(String path) {
         try {
             Class<?> registryClass = Class.forName("org.bukkit.Registry");
             Object registry = registryClass.getField("ENTITY_TYPE").get(null);
             Class<?> keyClass = Class.forName("org.bukkit.NamespacedKey");
             Object key = keyClass.getMethod("minecraft", String.class).invoke(null, path);
             Object result = registryClass.getMethod("get", keyClass).invoke(registry, key);
-            return result instanceof EntityType type ? type : null;
-        } catch (ReflectiveOperationException e) {
-            return null;
+            if (result instanceof EntityType type) return type;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // registry shape differs between server versions; try the scan below
         }
+        try {
+            Class<?> registryClass = Class.forName("org.bukkit.Registry");
+            Object registry = registryClass.getField("ENTITY_TYPE").get(null);
+            if (registry instanceof Iterable<?> values) {
+                Method keyGetter = EntityType.class.getMethod("getKey");
+                for (Object value : values) {
+                    if (!(value instanceof EntityType type)) continue;
+                    Object key = keyGetter.invoke(type);
+                    if (key != null && ("minecraft:" + path).equals(String.valueOf(key))) return type;
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // no registry on this server
+        }
+        return null;
     }
 
     /** Display entities via reflection so legacy jars (no Display classes) still compile. */

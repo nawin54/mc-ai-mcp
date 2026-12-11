@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import mcai.core.DeniedBlocks;
 import mcai.core.TemplateCodec;
+import mcai.core.control.Providers;
 
 /**
  * Applies queued ops to a world. Snapshots are taken before the first write
@@ -29,6 +32,9 @@ public final class OpExecutor {
 
     /** Default entity budget per session. */
     public static final int DEFAULT_ENTITY_MAX = 512;
+    /** Max recent failures kept per session for get_status (small and args-free). */
+    public static final int RECENT_ERROR_MAX = 3;
+    private static final int RECENT_ERROR_MESSAGE_MAX = 160;
 
     private record EntityRec(long seq, String ref, String type) {}
 
@@ -38,6 +44,7 @@ public final class OpExecutor {
     private final TemplateStore templates;
     private final int entityMax;
     private final Map<String, List<EntityRec>> entities = new HashMap<>();
+    private final Map<String, Deque<Providers.RecentError>> recentErrors = new HashMap<>();
     /** Adapter-side deny-list; enforced again at apply even when layer 1 already rejected. */
     private volatile Set<String> denied = DeniedBlocks.DEFAULT;
 
@@ -78,7 +85,25 @@ public final class OpExecutor {
         }
         long ms = (System.nanoTime() - t0) / 1_000_000L;
         TimingLog.opApply(ts, seq, type, outcome.ok(), outcome.reason(), ms, blocksOf(type, p));
+        if (!outcome.ok()) recordError(p.path("session_id").asText(""), seq, type, outcome.reason());
         return outcome;
+    }
+
+    /** Newest-last failed ops for one session; empty when none or unknown. */
+    public synchronized List<Providers.RecentError> recentErrors(String sessionId) {
+        Deque<Providers.RecentError> ring = recentErrors.get(sessionId);
+        return ring == null ? List.of() : List.copyOf(ring);
+    }
+
+    private synchronized void recordError(String sessionId, long seq, String op, String reason) {
+        if (sessionId == null || sessionId.isEmpty() || reason == null) return;
+        int colon = reason.indexOf(':');
+        String code = colon > 0 ? reason.substring(0, colon) : reason;
+        String message = reason.length() > RECENT_ERROR_MESSAGE_MAX
+            ? reason.substring(0, RECENT_ERROR_MESSAGE_MAX) : reason;
+        Deque<Providers.RecentError> ring = recentErrors.computeIfAbsent(sessionId, k -> new ArrayDeque<>());
+        ring.addLast(new Providers.RecentError(seq, op, code, message));
+        while (ring.size() > RECENT_ERROR_MAX) ring.removeFirst();
     }
 
     private Outcome applyInner(long seq, String type, JsonNode p) {
@@ -389,7 +414,12 @@ public final class OpExecutor {
         if (list.size() >= entityMax) return Outcome.rejected("entity_limit");
         String ref = world.spawnEntity(type, x, y, z, p);
         if (ref == null) {
-            return Outcome.rejected(type.equals("spawn_display") ? "display_unsupported" : "entity_decor_unsupported");
+            String reason = type.equals("spawn_display") ? "display_unsupported" : "entity_decor_unsupported";
+            if (type.equals("summon_mob")) {
+                String entityType = p.path("type").asText("");
+                if (!entityType.isEmpty()) reason += ": " + entityType;
+            }
+            return Outcome.rejected(reason);
         }
         list.add(new EntityRec(seq, ref, type));
         snapshots.push(new SnapshotRing.Snap(seq, "entity:" + type, x, y, z, ref.getBytes(StandardCharsets.UTF_8)));
@@ -401,6 +431,9 @@ public final class OpExecutor {
         List<EntityRec> list = entities.remove(sid);
         if (list != null && !p.path("keep_blocks").asBoolean(true)) {
             for (EntityRec rec : list) world.removeEntity(rec.ref());
+        }
+        synchronized (this) {
+            recentErrors.remove(sid);
         }
         return Outcome.applied();
     }

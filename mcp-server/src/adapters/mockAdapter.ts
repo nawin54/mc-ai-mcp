@@ -52,6 +52,9 @@ export class MockAdapter {
   dispatchLog: number[] = [];
   /** Opt-in action calls received (test observability for the action tools). */
   actionLog: Array<{ tool: string; args: Record<string, unknown> }> = [];
+  /** NBT writes received (test observability; the mock stores the SNBT per target key). */
+  nbtLog: Array<{ sessionId: string; target: string; key: string; nbt: string; merge: boolean }> = [];
+  private nbtStore = new Map<string, string>();
   private undoStacks = new Map<string, UndoEntry[]>();
   private templates = new Map<string, Map<string, string>>();
   private lastRegion = new Map<string, Box>();
@@ -98,12 +101,16 @@ export class MockAdapter {
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true, actions: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true, actions: true, nbt_read: true, nbt_write: true },
     }));
   }
 
-  private onMessage(raw: string): void {
-    let msg: OutMsg;
+  /** NBT target key: entity UUID or block/entity pos. */
+  private nbtKey(m: any): string {
+    return m.uuid ? `entity:${m.uuid}` : `${m.target === "entity" ? "entity@" : "block@"}${(m.pos ?? []).join(",")}`;
+  }
+
+  private onMessage(raw: string): void {    let msg: OutMsg;
     try { msg = JSON.parse(raw); } catch { return; }
     if (msg.kind === "dispatch") {
       this.dispatchLog.push(msg.ops.length);
@@ -178,6 +185,27 @@ export class MockAdapter {
     if (msg.kind === "request_get_biome") {
       const m: any = msg;
       this.ws?.send(JSON.stringify({ v: 1, kind: "get_biome_result", requestId: m.requestId, ...this.biomeCounts(m.box ?? {}) }));
+      return;
+    }
+    if (msg.kind === "request_get_nbt") {
+      const m: any = msg;
+      const k = this.nbtKey(m);
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "get_nbt_result", requestId: m.requestId,
+        result: { target: m.target, format: "snbt", nbt: this.nbtStore.get(k) ?? "{CustomName:\"Mock\"}",
+          bytes: (this.nbtStore.get(k) ?? "").length, hash: "sha256:mock" },
+      }));
+      return;
+    }
+    if (msg.kind === "request_set_nbt") {
+      const m: any = msg;
+      const k = this.nbtKey(m);
+      this.nbtLog.push({ sessionId: m.sessionId, target: String(m.target), key: k, nbt: String(m.nbt), merge: !!m.merge });
+      this.nbtStore.set(k, String(m.nbt));
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "set_nbt_result", requestId: m.requestId,
+        result: { target: m.target, merge: !!m.merge, bytes: String(m.nbt).length, hash: "sha256:mock" },
+      }));
       return;
     }
     if (msg.kind === "request_action") {

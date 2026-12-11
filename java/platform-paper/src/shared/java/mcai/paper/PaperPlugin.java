@@ -41,6 +41,7 @@ public final class PaperPlugin extends JavaPlugin {
     private ToolRouter router;
     private Providers.Deep deep;
     private Providers.MapRead mapReader;
+    private PaperNbt nbtBridge;
     private final FramePump pump = new FramePump();
     /** Paper-only API probed once; Spigot falls back to our own EWMA tick timer. */
     private static final java.lang.reflect.Method AVG_TICK_METHOD = probeAvgTick();
@@ -69,6 +70,11 @@ public final class PaperPlugin extends JavaPlugin {
         executor.setDeniedBlocks(config.deniedBlocks());
         deep = buildDeepReader();
         mapReader = buildMapReader();
+        nbtBridge = new PaperNbt(writer.world(), config.deniedBlocks());
+        if (!nbtBridge.available()) {
+            getLogger().info("NBT read/write unavailable on this server build (NMS reflection did not resolve); "
+                + "capabilities nbt_read/nbt_write stay false");
+        }
 
         if (config.embeddedEnabled()) {
             try {
@@ -144,6 +150,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setRegistryProvider(this::registryIds);
         if (deep != null) router.setDeepReader(deep);
         if (mapReader != null) router.setMapReader(mapReader);
+        if (nbtBridge != null && nbtBridge.available()) router.setNbt(nbtOnMainThread());
         if (!FOLIA) {
             router.setActions(new PaperActions(this), config.enableActions());
             router.setActionAudit(getLogger()::info);
@@ -238,6 +245,10 @@ public final class PaperPlugin extends JavaPlugin {
         client.setRegistryResponder(this::registryIds);
         if (deep != null) client.setDeepResponder(deep);
         if (mapReader != null) client.setMapResponder(mapReader);
+        if (nbtBridge != null && nbtBridge.available()) {
+            client.setNbtResponder(nbtOnMainThread());
+            client.setSessionLookup(registry::get);
+        }
         if (!FOLIA) {
             client.setActionsResponder(new PaperActions(this), config.enableActions());
             client.setActionAudit(getLogger()::info);
@@ -298,6 +309,24 @@ public final class PaperPlugin extends JavaPlugin {
         } catch (Exception e) {
             throw new IllegalStateException("deep read unavailable");
         }
+    }
+
+    /** NBT read/write marshalled to the main thread (NMS handles are not thread-safe). */
+    private Providers.Nbt nbtOnMainThread() {
+        PaperNbt bridge = nbtBridge;
+        return new Providers.Nbt() {
+            @Override
+            public ObjectNode read(mcai.core.control.NbtOps.Target target, String path,
+                                   SessionRegistry.Session session) {
+                return onMainThread(() -> bridge.read(target, path, session));
+            }
+
+            @Override
+            public ObjectNode write(mcai.core.control.NbtOps.Target target, String snbt, boolean merge,
+                                    SessionRegistry.Session session) {
+                return onMainThread(() -> bridge.write(target, snbt, merge, session));
+            }
+        };
     }
 
     /** Box map reads (find_blocks/get_entities/get_biome) marshalled to the main thread. */

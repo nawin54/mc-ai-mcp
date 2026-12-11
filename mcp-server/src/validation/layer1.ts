@@ -1,5 +1,6 @@
 import { getTool, BUILD_GUIDE_TOPICS, ACTION_TOOL_NAMES } from "../tools/schemas.js";
 import { compileSugar } from "../tools/sugar.js";
+import { deniedKeyViolation } from "../tools/nbt.js";
 import { DEFAULT_DENIED_BLOCKS } from "../config.js";
 import type { SessionManager, Session } from "../sessions/manager.js";
 import type { OpQueue } from "../queue/opQueue.js";
@@ -40,6 +41,12 @@ export type AdapterHubLike = {
     timeoutMs?: number): Promise<any>;
   requestAction?(adapterId: string, action: { tool: string; args: Record<string, unknown> },
     timeoutMs?: number): Promise<{ ok: boolean; result?: unknown; error?: string; code?: string }>;
+  requestNbtRead?(adapterId: string, sessionId: string,
+    target: { target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number] },
+    path: string, timeoutMs?: number): Promise<{ nbt: string; format?: string; bytes?: number; hash?: string }>;
+  requestNbtWrite?(adapterId: string, sessionId: string,
+    target: { target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number] },
+    nbt: string, merge: boolean, timeoutMs?: number): Promise<{ target?: string; merge?: boolean; bytes?: number; hash?: string }>;
   setPaused(sessionId: string, paused: boolean): void;
   control(sessionId: string, adapterId: string, action: "pause" | "resume" | "cancel"): boolean;
 };
@@ -176,6 +183,32 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   if (tool === "get_block") {
     if (!ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {
       return { ok: false, error: "pos outside session extent", code: "out_of_extent" };
+    }
+  }
+  if (tool === "get_nbt" || tool === "set_nbt") {
+    if (v.target === "block_entity" && !v.pos) {
+      return { ok: false, error: "block_entity target requires pos", code: "schema" };
+    }
+    if (v.target === "entity" && !v.uuid && !v.pos) {
+      return { ok: false, error: "entity target requires uuid or pos", code: "schema" };
+    }
+    if (v.uuid && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.uuid)) {
+      return { ok: false, error: "uuid must be a valid UUID", code: "schema" };
+    }
+    if (v.pos && !ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {
+      return { ok: false, error: "pos outside session extent", code: "out_of_extent" };
+    }
+    if (tool === "set_nbt") {
+      const snbt: string = v.nbt;
+      const bytes = Buffer.byteLength(snbt, "utf8");
+      if (bytes > 32 * 1024) {
+        return { ok: false, error: `nbt must be <= ${32 * 1024} bytes (got ${bytes})`, code: "nbt_too_large" };
+      }
+      if (!snbt.trimStart().startsWith("{")) {
+        return { ok: false, error: "nbt must be an SNBT compound {...}", code: "schema" };
+      }
+      const denied = deniedKeyViolation(snbt);
+      if (denied) return { ok: false, error: denied, code: "denied_nbt" };
     }
   }
   if (tool === "verify_plan" && v.box && !ctx.sessions.contains(s, v.box)) {

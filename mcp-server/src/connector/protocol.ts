@@ -14,6 +14,10 @@ export type AdapterCapabilities = {
   read_entities?: boolean;
   /** Opt-in live actions (teleport/give/message/time/weather/sound) enabled on this adapter. */
   actions?: boolean;
+  /** NBT read (get_nbt) supported by this adapter. */
+  nbt_read?: boolean;
+  /** NBT write (set_nbt and plan nbt writes) supported by this adapter. */
+  nbt_write?: boolean;
 };
 export type RegisterMsg = { v: 1; kind: "register"; token: string; adapterId: string };
 export type HeartbeatMsg = {
@@ -85,9 +89,23 @@ export type ActionResultMsg = {
   ok?: boolean; result?: unknown; error?: string; code?: string;
 };
 
+/** NBT target: entity by uuid or pos; block entity by pos (adapter enforces extent/deny-list). */
+export type NbtTargetInput = { target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number] };
+export type NbtReadResultMsg = {
+  v: 1; kind: "get_nbt_result"; requestId: string;
+  result?: { nbt?: string; format?: string; bytes?: number; hash?: string; target?: string; path?: string };
+  error?: string; code?: string;
+};
+export type NbtWriteResultMsg = {
+  v: 1; kind: "set_nbt_result"; requestId: string;
+  result?: { target?: string; merge?: boolean; bytes?: number; hash?: string };
+  error?: string; code?: string;
+};
+
 export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg | PlayersResultMsg | WorldResultMsg | RegistryResultMsg
   | ScanRegionResultMsg | GetBlockResultMsg | VerifyPlanResultMsg
-  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg | ActionResultMsg;
+  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg | ActionResultMsg
+  | NbtReadResultMsg | NbtWriteResultMsg;
 
 export type OutMsg =
   | { v: 1; kind: "dispatch"; sessionId: string; ops: Op[] }
@@ -102,4 +120,6 @@ export type OutMsg =
   | { v: 1; kind: "request_find_blocks"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] }; blocks: string[] }
   | { v: 1; kind: "request_get_entities"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
   | { v: 1; kind: "request_get_biome"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
+  | { v: 1; kind: "request_get_nbt"; sessionId: string; requestId: string; target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number]; path?: string }
+  | { v: 1; kind: "request_set_nbt"; sessionId: string; requestId: string; target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number]; nbt: string; merge: boolean }
   | { v: 1; kind: "request_action"; requestId: string; action: ActionRequest };

@@ -1256,4 +1256,191 @@ class ToolRouterTest {
         h.router.drain(sid);
         assertEquals(1, h.applied.get(), "switching back to fullaccess restores direct calls");
     }
+
+    // ---- v0.15.0 NBT read/write (T-101) ----
+
+    /** In-memory NBT provider: records calls, denies the fixed floor, echoes policy-free results. */
+    private static final class FakeNbt implements Providers.Nbt {
+        final List<String> reads = new ArrayList<>();
+        final List<String> writes = new ArrayList<>();
+
+        @Override
+        public ObjectNode read(mcai.core.control.NbtOps.Target target, String path, SessionRegistry.Session session) {
+            reads.add((target.uuid() != null ? "uuid:" + target.uuid() : "pos:" + target.x() + "," + target.y() + "," + target.z())
+                + (path.isEmpty() ? "" : "#" + path));
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("target", target.kind());
+            out.put("format", "snbt");
+            out.put("nbt", "{CustomName:\"Cow\"}");
+            out.put("bytes", 19);
+            return out;
+        }
+
+        @Override
+        public ObjectNode write(mcai.core.control.NbtOps.Target target, String snbt, boolean merge,
+                                SessionRegistry.Session session) {
+            if (target.blockEntity()) {
+                String blockId = (target.x() == 7 && target.z() == 7) ? "minecraft:structure_block" : "minecraft:chest";
+                if (mcai.core.control.NbtOps.deniedBlockEntity(blockId, DeniedBlocks.DEFAULT)) {
+                    throw new mcai.core.control.NbtOps.NbtError("denied_nbt", "block entity " + blockId + " is denied");
+                }
+            }
+            writes.add((merge ? "merge:" : "replace:") + snbt);            ObjectNode out = MAPPER.createObjectNode();
+            out.put("merge", merge);
+            return out;
+        }
+    }
+
+    @Test
+    void nbtCapabilitiesFollowTheProvider() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        JsonNode capsOff = h.ok("session_start", "{\"name\":\"nbt-off\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":4,\"dy\":4,\"dz\":4}}");
+        assertFalse(capsOff.path("capabilities").path("nbt_read").asBoolean());
+        assertFalse(capsOff.path("capabilities").path("nbt_write").asBoolean());
+
+        h.router.setNbt(new FakeNbt());
+        JsonNode capsOn = h.ok("session_start", "{\"name\":\"nbt-on\",\"origin\":[16,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":4,\"dy\":4,\"dz\":4}}");
+        assertTrue(capsOn.path("capabilities").path("nbt_read").asBoolean());
+        assertTrue(capsOn.path("capabilities").path("nbt_write").asBoolean());
+    }
+
+    @Test
+    void nbtToolsReturnUnsupportedWithoutAProvider() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("nbt-none", 0);
+        assertEquals("nbt_unsupported", h.err("get_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"pos\":[0,64,0]}").code());
+        assertEquals("nbt_unsupported", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"pos\":[0,64,0],\"nbt\":\"{CustomName:\\\"Cow\\\"}\"}").code());
+    }
+
+    @Test
+    void getNbtReadsInsideTheExtentAndRejectsOutside() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        FakeNbt fake = new FakeNbt();
+        h.router.setNbt(fake);
+        String sid = h.start("nbt-read", 0);
+
+        JsonNode out = h.ok("get_nbt", "{\"session_id\":\"" + sid + "\",\"target\":\"entity\",\"pos\":[1,65,1],"
+            + "\"path\":\"Attributes\"}");
+        assertEquals("entity", out.path("target").asText());
+        assertEquals("{CustomName:\"Cow\"}", out.path("nbt").asText());
+        assertEquals(List.of("pos:1,65,1#Attributes"), fake.reads);
+
+        assertEquals("out_of_extent", h.err("get_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"block_entity\",\"pos\":[40,64,40]}").code());
+        assertEquals("schema", h.err("get_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"block_entity\"}").code());
+
+        JsonNode byUuid = h.ok("get_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"uuid\":\"" + java.util.UUID.randomUUID() + "\"}");
+        assertTrue(byUuid.path("bytes").asInt() > 0);
+    }
+
+    @Test
+    void setNbtDirectRequiresFullAccessAndEnforcesCaps() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        FakeNbt fake = new FakeNbt();
+        h.router.setNbt(fake);
+        String sid = h.start("nbt-write", 0);
+
+        JsonNode direct = h.ok("set_nbt", "{\"session_id\":\"" + sid + "\",\"target\":\"entity\",\"pos\":[1,65,1],"
+            + "\"nbt\":\"{CustomName:\\\"Bessie\\\"}\"}");
+        assertTrue(direct.path("merge").asBoolean(), "merge defaults to true");
+        assertEquals(List.of("merge:{CustomName:\"Bessie\"}"), fake.writes);
+
+        h.router.setAccessMode(mcai.core.AccessMode.ASK_EVERY_TIME);
+        assertEquals("needs_plan", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"pos\":[1,65,1],\"nbt\":\"{CustomName:\\\"X\\\"}\"}").code());
+        assertEquals(1, fake.writes.size(), "denied direct write must not reach the provider");
+
+        h.router.setAccessMode(mcai.core.AccessMode.FULL_ACCESS);
+        assertEquals("nbt_too_large", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"pos\":[1,65,1],\"nbt\":\"{CustomName:\\\"" + "a".repeat(32768)
+            + "\\\"}\"}").code());
+        String deep = "{a:".repeat(40) + "1" + "}".repeat(40);
+        assertEquals("nbt_too_deep", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"pos\":[1,65,1],\"nbt\":\"" + deep + "\"}").code());
+
+        assertEquals("denied_nbt", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"entity\",\"pos\":[1,65,1],\"nbt\":\"{Command:\\\"say hi\\\"}\"}").code(),
+            "command payloads are denied even in fullaccess");
+        assertEquals("denied_nbt", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"block_entity\",\"pos\":[7,65,7],\"nbt\":\"{CustomName:\\\"X\\\"}\"}").code());
+        assertEquals("out_of_extent", h.err("set_nbt", "{\"session_id\":\"" + sid
+            + "\",\"target\":\"block_entity\",\"pos\":[50,65,50],\"nbt\":\"{CustomName:\\\"X\\\"}\"}").code());
+    }
+
+    @Test
+    void nbtAuditNeverLogsContents() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        List<String> audit = new ArrayList<>();
+        h.router.setPlanAudit(audit::add);
+        h.router.setNbt(new FakeNbt());
+        String sid = h.start("nbt-audit", 0);
+        h.ok("set_nbt", "{\"session_id\":\"" + sid + "\",\"target\":\"entity\",\"pos\":[1,65,1],"
+            + "\"nbt\":\"{CustomName:\\\"SecretAgentName\\\"}\"}");
+        assertEquals(1, audit.size());
+        String line = audit.get(0);
+        assertTrue(line.startsWith("nbt audit: who=direct"));
+        assertTrue(line.contains("target=entity@1,65,1"));
+        assertTrue(line.contains("bytes="));
+        assertTrue(line.contains("hash=sha256:"));
+        assertFalse(line.contains("SecretAgentName"), "audit must never echo NBT contents");
+    }
+
+    @Test
+    void planNbtWritesAreAllowlistedAndExecutedInOrder() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        FakeNbt fake = new FakeNbt();
+        h.router.setNbt(fake);
+        String sid = h.start("nbt-plan", 0);
+        h.router.setAccessMode(mcai.core.AccessMode.AUTO_APPROVE);
+
+        JsonNode ok = h.ok("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"name the cow\","
+            + "\"nbt\":[{\"target\":\"entity\",\"pos\":[2,65,2],\"nbt\":\"{CustomName:\\\"Bessie\\\",NoAI:1b}\"}]}");
+        assertEquals("executed", ok.path("status").asText());
+        assertEquals(1, ok.path("nbt_total").asInt());
+        assertEquals(1, ok.path("nbt_executed").asInt());
+        assertEquals(List.of("merge:{CustomName:\"Bessie\",NoAI:1b}"), fake.writes);
+        assertFalse(ok.toString().contains("Bessie"), "plan view never echoes NBT payloads");
+
+        ToolRouter.Result denied = h.err("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"raw nbt\","
+            + "\"nbt\":[{\"target\":\"entity\",\"pos\":[2,65,2],\"nbt\":\"{Health:1f}\"}]}");
+        assertFalse(denied.ok());
+        assertEquals("denied_nbt", denied.code());
+        assertTrue(denied.error().contains("Health"));
+
+        // command payloads are never writable, even plans cannot smuggle them
+        assertEquals("denied_nbt", h.err("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"cmd\","
+            + "\"nbt\":[{\"target\":\"entity\",\"pos\":[2,65,2],\"nbt\":\"{Command:\\\"say hi\\\"}\"}]}").code());
+
+        // allowlisted block-entity write executes; the adapter deny-list fires for structure blocks
+        JsonNode chestPlan = h.ok("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"chest name\","
+            + "\"nbt\":[{\"target\":\"block_entity\",\"pos\":[2,64,2],\"nbt\":\"{CustomName:\\\"Loot\\\"}\"}]}");
+        assertEquals("executed", chestPlan.path("status").asText(), chestPlan.toString());
+        JsonNode structPlan = h.ok("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"struct\","
+            + "\"nbt\":[{\"target\":\"block_entity\",\"pos\":[7,65,7],\"nbt\":\"{CustomName:\\\"X\\\"}\"}]}");
+        assertEquals("failed", structPlan.path("status").asText());
+        assertTrue(structPlan.path("first_error").asText().contains("denied_nbt"));
+        assertEquals(0, structPlan.path("nbt_executed").asInt());
+
+        ToolRouter.Result tooMany = h.err("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"too many\","
+            + "\"nbt\":[" + ("{\"target\":\"entity\",\"pos\":[2,65,2],\"nbt\":\"{CustomName:\\\"a\\\"}\"},"
+                .repeat(17)).replaceAll(",$", "") + "]}");
+        assertEquals("schema", tooMany.code());
+        assertEquals(2, fake.writes.size(), "allowlisted plan writes executed; denied targets never reached persist");
+    }
+
+    @Test
+    void planNbtOnlyRejectsEmptyPlans() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        h.router.setNbt(new FakeNbt());
+        String sid = h.start("nbt-empty", 0);
+        ToolRouter.Result r = h.err("submit_plan", "{\"session_id\":\"" + sid + "\",\"summary\":\"nothing\"}");
+        assertEquals("schema", r.code());
+        assertTrue(r.error().contains("nbt"));
+    }
 }

@@ -75,6 +75,44 @@ describe("mockAdapter entity registry", () => {
     }
   });
 
+  it("round-trips NBT read/write over the broker protocol", async () => {
+    const queue = new OpQueue(":memory:");
+    const hub = new AdapterHub(queue, { adapterTokens: { "paper-1": "t" } });
+    const wss = new WebSocketServer({ port: 0 });
+    hub.attach(wss);
+    await once(wss, "listening");
+    const port = (wss.address() as AddressInfo).port;
+    const a = new MockAdapter({ url: `ws://127.0.0.1:${port}/adapter`, adapterId: "paper-1", token: "t" });
+    await a.start();
+    try {
+      const t0 = Date.now();
+      while (!hub.isOnline("paper-1")) {
+        if (Date.now() - t0 > 2000) throw new Error("adapter did not register");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      while (!(hub.metrics("paper-1") as any)?.capabilities?.nbt_read) {
+        if (Date.now() - t0 > 2000) throw new Error("adapter heartbeat did not arrive");
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const caps = (hub.metrics("paper-1") as any).capabilities;
+      expect(caps.nbt_read).toBe(true);
+      expect(caps.nbt_write).toBe(true);
+
+      const target = { target: "entity" as const, pos: [1, 65, 1] as [number, number, number] };
+      const written = await hub.requestNbtWrite("paper-1", "s1", target, "{CustomName:\"Bessie\"}", true);
+      expect(written.merge).toBe(true);
+      expect(a.nbtLog).toHaveLength(1);
+      expect(a.nbtLog[0].nbt).toContain("Bessie");
+
+      const read = await hub.requestNbtRead("paper-1", "s1", target, "");
+      expect(read.nbt).toContain("Bessie");
+      expect(read.format).toBe("snbt");
+    } finally {
+      await a.stop();
+      await new Promise<void>((r) => wss.close(() => r()));
+    }
+  });
+
   it("applies states to set_block and replace_blocks by type id only", () => {
     const a = adapter();
     a.applyOp(op(1, "set_block", { session_id: "s1", pos: [0, 64, 0], block: "minecraft:oak_stairs", states: { facing: "north", half: "top" } }));

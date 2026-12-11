@@ -67,6 +67,7 @@ public final class ToolRouter {
     private volatile Providers.MapRead mapReader;
     private volatile Providers.Actions actions;
     private volatile boolean actionsEnabled;
+    private volatile Providers.Nbt nbt;
     private volatile java.util.function.Consumer<String> actionAudit = line -> { };
     private volatile java.util.function.Consumer<String> planAudit = line -> { };
     private volatile Providers.PlanPrompt planPrompt;
@@ -161,6 +162,11 @@ public final class ToolRouter {
         this.actionsEnabled = enabled;
     }
 
+    /** Wires NBT read/write (Paper NMS reflection); enables nbt_read/nbt_write capabilities. */
+    public void setNbt(Providers.Nbt provider) {
+        this.nbt = provider;
+    }
+
     /** Audit sink; platforms pass their INFO logger. One line per action call. */
     public void setActionAudit(java.util.function.Consumer<String> sink) {
         this.actionAudit = sink == null ? line -> { } : sink;
@@ -195,7 +201,8 @@ public final class ToolRouter {
         "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
         "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
         "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
-        "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound");
+        "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
+        "set_nbt");
 
     private Result accessGate(String tool, JsonNode args) {
         if (accessMode == AccessMode.FULL_ACCESS) return null;
@@ -288,6 +295,8 @@ public final class ToolRouter {
                 case "apply_ops" -> applyOps(args);
                 case "submit_plan" -> submitPlan(args);
                 case "plan_status" -> planStatus(args);
+                case "get_nbt" -> getNbt(args);
+                case "set_nbt" -> setNbt(args);
                 case "plan_layout" -> planLayout(args);
                 case "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"
                     -> action(tool, args, who);
@@ -340,6 +349,8 @@ public final class ToolRouter {
             caps.put("read_map", mapReader != null);
             caps.put("read_entities", mapReader != null);
             caps.put("actions", actionsEnabled && actions != null);
+            caps.put("nbt_read", nbt != null);
+            caps.put("nbt_write", nbt != null);
             caps.put("plan_approval", accessMode != AccessMode.ASK_EVERY_TIME || planPrompt != null);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
@@ -1092,8 +1103,36 @@ public final class ToolRouter {
                 actions.add(new PlanRegistry.ActionCall(tool, (ObjectNode) args.deepCopy()));
             }
         }
-        if (batches.isEmpty() && actions.isEmpty()) {
-            return Result.err("schema", "plan must include ops, ops_batches or actions");
+        JsonNode nbtNode = a.get("nbt");
+        List<NbtOps.Write> nbtWrites = new ArrayList<>();
+        if (nbtNode != null && !nbtNode.isNull()) {
+            if (!nbtNode.isArray() || nbtNode.isEmpty() || nbtNode.size() > PlanRegistry.MAX_NBT_WRITES) {
+                return Result.err("schema", "nbt must be an array of 1.." + PlanRegistry.MAX_NBT_WRITES + " writes");
+            }
+            for (int i = 0; i < nbtNode.size(); i++) {
+                JsonNode call = nbtNode.get(i);
+                String snbt = call.path("nbt").asText("");
+                try {
+                    NbtOps.Target t = NbtOps.target(call);
+                    NbtOps.validate(snbt);
+                    requireInExtent(s, t);
+                    String alwaysDenied = NbtOps.deniedKeyViolation(snbt);
+                    if (alwaysDenied != null) {
+                        return Result.err("denied_nbt", "nbt[" + i + "] " + alwaysDenied);
+                    }
+                    String violation = NbtOps.allowlistViolation(snbt);
+                    if (violation != null) {
+                        return Result.err("denied_nbt", "nbt[" + i + "] " + violation);
+                    }
+                    nbtWrites.add(new NbtOps.Write(t, snbt, call.path("merge").asBoolean(true)));
+                } catch (NbtOps.NbtError e) {
+                    return Result.err(e.code(), "nbt[" + i + "] " + e.getMessage());
+                }
+            }
+        }
+
+        if (batches.isEmpty() && actions.isEmpty() && nbtWrites.isEmpty()) {
+            return Result.err("schema", "plan must include ops, ops_batches, nbt or actions");
         }
         if (accessMode == AccessMode.ASK_EVERY_TIME && requester.isEmpty()) {
             return Result.err("requester_required",
@@ -1103,14 +1142,14 @@ public final class ToolRouter {
         long now = clock.getAsLong();
         PlanRegistry.Plan plan;
         try {
-            plan = plans.create(s.id(), requester, summary, batches, actions, now);
+            plan = plans.create(s.id(), requester, summary, batches, actions, nbtWrites, now);
         } catch (PlanRegistry.PlanException e) {
             return Result.err(e.code(), e.getMessage());
         }
         int opsTotal = plan.opsTotal();
         planAudit("plan audit: submit plan=" + plan.id() + " session=" + s.id() + " requester="
             + (requester.isEmpty() ? "-" : requester) + " mode=" + accessMode.id() + " ops=" + opsTotal
-            + " batches=" + batches.size() + " actions=" + actions.size());
+            + " batches=" + batches.size() + " actions=" + actions.size() + " nbt=" + nbtWrites.size());
 
         if (accessMode == AccessMode.ASK_EVERY_TIME) {
             boolean promptSent = false;
@@ -1131,6 +1170,7 @@ public final class ToolRouter {
             out.put("ops_total", opsTotal);
             out.put("batches", batches.size());
             out.put("actions_total", actions.size());
+            if (!nbtWrites.isEmpty()) out.put("nbt_total", nbtWrites.size());
             out.put("prompt_sent", promptSent);
             return Result.ok(out);
         }
@@ -1166,14 +1206,100 @@ public final class ToolRouter {
         }
         if (plan.errorIndex() >= 0) out.put("error_index", plan.errorIndex());
         if (plan.firstError() != null) out.put("first_error", plan.firstError());
+        if (plan.nbtTotal() > 0) {
+            out.put("nbt_total", plan.nbtTotal());
+            out.put("nbt_executed", plan.nbtExecuted());
+        }
         return out;
     }
 
-    /** Server-side plan execution: ops batches in order, then actions; stops at the first error. */
+    private Result nbtUnsupported() {
+        return Result.err("nbt_unsupported", "adapter does not support NBT access (requires NMS reflection)");
+    }
+
+    /** Rejects a target that falls outside the session extent (uuid targets resolve adapter-side). */
+    private void requireInExtent(SessionRegistry.Session s, NbtOps.Target t) {
+        if (t.uuid() != null) return;
+        Bounds point = new Bounds(t.x(), t.y(), t.z(), 1, 1, 1);
+        if (!sessions.contains(s, point)) throw new NbtOps.NbtError("out_of_extent", "target outside session extent");
+    }
+
+    /** get_nbt: read-only SNBT for one entity/block entity inside the session extent. */
+    private Result getNbt(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Providers.Nbt provider = nbt;
+        if (provider == null) return nbtUnsupported();
+        NbtOps.Target t;
+        try {
+            t = NbtOps.target(a);
+            requireInExtent(s, t);
+            ObjectNode out = provider.read(t, a.path("path").asText(""), s);
+            return Result.ok(out);
+        } catch (NbtOps.NbtError e) {
+            return Result.err(e.code(), e.getMessage());
+        } catch (RuntimeException e) {
+            return Result.err("nbt_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    /** set_nbt (fullaccess): validate caps/depth/deny, then write; merge default, replace fullaccess only. */
+    private Result setNbt(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Providers.Nbt provider = nbt;
+        if (provider == null) return nbtUnsupported();
+        String snbt = a.path("nbt").asText("");
+        NbtOps.Target t;
+        try {
+            t = NbtOps.target(a);
+            NbtOps.validate(snbt);
+            requireInExtent(s, t);
+            String denied = NbtOps.deniedKeyViolation(snbt);
+            if (denied != null) return Result.err("denied_nbt", denied);
+        } catch (NbtOps.NbtError e) {
+            return Result.err(e.code(), e.getMessage());
+        }
+        NbtOps.Write write = new NbtOps.Write(t, snbt, a.path("merge").asBoolean(true));
+        Result r = executeNbtWrite(provider, write, s);
+        nbtAudit(write, r.ok() ? "ok" : "error(" + r.code() + ")", "direct");
+        return r;
+    }
+
+    /** Runs one validated NBT write; deny-list/allowlist already enforced by the caller. */
+    private Result executeNbtWrite(Providers.Nbt provider, NbtOps.Write write, SessionRegistry.Session s) {
+        try {
+            ObjectNode out = provider.write(write.target(), write.snbt(), write.merge(), s);
+            if (out != null && !out.has("target")) out.put("target", write.target().kind());
+            if (out != null && !out.has("merge")) out.put("merge", write.merge());
+            return Result.ok(out == null ? MAPPER.createObjectNode() : out);
+        } catch (NbtOps.NbtError e) {
+            return Result.err(e.code(), e.getMessage());
+        } catch (RuntimeException e) {
+            return Result.err("nbt_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    /** Audit line for NBT writes: target/size/hash only, never contents. */
+    private void nbtAudit(NbtOps.Write write, String result, String who) {
+        String line = "nbt audit: who=" + who + " "
+            + NbtOps.summarize(write.target(), NbtOps.bytes(write.snbt()), NbtOps.hash(write.snbt()), write.merge())
+            + " result=" + result;
+        try {
+            planAudit.accept(line);
+        } catch (RuntimeException ignored) {
+            // logging must never break dispatch
+        }
+    }
+
+    /** Server-side plan execution: ops batches in order, then NBT writes, then actions; stops at the first error. */
     private ObjectNode executePlan(PlanRegistry.Plan plan, String who) {
         long now = clock.getAsLong();
         plans.approve(plan, now);
         int executed = 0;
+        int nbtDone = 0;
         int actionsDone = 0;
         for (JsonNode batch : plan.opsBatches()) {
             ObjectNode batchArgs = MAPPER.createObjectNode();
@@ -1181,7 +1307,7 @@ public final class ToolRouter {
             batchArgs.set("ops", batch);
             ToolRouter.Result r = applyOps(batchArgs);
             if (!r.ok()) {
-                return finishFailed(plan, executed, actionsDone, -1, r.code() + ": " + r.error());
+                return finishFailed(plan, executed, nbtDone, actionsDone, -1, r.code() + ": " + r.error());
             }
             JsonNode body = r.body();
             executed += body.path("executed").asInt(0);
@@ -1189,27 +1315,54 @@ public final class ToolRouter {
                 String code = body.path("code").asText("error");
                 String error = body.path("error").asText("batch failed");
                 int absolute = executed - body.path("executed").asInt(0) + body.path("error_index").asInt();
-                return finishFailed(plan, executed, actionsDone, absolute,
+                return finishFailed(plan, executed, nbtDone, actionsDone, absolute,
                     "op[" + absolute + "] " + code + ": " + error);
+            }
+        }
+        if (!plan.nbtWrites().isEmpty()) {
+            Providers.Nbt provider = nbt;
+            if (provider == null) {
+                return finishFailed(plan, executed, nbtDone, actionsDone, -1, "nbt_unsupported: adapter has no NBT access");
+            }
+            SessionRegistry.Session s;
+            try {
+                s = sessions.get(plan.sessionId());
+            } catch (RuntimeException e) {
+                s = null;
+            }
+            if (s == null || !"active".equals(s.state())) {
+                return finishFailed(plan, executed, nbtDone, actionsDone, -1, "session_inactive: session is not active");
+            }
+            for (int i = 0; i < plan.nbtWrites().size(); i++) {
+                NbtOps.Write write = plan.nbtWrites().get(i);
+                ToolRouter.Result r = executeNbtWrite(provider, write, s);
+                nbtAudit(write, r.ok() ? "ok" : "error(" + r.code() + ")", who);
+                if (!r.ok()) {
+                    return finishFailed(plan, executed, nbtDone, actionsDone, -1,
+                        "nbt[" + i + "] " + r.code() + ": " + r.error());
+                }
+                nbtDone++;
             }
         }
         for (int i = 0; i < plan.actions().size(); i++) {
             PlanRegistry.ActionCall call = plan.actions().get(i);
             ToolRouter.Result r = action(call.tool(), call.args(), who);
             if (!r.ok()) {
-                return finishFailed(plan, executed, actionsDone, -1,
+                return finishFailed(plan, executed, nbtDone, actionsDone, -1,
                     "action[" + i + "] " + r.code() + ": " + r.error());
             }
             actionsDone++;
         }
-        plans.executed(plan, executed, actionsDone, clock.getAsLong());
-        planAudit("plan audit: executed plan=" + plan.id() + " ops=" + executed + " actions=" + actionsDone);
+        plans.executed(plan, executed, nbtDone, actionsDone, clock.getAsLong());
+        planAudit("plan audit: executed plan=" + plan.id() + " ops=" + executed + " nbt=" + nbtDone
+            + " actions=" + actionsDone);
         return planView(plan, clock.getAsLong());
     }
 
-    private ObjectNode finishFailed(PlanRegistry.Plan plan, int executed, int actionsDone, int errorIndex, String error) {
+    private ObjectNode finishFailed(PlanRegistry.Plan plan, int executed, int nbtDone, int actionsDone,
+                                    int errorIndex, String error) {
         String bounded = error.length() > 300 ? error.substring(0, 300) : error;
-        plans.failed(plan, executed, actionsDone, errorIndex, bounded, clock.getAsLong());
+        plans.failed(plan, executed, nbtDone, actionsDone, errorIndex, bounded, clock.getAsLong());
         planAudit("plan audit: failed plan=" + plan.id() + " executed=" + executed + " remaining="
             + (plan.opsTotal() - executed) + " error=" + bounded);
         return planView(plan, clock.getAsLong());

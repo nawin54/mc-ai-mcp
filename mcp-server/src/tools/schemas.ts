@@ -207,10 +207,26 @@ TOOLS.push(
     input: z.object({ sound: BLOCK_ID, player: PLAYER.optional(), pos: pos.optional() }) },
 );
 
-/** Curated aesthetics topics served by build_guide (content lives in handlers.ts). */
-export const BUILD_GUIDE_TOPICS = ["composition", "palette", "lighting", "proportions", "detailing", "loop"] as const;
+/** NBT target selector shared by get_nbt/set_nbt and plan nbt writes. */
+const nbtTarget = {
+  target: z.enum(["entity", "block_entity"]),
+  uuid: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
+  pos: pos.optional(),
+};
+const NBT_MAX_TOOL_BYTES = 32 * 1024;
 
-TOOLS.push({ name: "build_guide", mutating: false,
+TOOLS.push(
+  { name: "get_nbt", mutating: false,
+    description: "READ-ONLY NBT (v0.15): serialize one entity (uuid or pos) or block entity (pos) inside the session extent as SNBT (<=32KB, depth<=32). Optional path (dotted compound keys, e.g. 'Attributes') projects a subtree. Returns {target,format:'snbt',nbt,bytes,hash}. Requires adapter capability nbt_read; code nbt_unsupported otherwise. Player NBT is never exposed.",
+    input: z.object({ session_id: sessionId, ...nbtTarget, path: z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/).optional() }) },
+  { name: "set_nbt", mutating: true,
+    description: "NBT WRITE (v0.15): merge (default) or replace SNBT (<=32KB, depth<=32) onto one entity (uuid|pos) or block entity (pos) inside the session extent. Requires adapter capability nbt_write. fullaccess: direct writes allowed except the deny-list (bedrock/barrier/command_block/structure_block/jigsaw) and always-denied keys (Command, clickEvent, pages, selectors, UUID). askeverytime|autoapprove: direct calls return needs_plan - put writes in submit_plan.nbt instead, limited to the allowlist (CustomName, CustomNameVisible, PersistenceRequired, NoAI, Silent, Invulnerable, Attributes, Item). replace=true requires fullaccess. Audit records target/size/hash only, never contents.",
+    input: z.object({ session_id: sessionId, ...nbtTarget,
+      nbt: z.string().min(1).max(NBT_MAX_TOOL_BYTES), merge: z.boolean().optional() }) },
+);
+
+/** Curated aesthetics topics served by build_guide (content lives in handlers.ts). */
+export const BUILD_GUIDE_TOPICS = ["composition", "palette", "lighting", "proportions", "detailing", "loop"] as const;TOOLS.push({ name: "build_guide", mutating: false,
   description: `READ-ONLY CHECKLIST, no session_id, no LLM. Curated aesthetics playbook for builds covering ${BUILD_GUIDE_TOPICS.join("|")}: silhouette and scale, palette discipline, lighting spacing, proportions, the detailing pass and the canonical build loop (plan_layout dry run -> apply_ops -> verify_plan -> detail -> polish). Omit topic to return every topic. Unknown topic returns code invalid_topic listing valid topics.`,
   input: z.object({ topic: z.string().min(1).max(32).optional() }) });
 
@@ -223,10 +239,11 @@ const planActionVariants = ACTION_TOOL_NAMES.map((name) => {
 export const PLAN_MAX_OPS_PER_BATCH = 256;
 export const PLAN_MAX_BATCHES = 64;
 export const PLAN_MAX_ACTIONS = 16;
+export const PLAN_MAX_NBT_WRITES = 16;
 
 TOOLS.push({
   name: "submit_plan", mutating: true,
-  description: "PLAN APPROVAL (v0.15). Submit a build plan: summary (1..512), ops (1..256 batch ops) OR ops_batches (1..64 batches, each 1..256 ops), and/or up to 16 typed actions. access-mode=askeverytime: requires requester (arg or session_start requester, online), stores a pending plan, messages the requester with ACCEPT/DENY (TTL 120s) and returns {plan_id,status:'pending',expires_in_s}; poll plan_status. access-mode=autoapprove|fullaccess: executes immediately - ops batches first, then actions - and returns {plan_id,status,executed,remaining,batches,first_error?}. Execution uses the apply_ops journal and stops at the first error. This broker bridge has no in-game chat approval: askeverytime returns code approval_unsupported (use the embedded adapter or /aibuild access autoapprove|fullaccess).",
+  description: "PLAN APPROVAL (v0.15). Submit a build plan: summary (1..512), ops (1..256 batch ops) OR ops_batches (1..64 batches, each 1..256 ops), and/or up to 16 typed actions, and/or up to 16 NBT writes (target+uuid|pos+nbt SNBT, merge default true; plan writes are limited to the allowlist CustomName/CustomNameVisible/PersistenceRequired/NoAI/Silent/Invulnerable/Attributes/Item and always-denied keys are rejected). access-mode=askeverytime: requires requester (arg or session_start requester, online), stores a pending plan, messages the requester with ACCEPT/DENY (TTL 120s) and returns {plan_id,status:'pending',expires_in_s}; poll plan_status. access-mode=autoapprove|fullaccess: executes immediately - ops batches first, then NBT writes, then actions - and returns {plan_id,status,executed,remaining,batches,nbt_total,nbt_executed,first_error?}. Execution uses the apply_ops journal and stops at the first error. This broker bridge has no in-game chat approval: askeverytime returns code approval_unsupported (use the embedded adapter or /aibuild access autoapprove|fullaccess).",
   input: z.object({
     session_id: sessionId,
     requester: z.string().min(1).max(32).regex(/^[A-Za-z0-9_]+$/).optional(),
@@ -235,6 +252,8 @@ TOOLS.push({
     ops_batches: z.array(z.array(z.discriminatedUnion("op", batchVariants as any)).min(1).max(PLAN_MAX_OPS_PER_BATCH))
       .min(1).max(PLAN_MAX_BATCHES).optional(),
     actions: z.array(z.discriminatedUnion("tool", planActionVariants as any)).min(1).max(PLAN_MAX_ACTIONS).optional(),
+    nbt: z.array(z.object({ ...nbtTarget, nbt: z.string().min(1).max(NBT_MAX_TOOL_BYTES), merge: z.boolean().optional() }))
+      .min(1).max(PLAN_MAX_NBT_WRITES).optional(),
   }) });
 
 TOOLS.push({
@@ -250,7 +269,7 @@ const ACCESS_GATED_DESCRIPTIONS = new Set([
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
   "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
-  "plan_layout",
+  "plan_layout", "set_nbt",
 ]);
 for (const tool of TOOLS) {
   if (ACCESS_GATED_DESCRIPTIONS.has(tool.name)) tool.description += ACCESS_NOTE;

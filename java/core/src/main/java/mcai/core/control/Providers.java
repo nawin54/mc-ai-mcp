@@ -69,6 +69,21 @@ public interface Providers {
     }
 
     /**
+     * NBT read/write backing get_nbt/set_nbt (v0.15.0). Implementations marshal
+     * to the world thread, enforce the block-entity deny-list via
+     * {@link NbtOps#deniedBlockEntity} and throw {@link NbtOps.NbtError}
+     * (denied_nbt, nbt_unsupported, unknown_entity, not_block_entity, ...).
+     * Entity targets must be inside the session extent or spawned by the session.
+     */
+    interface Nbt {
+        /** Serialized SNBT (or a bounded projection) for one target. */
+        ObjectNode read(NbtOps.Target target, String path, SessionRegistry.Session session);
+
+        /** Merge (default) or replace (fullaccess only) writes of a validated SNBT payload. */
+        ObjectNode write(NbtOps.Target target, String snbt, boolean merge, SessionRegistry.Session session);
+    }
+
+    /**
      * Opt-in live actions backing teleport_player/give_item/send_message/
      * set_time/set_weather/play_sound. Implementations marshal to the world
      * thread and throw {@link ActionError} for user-visible failures

@@ -7,6 +7,8 @@ import { compileSugar, compileWallRuns } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
 import { logActionAudit } from "../timing.js";
 import { PlanError, PlanStore, type Plan } from "../plans/planStore.js";
+import { allowlistViolation, deniedKeyViolation, nbtBytes, nbtHash, summarizeNbtWrite, validateNbt }
+  from "./nbt.js";
 
 /** Process-local fallback store for callers (tests) that do not pass ctx.plans. */
 const defaultPlanStore = new PlanStore();
@@ -32,7 +34,7 @@ async function validateRequesterOnline(ctx: Ctx, adapterId: string, name: string
   }
 }
 
-/** Bounded plan view: status + counters + first error, never op/action payloads. */
+/** Bounded plan view: status + counters + first error, never op/action/NBT payloads. */
 function planView(plan: Plan, store: PlanStore, now: number): Record<string, unknown> {
   const out: Record<string, unknown> = {
     plan_id: plan.id,
@@ -44,6 +46,10 @@ function planView(plan: Plan, store: PlanStore, now: number): Record<string, unk
     actions_total: plan.actions.length,
     actions_executed: plan.actionsExecuted,
   };
+  if (plan.nbtWrites.length) {
+    out.nbt_total = plan.nbtWrites.length;
+    out.nbt_executed = plan.nbtExecuted;
+  }
   if (plan.requester) out.requester = plan.requester;
   out.summary = plan.summary.length > 200 ? plan.summary.slice(0, 200) : plan.summary;
   if (plan.status === "pending") out.expires_in_s = Math.max(0, Math.round((plan.expiresAt - now) / 1000));
@@ -134,7 +140,7 @@ const ACCESS_GATED_TOOLS = new Set<string>([
   "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
-  ...ACTION_TOOL_NAMES,
+  ...ACTION_TOOL_NAMES, "set_nbt",
 ]);
 
 /** Access policy gate; runs before validation/side effects, like the Java router. */
@@ -223,6 +229,23 @@ function requireCap(ctx: Ctx, adapterId: string, cap: "read_deep" | "read_map" |
   }
 }
 
+/** Target capability check for NBT tools (parity with ToolRouter nbt_unsupported). */
+function requireNbtCap(ctx: Ctx, adapterId: string, cap: "nbt_read" | "nbt_write", tool: string): void {
+  const m: any = ctx.hub?.metrics?.(adapterId);
+  const caps = Array.isArray(m) ? m[0]?.capabilities : m?.capabilities;
+  if (!caps || caps[cap] !== true) {
+    throw Object.assign(new Error(`adapter does not support ${tool} (requires NMS access)`), { code: "nbt_unsupported" });
+  }
+}
+
+/** Executes one validated plan NBT write against the adapter; content never enters audit. */
+async function requestPlanNbtWrite(ctx: Ctx, adapterId: string, sessionId: string,
+                                   write: Plan["nbtWrites"][number]) {
+  if (!ctx.hub?.requestNbtWrite) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+  requireNbtCap(ctx, adapterId, "nbt_write", "set_nbt");
+  return ctx.hub.requestNbtWrite(adapterId, sessionId, write, write.nbt, write.merge);
+}
+
 const extentBox = (s: { origin: [number, number, number]; extent: { dx: number; dy: number; dz: number } }) =>
   ({ min: s.origin as [number, number, number],
      max: [s.origin[0] + s.extent.dx - 1, s.origin[1] + s.extent.dy - 1, s.origin[2] + s.extent.dz - 1] as [number, number, number] });
@@ -270,7 +293,7 @@ function enqueueOps(sid: string, ops: any[], ctx: Ctx): any {
   return { ticket_id: `${sid}:${first}`, seq: first, seq_end: last, executed: ops.length, remaining: 0 };
 }
 
-/** Executes a stored plan: ops batches in order, then actions; stops at the first error. */
+/** Executes a stored plan: ops batches, then NBT writes, then actions; stops at the first error. */
 async function executePlan(plan: Plan, ctx: Ctx): Promise<Record<string, unknown>> {
   const store = plansOf(ctx);
   const now = planNow(ctx);
@@ -281,14 +304,28 @@ async function executePlan(plan: Plan, ctx: Ctx): Promise<Record<string, unknown
     try {
       res = enqueueOps(plan.sessionId, plan.opsBatches[bi] as any[], ctx);
     } catch (e: any) {
-      store.failed(plan, executed, 0, -1, `session_inactive: ${e.message}`, planNow(ctx));
+      store.failed(plan, executed, 0, 0, -1, `session_inactive: ${e.message}`, planNow(ctx));
       return planView(plan, store, planNow(ctx));
     }
     executed += res.executed ?? 0;
     if (res.error_index !== undefined) {
       const absolute = executed - (res.executed ?? 0) + res.error_index;
-      store.failed(plan, executed, 0, absolute, `op[${absolute}] ${res.code}: ${res.error}`, planNow(ctx));
+      store.failed(plan, executed, 0, 0, absolute, `op[${absolute}] ${res.code}: ${res.error}`, planNow(ctx));
       return planView(plan, store, planNow(ctx));
+    }
+  }
+  let nbtExecuted = 0;
+  if (plan.nbtWrites.length) {
+    const s = ctx.sessions.get(plan.sessionId);
+    for (let i = 0; i < plan.nbtWrites.length; i++) {
+      try {
+        await requestPlanNbtWrite(ctx, s.adapterId, plan.sessionId, plan.nbtWrites[i]);
+      } catch (e: any) {
+        store.failed(plan, executed, nbtExecuted, 0, -1,
+          `nbt[${i}] ${e.code ?? "internal"}: ${e.message}`, planNow(ctx));
+        return planView(plan, store, planNow(ctx));
+      }
+      nbtExecuted++;
     }
   }
   let actionsExecuted = 0;
@@ -298,12 +335,13 @@ async function executePlan(plan: Plan, ctx: Ctx): Promise<Record<string, unknown
       const s = ctx.sessions.get(plan.sessionId);
       await requestPlanAction(ctx, s.adapterId, call);
     } catch (e: any) {
-      store.failed(plan, executed, actionsExecuted, -1, `action[${i}] ${e.code ?? "internal"}: ${e.message}`, planNow(ctx));
+      store.failed(plan, executed, nbtExecuted, actionsExecuted, -1,
+        `action[${i}] ${e.code ?? "internal"}: ${e.message}`, planNow(ctx));
       return planView(plan, store, planNow(ctx));
     }
     actionsExecuted++;
   }
-  store.executed(plan, executed, actionsExecuted, planNow(ctx));
+  store.executed(plan, executed, nbtExecuted, actionsExecuted, planNow(ctx));
   return planView(plan, store, planNow(ctx));
 }
 
@@ -346,7 +384,8 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
         + "(online player name that receives the approval prompt)"), { code: "requester_required" });
     }
     const s = ctx.sessions.start({ ...r.value, fineEdit: r.value.fine_edit ?? false, adapterId, now: ctx.now });
-    const m = (ctx.hub?.metrics(s.adapterId) ?? {}) as any;
+    const rawMetrics = (ctx.hub?.metrics(s.adapterId) ?? {}) as any;
+    const m = Array.isArray(rawMetrics) ? rawMetrics[0] : rawMetrics;
     return { ...s, capabilities: {
       topdown_png: !!m?.capabilities?.topdown_png,
       native_templates: !!m?.capabilities?.native_templates,
@@ -357,6 +396,8 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       read_map: !!m?.capabilities?.read_map,
       read_entities: !!m?.capabilities?.read_entities,
       actions: !!m?.capabilities?.actions,
+      nbt_read: !!m?.capabilities?.nbt_read,
+      nbt_write: !!m?.capabilities?.nbt_write,
       plan_approval: mode !== "askeverytime",
     } };
   }
@@ -479,6 +520,29 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     if (!ctx.hub) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
     return { world: await ctx.hub.requestWorld(s.adapterId, s.id, 5000) };
   }
+  if (name === "get_nbt") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestNbtRead) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireNbtCap(ctx, s.adapterId, "nbt_read", "get_nbt");
+    const target = { target: r.value.target, uuid: r.value.uuid, pos: r.value.pos };
+    const res = await ctx.hub.requestNbtRead(s.adapterId, s.id, target, r.value.path ?? "");
+    return { target: r.value.target, format: res.format ?? "snbt", nbt: res.nbt,
+      bytes: res.bytes ?? nbtBytes(res.nbt), hash: res.hash ?? nbtHash(res.nbt),
+      ...(r.value.path ? { path: r.value.path } : {}) };
+  }
+  if (name === "set_nbt") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestNbtWrite) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireNbtCap(ctx, s.adapterId, "nbt_write", "set_nbt");
+    validateNbt(r.value.nbt);
+    const denied = deniedKeyViolation(r.value.nbt);
+    if (denied) throw Object.assign(new Error(denied), { code: "denied_nbt" });
+    const target = { target: r.value.target, uuid: r.value.uuid, pos: r.value.pos };
+    const res = await ctx.hub.requestNbtWrite(s.adapterId, s.id, target, r.value.nbt,
+      r.value.merge ?? true);
+    return { target: r.value.target, merge: res.merge ?? (r.value.merge ?? true),
+      bytes: res.bytes ?? nbtBytes(r.value.nbt), hash: res.hash ?? nbtHash(r.value.nbt) };
+  }
   if (name === "search_registry") {
     if (!ctx.hub?.requestRegistry) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
     const m = ctx.hub.metrics();
@@ -512,9 +576,11 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     const ops: any[] | undefined = r.value.ops;
     const batchesIn: any[][] | undefined = r.value.ops_batches;
     const actionsIn: Array<{ tool: string; args: Record<string, unknown> }> | undefined = r.value.actions;
+    const nbtIn: Array<{ target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number];
+      nbt: string; merge?: boolean }> | undefined = r.value.nbt;
     if (ops && batchesIn) throw Object.assign(new Error("use ops or ops_batches, not both"), { code: "schema" });
-    if (!ops && !batchesIn && !actionsIn) {
-      throw Object.assign(new Error("plan must include ops, ops_batches or actions"), { code: "schema" });
+    if (!ops && !batchesIn && !actionsIn && !nbtIn) {
+      throw Object.assign(new Error("plan must include ops, ops_batches, nbt or actions"), { code: "schema" });
     }
     const batches: any[][] = batchesIn ?? (ops ? [ops] : []);
     const requester: string = r.value.requester ?? s.requester ?? "";
@@ -523,6 +589,26 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
         + "(online player name) or session_start(requester)"), { code: "requester_required" });
     }
     if (requester) await validateRequesterOnline(ctx, s.adapterId, requester);
+    const nbtWrites: Plan["nbtWrites"] = [];
+    if (nbtIn) {
+      for (let i = 0; i < nbtIn.length; i++) {
+        const write = nbtIn[i];
+        try {
+          validateNbt(write.nbt);
+        } catch (e: any) {
+          throw Object.assign(new Error(`nbt[${i}] ${e.message}`), { code: e.code ?? "schema" });
+        }
+        const denied = deniedKeyViolation(write.nbt);
+        if (denied) throw Object.assign(new Error(`nbt[${i}] ${denied}`), { code: "denied_nbt" });
+        const violation = allowlistViolation(write.nbt);
+        if (violation) throw Object.assign(new Error(`nbt[${i}] ${violation}`), { code: "denied_nbt" });
+        if (write.merge === false) {
+          throw Object.assign(new Error(`nbt[${i}] plan writes always merge; replace requires fullaccess set_nbt`),
+            { code: "schema" });
+        }
+        nbtWrites.push({ target: write.target, uuid: write.uuid, pos: write.pos, nbt: write.nbt, merge: true });
+      }
+    }
     if (mode === "askeverytime") {
       // The broker bridge has no in-game chat channel, so a pending plan could never be decided.
       throw Object.assign(new Error("approval_unsupported: this broker bridge has no in-game chat approval; "
@@ -533,7 +619,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     try {
       plan = store.create({
         sessionId: sid, requester, summary: r.value.summary,
-        opsBatches: batches, actions: actionsIn ?? [], now: planNow(ctx),
+        opsBatches: batches, actions: actionsIn ?? [], nbtWrites, now: planNow(ctx),
       });
     } catch (e: any) {
       throw Object.assign(new Error(e.message), { code: e instanceof PlanError ? e.code : "internal" });

@@ -67,7 +67,9 @@ public final class McpHttpEndpoint implements AutoCloseable {
         Map.entry("send_message", "OPT-IN ACTION (off unless enable-actions=true). Send a private chat message (<=256 chars) to one online player; not a broadcast."),
         Map.entry("set_time", "OPT-IN ACTION (off unless enable-actions=true). Set world time: day|noon|night|midnight or an explicit tick value 0..24000."),
         Map.entry("set_weather", "OPT-IN ACTION (off unless enable-actions=true). Set world weather clear|rain|thunder with an optional duration_s (1..3600) before clear is restored (best-effort)."),
-        Map.entry("play_sound", "OPT-IN ACTION (off unless enable-actions=true). Play a namespaced sound id for one online player (player) or at block coords (pos); exactly one of player|pos.")
+        Map.entry("play_sound", "OPT-IN ACTION (off unless enable-actions=true). Play a namespaced sound id for one online player (player) or at block coords (pos); exactly one of player|pos."),
+        Map.entry("get_nbt", "READ-ONLY NBT (v0.15): serialize one entity (uuid or pos) or block entity (pos) inside the session extent as SNBT (<=32KB, depth<=32); optional path projects a compound subtree. Requires adapter capability nbt_read; code nbt_unsupported otherwise. Player NBT is never exposed."),
+        Map.entry("set_nbt", "NBT WRITE (v0.15): merge (default) or replace SNBT (<=32KB, depth<=32) onto one entity (uuid|pos) or block entity (pos) inside the session extent. fullaccess: direct writes except the deny-list (bedrock/barrier/command_block/structure_block/jigsaw) and always-denied keys (Command, clickEvent, pages, selectors, UUID). askeverytime|autoapprove: direct calls return needs_plan - submit writes in submit_plan.nbt (allowlist: CustomName, CustomNameVisible, PersistenceRequired, NoAI, Silent, Invulnerable, Attributes, Item; replace is fullaccess-only). Audit records target/size/hash only.")
     );
 
     private final HttpServer server;

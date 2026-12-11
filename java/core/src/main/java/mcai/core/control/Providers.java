@@ -15,7 +15,7 @@ public interface Providers {
         Map<String, Object> world();
     }
 
-    /** Registry catalog backing search_registry; kind is "block" or "entity". */
+    /** Registry catalog backing search_registry; kind is block|entity|item|dimension. */
     interface Registry {
         List<String> ids(String kind);
     }

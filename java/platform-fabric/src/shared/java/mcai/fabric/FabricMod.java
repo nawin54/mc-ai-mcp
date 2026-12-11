@@ -173,16 +173,35 @@ public final class FabricMod implements ModInitializer {
         return row;
     }
 
-    /** Block/entity id catalog for search_registry (Registries hold the frozen runtime registries). */
+    /** Block/entity/item/dimension catalog for search_registry (Registries hold the frozen runtime registries). */
     private java.util.List<String> registryIds(String kind) {
         java.util.List<String> out = new java.util.ArrayList<>();
-        if ("entity".equals(kind)) {
-            for (net.minecraft.entity.EntityType<?> type : net.minecraft.registry.Registries.ENTITY_TYPE) {
-                out.add(net.minecraft.registry.Registries.ENTITY_TYPE.getId(type).toString());
+        switch (kind == null ? "" : kind) {
+            case "entity" -> {
+                for (net.minecraft.entity.EntityType<?> type : net.minecraft.registry.Registries.ENTITY_TYPE) {
+                    out.add(net.minecraft.registry.Registries.ENTITY_TYPE.getId(type).toString());
+                }
             }
-        } else {
-            for (net.minecraft.block.Block block : net.minecraft.registry.Registries.BLOCK) {
-                out.add(net.minecraft.registry.Registries.BLOCK.getId(block).toString());
+            case "item" -> {
+                for (net.minecraft.item.Item item : net.minecraft.registry.Registries.ITEM) {
+                    out.add(net.minecraft.registry.Registries.ITEM.getId(item).toString());
+                }
+            }
+            case "dimension" -> {
+                java.util.TreeSet<String> keys = new java.util.TreeSet<>(java.util.List.of(
+                    "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"));
+                MinecraftServer mc = server;
+                if (mc != null) {
+                    for (net.minecraft.server.world.ServerWorld world : mc.getWorlds()) {
+                        keys.add(world.getRegistryKey().getValue().toString());
+                    }
+                }
+                out.addAll(keys);
+            }
+            default -> {
+                for (net.minecraft.block.Block block : net.minecraft.registry.Registries.BLOCK) {
+                    out.add(net.minecraft.registry.Registries.BLOCK.getId(block).toString());
+                }
             }
         }
         return out;

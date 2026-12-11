@@ -298,6 +298,12 @@ const STATIC_ENTITIES = [
   "minecraft:frame", "minecraft:pig", "minecraft:sheep", "minecraft:skeleton",
   "minecraft:villager", "minecraft:zombie",
 ];
+const STATIC_ITEMS = [
+  "minecraft:apple", "minecraft:bread", "minecraft:diamond", "minecraft:diamond_pickaxe",
+  "minecraft:diamond_sword", "minecraft:iron_ingot", "minecraft:oak_log", "minecraft:stick",
+  "minecraft:stone_axe", "minecraft:stone_pickaxe", "minecraft:torch", "minecraft:water_bucket",
+];
+const STATIC_DIMENSIONS = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"];
 function staticBlockIds() {
   const set = new Set(["minecraft:air"]);
   for (const tpl of Object.values(BUILTIN_TEMPLATES)) {
@@ -305,13 +311,20 @@ function staticBlockIds() {
   }
   return Array.from(set).sort();
 }
+function staticRegistryIds(kind) {
+  if (kind === "entity") return STATIC_ENTITIES.slice().sort();
+  if (kind === "item") return STATIC_ITEMS.slice().sort();
+  if (kind === "dimension") return STATIC_DIMENSIONS.slice();
+  return staticBlockIds();
+}
 
 function sendRegistry(msg) {
-  const kind = msg.registry_kind === "entity" ? "entity" : "block";
+  const rawKind = String(msg.registry_kind ?? "block");
+  const kind = ["block", "entity", "item", "dimension"].includes(rawKind) ? rawKind : "block";
   const q = String(msg.query ?? "").toLowerCase();
   const limit = Math.min(50, Math.max(1, Number(msg.limit) || 50));
   const page = Math.max(0, Number(msg.page) || 0);
-  const hits = (kind === "entity" ? STATIC_ENTITIES.slice() : staticBlockIds()).filter((id) => id.includes(q));
+  const hits = staticRegistryIds(kind).filter((id) => id.includes(q));
   const from = Math.min(hits.length, page * limit);
   const ids = hits.slice(from, from + limit);
   send({

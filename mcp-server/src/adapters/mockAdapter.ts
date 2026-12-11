@@ -20,7 +20,7 @@ const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
 const SNAPSHOT_RING = 8;
 
 /** Small fixed catalog so registry searches are testable without a live server. */
-export const MOCK_REGISTRY: Record<"block" | "entity", string[]> = {
+export const MOCK_REGISTRY: Record<"block" | "entity" | "item" | "dimension", string[]> = {
   block: [
     "minecraft:air", "minecraft:dark_oak_planks", "minecraft:dirt", "minecraft:glass",
     "minecraft:grass_block", "minecraft:oak_fence", "minecraft:oak_planks", "minecraft:oak_stairs",
@@ -30,7 +30,14 @@ export const MOCK_REGISTRY: Record<"block" | "entity", string[]> = {
     "minecraft:armor_stand", "minecraft:chicken", "minecraft:cow", "minecraft:item_frame",
     "minecraft:pig", "minecraft:sheep", "minecraft:skeleton", "minecraft:zombie",
   ],
+  item: [
+    "minecraft:apple", "minecraft:diamond_sword", "minecraft:oak_stairs", "minecraft:stick",
+    "minecraft:stone_sword", "minecraft:water_bucket",
+  ],
+  dimension: ["minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"],
 };
+
+const MOCK_REGISTRY_KINDS = ["block", "entity", "item", "dimension"] as const;
 
 /** Block string with optional state suffix, e.g. minecraft:oak_stairs[facing=east,half=top]. */
 export function blockWithStates(id: string, states?: BlockStates): string {
@@ -136,7 +143,8 @@ export class MockAdapter {
     }
     if (msg.kind === "request_registry") {
       const req: any = msg;
-      const kind = req.registry_kind === "entity" ? "entity" : "block";
+      const rawKind = String(req.registry_kind ?? "block");
+      const kind = (MOCK_REGISTRY_KINDS as readonly string[]).includes(rawKind) ? rawKind as keyof typeof MOCK_REGISTRY : "block";
       const q = String(req.query ?? "").toLowerCase();
       const limit = Math.min(50, Math.max(1, Number(req.limit) || 50));
       const page = Math.max(0, Number(req.page) || 0);

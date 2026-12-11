@@ -66,6 +66,10 @@ describe("mockAdapter entity registry", () => {
       expect(page).toEqual({ ids: ["minecraft:oak_stairs"], total: 2, has_more: true });
       const entities = await hub.requestRegistry("paper-1", { kind: "entity", query: "cow" });
       expect(entities.ids).toEqual(["minecraft:cow"]);
+      const items = await hub.requestRegistry("paper-1", { kind: "item", query: "sword" });
+      expect(items.ids).toEqual(["minecraft:diamond_sword", "minecraft:stone_sword"]);
+      const dims = await hub.requestRegistry("paper-1", { kind: "dimension" });
+      expect(dims.ids).toEqual(["minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"]);
       const browse = await hub.requestRegistry("paper-1", { kind: "block", limit: 3, page: 0 });
       expect(browse.ids).toHaveLength(3);
       expect(browse.has_more).toBe(true);

@@ -6,7 +6,9 @@
       "type": "string",
       "enum": [
         "block",
-        "entity"
+        "entity",
+        "item",
+        "dimension"
       ]
     },
     "query": {

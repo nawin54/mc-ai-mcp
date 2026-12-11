@@ -33,9 +33,12 @@ class McpHttpEndpointTest {
         ToolRouter router = new ToolRouter(sessions, journal,
             (sid, op, s) -> journal.ack(sid, op.seq(), "applied", null), sid -> { },
             s -> List.of("zz", "zz"), () -> 0L, 512, 100_000);
-        router.setRegistryProvider(kind -> "entity".equals(kind)
-            ? List.of("minecraft:armor_stand", "minecraft:cow")
-            : List.of("minecraft:oak_stairs", "minecraft:stone", "minecraft:stone_bricks"));
+        router.setRegistryProvider(kind -> switch (kind) {
+            case "entity" -> List.of("minecraft:armor_stand", "minecraft:cow");
+            case "item" -> List.of("minecraft:stone_sword", "minecraft:stick");
+            case "dimension" -> List.of("minecraft:overworld", "minecraft:the_end", "minecraft:the_nether");
+            default -> List.of("minecraft:oak_stairs", "minecraft:stone", "minecraft:stone_bricks");
+        });
         endpoint = new McpHttpEndpoint("127.0.0.1", 0, Set.of(TOKEN), router, "0.2.0-test");
         endpoint.start();
     }
@@ -142,6 +145,23 @@ class McpHttpEndpointTest {
         String text = body.path("result").path("content").get(0).path("text").asText();
         assertTrue(text.contains("\"minecraft:oak_stairs\""));
         assertTrue(text.contains("\"total\":1"));
+    }
+
+    @Test
+    void searchRegistryServesItemAndDimensionKinds() throws Exception {
+        String item = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"search_registry\","
+            + "\"arguments\":{\"kind\":\"item\",\"query\":\"sword\"}}}";
+        JsonNode itemBody = MAPPER.readTree(post(item, true).body());
+        String itemText = itemBody.path("result").path("content").get(0).path("text").asText();
+        assertTrue(itemText.contains("\"minecraft:stone_sword\""));
+        assertTrue(itemText.contains("\"total\":1"));
+
+        String dim = "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"search_registry\","
+            + "\"arguments\":{\"kind\":\"dimension\"}}}";
+        JsonNode dimBody = MAPPER.readTree(post(dim, true).body());
+        String dimText = dimBody.path("result").path("content").get(0).path("text").asText();
+        assertTrue(dimText.contains("\"minecraft:overworld\""));
+        assertTrue(dimText.contains("\"total\":3"));
     }
 
     @Test

@@ -167,6 +167,17 @@ describe("AdapterHub", () => {
         ids: ["minecraft:oak_stairs"], total: 2, has_more: true,
       }));
       await expect(pending).resolves.toEqual({ ids: ["minecraft:oak_stairs"], total: 2, has_more: true });
+
+      const itemPending = r.hub.requestRegistry("paper-1", { kind: "item", query: "sword", limit: 5, page: 0 });
+      const itemReq = await nextMessage(ws);
+      expect(itemReq).toMatchObject({
+        v: 1, kind: "request_registry", registry_kind: "item", query: "sword", limit: 5, page: 0,
+      });
+      ws.send(JSON.stringify({
+        v: 1, kind: "registry_result", requestId: itemReq.requestId,
+        ids: ["minecraft:stone_sword"], total: 1, has_more: false,
+      }));
+      await expect(itemPending).resolves.toEqual({ ids: ["minecraft:stone_sword"], total: 1, has_more: false });
     } finally {
       await r.close();
     }

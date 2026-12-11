@@ -150,9 +150,12 @@ class ToolRouterTest {
         Harness h = new Harness(2, 100_000);
         JsonNode empty = h.ok("search_registry", "{\"kind\":\"block\",\"query\":\"stairs\"}");
         assertEquals(0, empty.path("total").asInt());
-        h.router.setRegistryProvider(kind -> "entity".equals(kind)
-            ? List.of("minecraft:cow", "minecraft:armor_stand")
-            : List.of("minecraft:oak_stairs", "minecraft:stone", "minecraft:stone_brick_stairs"));
+        h.router.setRegistryProvider(kind -> switch (kind) {
+            case "entity" -> List.of("minecraft:cow", "minecraft:armor_stand");
+            case "item" -> List.of("minecraft:stick", "minecraft:stone_sword", "minecraft:diamond_sword");
+            case "dimension" -> List.of("minecraft:overworld", "minecraft:the_end", "minecraft:the_nether");
+            default -> List.of("minecraft:oak_stairs", "minecraft:stone", "minecraft:stone_brick_stairs");
+        });
         JsonNode stairs = h.ok("search_registry", "{\"kind\":\"block\",\"query\":\"stairs\"}");
         assertEquals(2, stairs.path("total").asInt());
         assertEquals("minecraft:oak_stairs", stairs.path("ids").get(0).asText());
@@ -163,7 +166,20 @@ class ToolRouterTest {
         assertEquals(3, browse.path("total").asInt());
         JsonNode entity = h.ok("search_registry", "{\"kind\":\"entity\",\"query\":\"cow\"}");
         assertEquals("minecraft:cow", entity.path("ids").get(0).asText());
-        assertEquals("schema", h.err("search_registry", "{\"kind\":\"item\"}").code());
+        JsonNode item = h.ok("search_registry", "{\"kind\":\"item\",\"query\":\"sword\"}");
+        assertEquals(2, item.path("total").asInt());
+        assertEquals("minecraft:diamond_sword", item.path("ids").get(0).asText());
+        JsonNode itemPaged = h.ok("search_registry", "{\"kind\":\"item\",\"query\":\"sword\",\"limit\":1,\"page\":1}");
+        assertEquals("minecraft:stone_sword", itemPaged.path("ids").get(0).asText());
+        assertFalse(itemPaged.path("has_more").asBoolean());
+        JsonNode itemMiss = h.ok("search_registry", "{\"kind\":\"item\",\"query\":\"bucket\"}");
+        assertEquals(0, itemMiss.path("total").asInt());
+        assertEquals(0, itemMiss.path("ids").size());
+        JsonNode dimension = h.ok("search_registry", "{\"kind\":\"dimension\",\"query\":\"nether\"}");
+        assertEquals("minecraft:the_nether", dimension.path("ids").get(0).asText());
+        JsonNode dimensionBrowse = h.ok("search_registry", "{\"kind\":\"dimension\"}");
+        assertEquals(3, dimensionBrowse.path("total").asInt());
+        assertEquals("schema", h.err("search_registry", "{\"kind\":\"nope\"}").code());
     }
 
     @Test

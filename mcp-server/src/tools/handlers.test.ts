@@ -159,6 +159,58 @@ describe("handlers", () => {
     await expect(handleTool("search_registry", { kind: "nope" }, ctx)).rejects.toMatchObject({ code: "schema" });
   });
 
+  it("search_registry forwards item and dimension queries", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => [{ adapterId: "paper-1", online: true }],
+      requestRegistry: async (adapterId: string, req: any) => {
+        calls.push({ adapterId, req });
+        if (req.kind === "item") {
+          return { ids: ["minecraft:diamond_sword", "minecraft:stone_sword"], total: 2, has_more: false };
+        }
+        return { ids: ["minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"], total: 3, has_more: false };
+      },
+    };
+    const item: any = await handleTool("search_registry", { kind: "item", query: "sword" }, ctx);
+    expect(calls[0]).toMatchObject({ adapterId: "paper-1", req: { kind: "item", query: "sword", limit: 50, page: 0 } });
+    expect(item).toEqual({ ids: ["minecraft:diamond_sword", "minecraft:stone_sword"], total: 2, has_more: false });
+    const dim: any = await handleTool("search_registry", { kind: "dimension" }, ctx);
+    expect(calls[1]).toMatchObject({ req: { kind: "dimension", query: "" } });
+    expect(dim.ids).toContain("minecraft:overworld");
+  });
+
+  it("search_registry pages with has_more and returns empty results", async () => {
+    const { ctx } = setup();
+    (ctx as any).hub = {
+      metrics: () => [{ adapterId: "paper-1", online: true }],
+      requestRegistry: async (_adapterId: string, req: any) => {
+        if (req.query === "zzz") return { ids: [], total: 0, has_more: false };
+        return { ids: ["minecraft:stick"], total: 5, has_more: true };
+      },
+    };
+    const page1: any = await handleTool("search_registry", { kind: "item", query: "a", limit: 1, page: 0 }, ctx);
+    expect(page1).toEqual({ ids: ["minecraft:stick"], total: 5, has_more: true });
+    const empty: any = await handleTool("search_registry", { kind: "item", query: "zzz" }, ctx);
+    expect(empty).toEqual({ ids: [], total: 0, has_more: false });
+  });
+
+  it("search_registry is best-effort on adapters without registry_search (Bedrock)", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    (ctx as any).hub = {
+      metrics: () => [{ adapterId: "bedrock-1", online: true,
+        capabilities: { topdown_png: false, native_templates: true, registry_search: false } }],
+      requestRegistry: async (adapterId: string, req: any) => {
+        calls.push({ adapterId, req });
+        return { ids: ["minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"], total: 3, has_more: false };
+      },
+    };
+    const r: any = await handleTool("search_registry", { kind: "dimension" }, ctx);
+    expect(calls[0]).toMatchObject({ adapterId: "bedrock-1", req: { kind: "dimension" } });
+    expect(r).toEqual({ ids: ["minecraft:overworld", "minecraft:the_end", "minecraft:the_nether"], total: 3, has_more: false });
+  });
+
   it("search_registry errors when no adapter is online", async () => {
     const { ctx } = setup();
     (ctx as any).hub = { metrics: () => [{ adapterId: "paper-1", online: false }], requestRegistry: async () => ({ ids: [], total: 0, has_more: false }) };

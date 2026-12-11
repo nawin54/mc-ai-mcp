@@ -953,22 +953,9 @@ public final class PaperPlugin extends JavaPlugin {
         return row;
     }
 
-    /** Block/entity id catalog for search_registry (Material/EntityType from the running server). */
+    /** Block/entity/item/dimension catalog for search_registry (live server registries). */
     private java.util.List<String> registryIds(String kind) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        if ("entity".equals(kind)) {
-            for (org.bukkit.entity.EntityType t : org.bukkit.entity.EntityType.values()) {
-                String name = t.name().toLowerCase(java.util.Locale.ROOT);
-                if (!name.equals("unknown")) out.add("minecraft:" + name);
-            }
-            return out;
-        }
-        for (org.bukkit.Material m : org.bukkit.Material.values()) {
-            String name = m.name();
-            if (name.startsWith("LEGACY_") || !m.isBlock()) continue;
-            out.add("minecraft:" + name.toLowerCase(java.util.Locale.ROOT));
-        }
-        return out;
+        return PaperRegistry.ids(kind);
     }
 
     private void pumpFrames() {

@@ -1210,7 +1210,7 @@ public final class ToolRouter {
             int end = Math.min(i + 16, holes.size());
             int boundary = hi;
             if (end < holes.size()) {
-                int maxHhi = -1;
+                int maxHhi = Integer.MIN_VALUE;
                 for (int k = i; k < end; k++) maxHhi = Math.max(maxHhi, holes.get(k).hhi());
                 if (holes.get(end).hlo() <= maxHhi) {
                     return "wall_run openings overlap too densely to split into <=16-hole fill_box segments";

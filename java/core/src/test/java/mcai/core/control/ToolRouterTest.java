@@ -628,6 +628,35 @@ class ToolRouterTest {
     }
 
     @Test
+    void wallRunSplitsCorrectlyWithNegativeWorldCoordinates() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"neg\",\"origin\":[-530,64,-180],\"rotation\":0,"
+            + "\"extent\":{\"dx\":80,\"dy\":16,\"dz\":40}}").path("id").asText();
+        StringBuilder openings = new StringBuilder();
+        for (int k = 0; k < 17; k++) {
+            if (k > 0) openings.append(',');
+            openings.append("{\"offset\":").append(k * 3)
+                .append(",\"width\":1,\"height\":2,\"type\":\"window\"}");
+        }
+        JsonNode body = h.ok("wall_run", "{\"session_id\":\"" + sid + "\","
+            + "\"from\":[-525,73,-170],\"to\":[-465,73,-170],\"axis\":\"x\",\"height\":4,"
+            + "\"material\":\"minecraft:white_concrete\",\"openings\":[" + openings + "]}");
+        assertEquals(2, body.path("segments").asInt(), "17 openings split into two fill_box ops");
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals(2, ops.size());
+        JsonNode first = ops.get(0).payload().path("box");
+        JsonNode second = ops.get(1).payload().path("box");
+        assertEquals(-525, first.path("min").get(0).asInt());
+        assertEquals(-480, first.path("max").get(0).asInt(), "16 openings end at offset 45");
+        assertEquals(-479, second.path("min").get(0).asInt(), "segments join with no gap");
+        assertEquals(-465, second.path("max").get(0).asInt());
+        assertEquals(16, ops.get(0).payload().path("holes").size());
+        assertEquals(1, ops.get(1).payload().path("holes").size());
+        h.router.drain(sid);
+        assertEquals(2, h.applied.get());
+    }
+
+    @Test
     void applyOpsAcceptsWallRunWithMoreThan16Openings() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.ok("session_start", "{\"name\":\"batchwide\",\"origin\":[0,64,0],\"rotation\":0,"

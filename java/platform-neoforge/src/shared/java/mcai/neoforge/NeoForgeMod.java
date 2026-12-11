@@ -182,19 +182,53 @@ public final class NeoForgeMod {
         return row;
     }
 
-    /** Block/entity id catalog for search_registry (BuiltInRegistries; id class varies per era). */
+    /** Block/entity/item/dimension id catalog for search_registry (BuiltInRegistries; id class varies per era). */
     private java.util.List<String> registryIds(String kind) {
         java.util.List<String> out = new java.util.ArrayList<>();
-        if ("entity".equals(kind)) {
-            for (Object id : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.keySet()) {
-                out.add(String.valueOf(id));
+        switch (kind == null ? "" : kind) {
+            case "entity" -> {
+                for (Object id : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.keySet()) {
+                    out.add(String.valueOf(id));
+                }
             }
-        } else {
-            for (Object id : net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet()) {
-                out.add(String.valueOf(id));
+            case "item" -> {
+                for (Object id : net.minecraft.core.registries.BuiltInRegistries.ITEM.keySet()) {
+                    out.add(String.valueOf(id));
+                }
+            }
+            case "dimension" -> {
+                java.util.TreeSet<String> keys = new java.util.TreeSet<>(java.util.List.of(
+                    "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"));
+                net.minecraft.server.MinecraftServer mc = server;
+                if (mc != null) {
+                    for (net.minecraft.server.level.ServerLevel level : mc.getAllLevels()) {
+                        String id = resourceKeyId(level.dimension());
+                        if (id != null) keys.add(id);
+                    }
+                }
+                out.addAll(keys);
+            }
+            default -> {
+                for (Object id : net.minecraft.core.registries.BuiltInRegistries.BLOCK.keySet()) {
+                    out.add(String.valueOf(id));
+                }
             }
         }
         return out;
+    }
+
+    /** ResourceKey id across Mojmap eras: location() (<=1.21.10) or identifier() (1.21.11+). */
+    private static String resourceKeyId(Object resourceKey) {
+        for (String name : new String[]{"location", "identifier"}) {
+            try {
+                return String.valueOf(resourceKey.getClass().getMethod(name).invoke(resourceKey));
+            } catch (NoSuchMethodException ignored) {
+                // try the next era name
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private void pumpFrames() {

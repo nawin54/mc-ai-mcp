@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
+import mcai.core.AccessMode;
 import mcai.core.Bounds;
 import mcai.core.DeniedBlocks;
 import mcai.core.Rotation;
@@ -68,6 +69,7 @@ public final class ToolRouter {
     private volatile boolean actionsEnabled;
     private volatile java.util.function.Consumer<String> actionAudit = line -> { };
     private volatile Set<String> deniedBlocks = DeniedBlocks.DEFAULT;
+    private volatile AccessMode accessMode = AccessMode.DEVELOPMENT_DEFAULT;
 
     /** Decoration tools routed through the journal like other mutating ops. */
     private static final Set<String> ENTITY_TOOLS = Set.of(
@@ -159,6 +161,31 @@ public final class ToolRouter {
         this.deniedBlocks = ids == null ? DeniedBlocks.DEFAULT : Set.copyOf(ids);
     }
 
+    /** Access policy read per call; switching applies live. */
+    public void setAccessMode(AccessMode mode) {
+        this.accessMode = mode == null ? AccessMode.DEVELOPMENT_DEFAULT : mode;
+    }
+
+    public AccessMode getAccessMode() {
+        return accessMode;
+    }
+
+    /** Direct-call tools that need an approved plan outside fullaccess. */
+    private static final Set<String> ACCESS_GATED_TOOLS = Set.of(
+        "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
+        "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
+        "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
+        "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound");
+
+    private Result accessGate(String tool, JsonNode args) {
+        if (accessMode == AccessMode.FULL_ACCESS) return null;
+        boolean gated = ACCESS_GATED_TOOLS.contains(tool)
+            || (tool.equals("plan_layout") && args.path("apply").asBoolean(false));
+        if (!gated) return null;
+        return Result.err("needs_plan", "access mode " + accessMode.id() + " requires an approved plan for "
+            + tool + "; set /aibuild access fullaccess to allow direct calls");
+    }
+
     /** Denied block id for a world op payload, or null when the op places no block. */
     private static String placedBlockId(String tool, JsonNode a) {
         return switch (tool) {
@@ -217,6 +244,8 @@ public final class ToolRouter {
     /** Same dispatch with an audit "who" label (embedded endpoint / broker adapter). */
     public Result handle(String tool, JsonNode args, String who) {
         try {
+            Result gate = accessGate(tool, args);
+            if (gate != null) return gate;
             return switch (tool) {
                 case "session_start" -> sessionStart(args);
                 case "session_end" -> sessionEnd(args);

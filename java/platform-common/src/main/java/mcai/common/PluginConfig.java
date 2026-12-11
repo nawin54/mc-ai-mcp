@@ -3,6 +3,7 @@ package mcai.common;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import mcai.core.AccessMode;
 import mcai.core.DeniedBlocks;
 
 /**
@@ -15,7 +16,7 @@ public final class PluginConfig {
                          boolean embeddedEnabled, String embeddedHost, int embeddedPort,
                          String aiMode, String aiBaseUrl, String aiApiKey, String aiModel,
                          String aiEffort, String aiVision, boolean aiApproval, boolean enableActions,
-                         Set<String> deniedBlocks) {}
+                         Set<String> deniedBlocks, AccessMode accessMode, String accessModeSource) {}
 
     private PluginConfig() {}
 
@@ -46,9 +47,21 @@ public final class PluginConfig {
         String deniedRaw = env.get(DeniedBlocks.ENV_KEY);
         if (deniedRaw == null) deniedRaw = file.getProperty(DeniedBlocks.CONFIG_KEY);
         Set<String> deniedBlocks = DeniedBlocks.parse(deniedRaw);
+        // Access mode: env wins; unknown values fall back to the development default.
+        String accessRaw = env.get(AccessMode.ENV_KEY);
+        String accessSource = "env";
+        if (accessRaw == null) {
+            accessRaw = file.getProperty(AccessMode.CONFIG_KEY);
+            accessSource = "file";
+        }
+        AccessMode accessMode = AccessMode.parse(accessRaw);
+        if (accessMode == null) {
+            accessMode = AccessMode.DEVELOPMENT_DEFAULT;
+            accessSource = "default";
+        }
         return new Values(connectorUrl, adapterToken, adapterId, opsPerTick, msPerTick, fineEdit, lockTtl,
             embedded, embeddedHost, embeddedPort, aiMode, aiBaseUrl, aiApiKey, aiModel, aiEffort, aiVision,
-            aiApproval, enableActions, deniedBlocks);
+            aiApproval, enableActions, deniedBlocks, accessMode, accessSource);
     }
 
     public static boolean usable(Values values) {

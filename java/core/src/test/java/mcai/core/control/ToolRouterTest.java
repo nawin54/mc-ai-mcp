@@ -587,6 +587,77 @@ class ToolRouterTest {
     }
 
     @Test
+    void wallRunSplitsIntoContiguousFillBoxSegmentsWhenOpeningsExceed16() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"split\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":8,\"dz\":8}}").path("id").asText();
+        JsonNode body = h.ok("wall_run", "{\"session_id\":\"" + sid + "\",\"from\":[0,64,0],\"to\":[59,64,0],"
+            + "\"axis\":\"x\",\"height\":5,\"material\":\"minecraft:white_concrete\","
+            + "\"openings\":[" + plannerWideWallOpenings() + "]}");
+        assertEquals(2, body.path("segments").asInt(), "21 openings split into two fill_box ops");
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals(2, ops.size());
+        int total = 0;
+        for (OpJournal.JOp op : ops) {
+            assertEquals("fill_box", op.type());
+            JsonNode p = op.payload();
+            JsonNode holes = p.path("holes");
+            assertTrue(holes.isArray() && holes.size() >= 1 && holes.size() <= 16, "holes " + holes.size());
+            total += holes.size();
+            for (JsonNode hole : holes) {
+                assertTrue(hole.path("min").get(0).asInt() >= p.path("box").path("min").get(0).asInt(),
+                    "hole starts inside its segment");
+                assertTrue(hole.path("max").get(0).asInt() <= p.path("box").path("max").get(0).asInt(),
+                    "hole ends inside its segment");
+            }
+        }
+        assertEquals(21, total, "every opening lands in exactly one segment");
+        JsonNode first = ops.get(0).payload().path("box");
+        JsonNode second = ops.get(1).payload().path("box");
+        assertEquals(0, first.path("min").get(0).asInt());
+        assertEquals(43, first.path("max").get(0).asInt(), "16 sorted openings end at offset 43");
+        assertEquals(first.path("max").get(0).asInt() + 1, second.path("min").get(0).asInt(),
+            "segments join with no gap or overlap");
+        assertEquals(59, second.path("max").get(0).asInt());
+        assertEquals(16, ops.get(0).payload().path("holes").size());
+        assertEquals(5, ops.get(1).payload().path("holes").size());
+        assertEquals(64, first.path("min").get(1).asInt(), "every segment spans the full wall height");
+        assertEquals(68, second.path("max").get(1).asInt());
+        h.router.drain(sid);
+        assertEquals(2, h.applied.get());
+    }
+
+    @Test
+    void applyOpsAcceptsWallRunWithMoreThan16Openings() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.ok("session_start", "{\"name\":\"batchwide\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":64,\"dy\":8,\"dz\":8}}").path("id").asText();
+        JsonNode body = h.ok("apply_ops", "{\"session_id\":\"" + sid + "\",\"ops\":["
+            + "{\"op\":\"wall_run\",\"from\":[0,64,0],\"to\":[59,64,0],\"axis\":\"x\",\"height\":5,"
+            + "\"material\":\"minecraft:white_concrete\",\"openings\":[" + plannerWideWallOpenings() + "]}]}");
+        assertEquals(1, body.path("executed").asInt());
+        assertEquals(0, body.path("remaining").asInt());
+        assertFalse(body.has("error"), body.toString());
+        List<OpJournal.JOp> ops = h.journal.queued(sid);
+        assertEquals(2, ops.size(), "one journaled fill_box per segment");
+        for (OpJournal.JOp op : ops) {
+            assertEquals("fill_box", op.type());
+            assertTrue(op.payload().path("holes").size() <= 16);
+        }
+    }
+
+    /** plan_layout ground-floor front wall for dx=60, spacing=3: 20 windows + center door. */
+    private static String plannerWideWallOpenings() {
+        StringBuilder b = new StringBuilder();
+        for (int o = 1; o <= 58; o += 3) {
+            if (b.length() > 0) b.append(',');
+            b.append("{\"offset\":").append(o).append(",\"width\":1,\"height\":2,\"type\":\"window\"}");
+        }
+        b.append(",{\"offset\":29,\"width\":1,\"height\":3,\"type\":\"door\"}");
+        return b.toString();
+    }
+
+    @Test
     void wallRunOnZAxisCompilesAndOffsetsCountFromFrom() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("z", 0);

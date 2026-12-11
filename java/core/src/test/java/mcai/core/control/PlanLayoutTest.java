@@ -297,7 +297,7 @@ class PlanLayoutTest {
         String sid = h.ok("session_start", "{\"name\":\"tower\",\"origin\":[0,100,0],\"rotation\":0,"
             + "\"extent\":{\"dx\":60,\"dy\":80,\"dz\":23}}").path("id").asText();
         String json = TOWER.replace("\"floors\":80", "\"floors\":16")
-            .replace("\"window_spacing\":3", "\"window_spacing\":10") // fill_box allows <=16 holes per wall
+            .replace("\"window_spacing\":3", "\"window_spacing\":10") // one fill_box op per wall at this spacing
             .replace("{\"origin\"", "{\"session_id\":\"" + sid + "\",\"apply\":true,\"origin\"");
         JsonNode plan = h.ok("plan_layout", json);
         assertTrue(plan.path("ok").asBoolean(), plan.toString());
@@ -308,6 +308,31 @@ class PlanLayoutTest {
         assertEquals(304, h.journal.depth(sid), "one journal entry per planned op across both batches");
         h.router.drain(sid);
         assertEquals(304, h.applied.get());
+        assertEquals(0, h.journal.depth(sid));
+    }
+
+    @Test
+    void applySpacingThreeSplitsFrontWallsIntoApplicableSegments() throws Exception {
+        Harness h = new Harness();
+        String sid = h.ok("session_start", "{\"name\":\"wide\",\"origin\":[0,100,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":60,\"dy\":5,\"dz\":23}}").path("id").asText();
+        String json = "{\"session_id\":\"" + sid + "\",\"apply\":true,\"origin\":[0,100,0],"
+            + "\"footprint\":{\"dx\":60,\"dz\":23},\"floors\":1,\"floor_height\":5,"
+            + "\"materials\":{\"wall\":\"minecraft:white_concrete\",\"floor\":\"minecraft:smooth_stone\"},"
+            + "\"corridor_width\":3,\"room\":{\"dx\":10,\"dz\":9},\"window_spacing\":3,\"roof\":false}";
+        JsonNode plan = h.ok("plan_layout", json);
+        assertTrue(plan.path("ok").asBoolean(), plan.toString());
+        assertEquals(19, plan.path("summary").path("ops_count").asInt(), "one sugar op per wall");
+        assertEquals(19, plan.path("applied").path("executed").asInt());
+        // ground front (21 openings) and back wall (20 windows) each split into two fill_box ops
+        assertEquals(21, h.journal.depth(sid), "journaled ops exceed ops_count by the two wall splits");
+        for (OpJournal.JOp op : h.journal.queued(sid)) {
+            assertEquals("fill_box", op.type());
+            JsonNode holes = op.payload().path("holes");
+            assertTrue(holes.isMissingNode() || holes.size() <= 16, "holes over the fill_box cap");
+        }
+        h.router.drain(sid);
+        assertEquals(21, h.applied.get());
         assertEquals(0, h.journal.depth(sid));
     }
 }

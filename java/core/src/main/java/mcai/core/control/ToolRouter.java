@@ -564,25 +564,29 @@ public final class ToolRouter {
                         entry.path("block").asText(""));
                     if (err != null) return new CompiledCells(null, 0, null, err, "schema");
                 } else if (op.equals("fill_box") || op.equals("wall_run") || op.equals("floor_slab")) {
-                    JsonNode fill = entry;
-                    if (!op.equals("fill_box")) {
-                        ObjectNode compiled = MAPPER.createObjectNode();
+                    List<JsonNode> fills = new ArrayList<>();
+                    if (op.equals("fill_box")) {
+                        fills.add(entry);
+                    } else {
+                        List<ObjectNode> compiled = new ArrayList<>();
                         String err = compileSugar(op, entry, "", compiled);
                         if (err != null) return new CompiledCells(null, 0, null, err, "schema");
-                        fill = compiled;
+                        fills.addAll(compiled);
                     }
-                    String block = fill.path("block").asText("");
-                    if (block.isEmpty()) return new CompiledCells(null, 0, null, "block is required", "schema");
-                    Bounds b = boundsOfObject(fill.path("box"));
-                    if (b == null) return new CompiledCells(null, 0, null, "box must be {min:[x,y,z],max:[x,y,z]}", "schema");
-                    List<int[]> holes = holeRanges(fill.path("holes"));
-                    for (int x = b.x(); x <= b.maxX(); x++) {
-                        for (int y = b.y(); y <= b.maxY(); y++) {
-                            for (int z = b.z(); z <= b.maxZ(); z++) {
-                                if (inRanges(x, y, z, holes)) continue;
-                                cells.put(x + "," + y + "," + z, cellJson(x, y, z, block));
-                                if (cells.size() > VERIFY_MAX_CELLS) {
-                                    return new CompiledCells(null, 0, null, "expected expands to too many cells; limit the plan or pass box", "op_too_large");
+                    for (JsonNode fill : fills) {
+                        String block = fill.path("block").asText("");
+                        if (block.isEmpty()) return new CompiledCells(null, 0, null, "block is required", "schema");
+                        Bounds b = boundsOfObject(fill.path("box"));
+                        if (b == null) return new CompiledCells(null, 0, null, "box must be {min:[x,y,z],max:[x,y,z]}", "schema");
+                        List<int[]> holes = holeRanges(fill.path("holes"));
+                        for (int x = b.x(); x <= b.maxX(); x++) {
+                            for (int y = b.y(); y <= b.maxY(); y++) {
+                                for (int z = b.z(); z <= b.maxZ(); z++) {
+                                    if (inRanges(x, y, z, holes)) continue;
+                                    cells.put(x + "," + y + "," + z, cellJson(x, y, z, block));
+                                    if (cells.size() > VERIFY_MAX_CELLS) {
+                                        return new CompiledCells(null, 0, null, "expected expands to too many cells; limit the plan or pass box", "op_too_large");
+                                    }
                                 }
                             }
                         }
@@ -760,10 +764,30 @@ public final class ToolRouter {
         }
 
         if (tool.equals("wall_run") || tool.equals("floor_slab")) {
-            ObjectNode compiled = MAPPER.createObjectNode();
+            List<ObjectNode> compiled = new ArrayList<>();
             String err = compileSugar(tool, a, s.id(), compiled);
             if (err != null) return Result.err("schema", err);
-            return mutate("fill_box", compiled, kick);
+            if (compiled.size() == 1) return mutate("fill_box", compiled.get(0), kick);
+            long first = 0;
+            long last = 0;
+            for (ObjectNode payload : compiled) {
+                Result r = mutate("fill_box", payload, false);
+                if (!r.ok()) {
+                    if (kick) drainer.kick(s.id());
+                    return r;
+                }
+                long seq = r.body().path("seq").asLong();
+                long seqEnd = r.body().path("seq_end").asLong(seq);
+                if (first == 0) first = seq;
+                last = seqEnd;
+            }
+            if (kick) drainer.kick(s.id());
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("ticket_id", s.id() + ":" + first);
+            out.put("seq", first);
+            out.put("seq_end", last);
+            out.put("segments", compiled.size());
+            return Result.ok(out);
         }
 
         Bounds box = boundsOf(a);
@@ -1086,25 +1110,34 @@ public final class ToolRouter {
     }
 
     /**
-     * Compiles a sugar op to its fill_box(+holes) payload (layer-1 parity with
-     * the TS sugar compiler). Returns null on success, else a schema message.
+     * Compiles a sugar op to its fill_box(+holes) payload(s) (layer-1 parity
+     * with the TS sugar compiler). A wall with more openings than fill_box
+     * holes allow (16) expands to several contiguous fill_box segments.
+     * Returns null on success, else a schema message.
      */
-    private static String compileSugar(String tool, JsonNode a, String sessionId, ObjectNode out) {
+    private static String compileSugar(String tool, JsonNode a, String sessionId, List<ObjectNode> out) {
         String err = tool.equals("wall_run") ? compileWallRun(a, sessionId, out)
             : compileFloorSlab(a, sessionId, out);
         if (err != null) return err;
-        String block = out.path("block").asText("");
-        if (block.isEmpty()) return "material is required";
+        for (ObjectNode payload : out) {
+            if (payload.path("block").asText("").isEmpty()) return "material is required";
+        }
         return null;
     }
+
+    /** One wall opening: its span on the wall axis plus the emitted hole box. */
+    private record WallHole(int hlo, int hhi, ObjectNode node) {}
 
     /**
      * wall_run semantics: from/to are inclusive base endpoints (same y, one
      * axis); thickness is one block on the perpendicular coordinate. Door
      * openings start at the base row; window openings start one row above it.
-     * Opening offsets count from `from` toward `to`.
+     * Opening offsets count from `from` toward `to`. Walls with more than 16
+     * openings split into contiguous fill_box segments along the wall axis
+     * (fill_box accepts at most 16 holes); no hole is ever cut by a boundary,
+     * so the union of segments reproduces the wall exactly.
      */
-    private static String compileWallRun(JsonNode a, String sessionId, ObjectNode out) {
+    private static String compileWallRun(JsonNode a, String sessionId, List<ObjectNode> out) {
         JsonNode from = a.path("from");
         JsonNode to = a.path("to");
         if (!from.isArray() || from.size() != 3) return "wall_run from must be [x,y,z]";
@@ -1126,24 +1159,12 @@ public final class ToolRouter {
         int hi = Math.max(aRaw, bRaw);
         int length = hi - lo + 1;
         int perp = from.get(pi).asInt();
-
-        out.put("session_id", sessionId);
-        out.put("block", a.path("material").asText(""));
-        ObjectNode box = out.putObject("box");
-        ArrayNode min = box.putArray("min");
-        ArrayNode max = box.putArray("max");
-        if (axis.equals("x")) {
-            min.add(lo).add(fy).add(perp);
-            max.add(hi).add(fy + height - 1).add(perp);
-        } else {
-            min.add(perp).add(fy).add(lo);
-            max.add(perp).add(fy + height - 1).add(hi);
-        }
+        String block = a.path("material").asText("");
 
         JsonNode openings = a.path("openings");
+        List<WallHole> holes = new ArrayList<>();
         if (openings.isArray() && !openings.isEmpty()) {
             if (openings.size() > 32) return "wall_run openings must be <= 32";
-            ArrayNode holes = out.putArray("holes");
             int dir = bRaw >= aRaw ? 1 : -1;
             for (JsonNode o : openings) {
                 int offset = o.path("offset").asInt(-1);
@@ -1160,7 +1181,7 @@ public final class ToolRouter {
                 int hhi = Math.max(s0, s1);
                 int y0 = fy + (type.equals("door") ? 0 : 1);
                 int y1 = y0 + oh - 1;
-                ObjectNode hole = holes.addObject();
+                ObjectNode hole = MAPPER.createObjectNode();
                 ArrayNode hmin = hole.putArray("min");
                 ArrayNode hmax = hole.putArray("max");
                 if (axis.equals("x")) {
@@ -1170,13 +1191,66 @@ public final class ToolRouter {
                     hmin.add(perp).add(y0).add(hlo);
                     hmax.add(perp).add(y1).add(hhi);
                 }
+                holes.add(new WallHole(hlo, hhi, hole));
             }
+        }
+
+        if (holes.size() <= 16) {
+            List<ObjectNode> nodes = new ArrayList<>();
+            for (WallHole h : holes) nodes.add(h.node());
+            out.add(wallPayload(sessionId, block, axis, lo, hi, perp, fy, height, nodes));
+            return null;
+        }
+
+        // >16 openings: stable-sort by wall span and pack contiguous segments.
+        holes.sort(java.util.Comparator.comparingInt(WallHole::hlo).thenComparingInt(WallHole::hhi));
+        int i = 0;
+        int segStart = lo;
+        while (i < holes.size()) {
+            int end = Math.min(i + 16, holes.size());
+            int boundary = hi;
+            if (end < holes.size()) {
+                int maxHhi = -1;
+                for (int k = i; k < end; k++) maxHhi = Math.max(maxHhi, holes.get(k).hhi());
+                if (holes.get(end).hlo() <= maxHhi) {
+                    return "wall_run openings overlap too densely to split into <=16-hole fill_box segments";
+                }
+                boundary = maxHhi;
+            }
+            List<ObjectNode> nodes = new ArrayList<>();
+            for (int k = i; k < end; k++) nodes.add(holes.get(k).node());
+            out.add(wallPayload(sessionId, block, axis, segStart, boundary, perp, fy, height, nodes));
+            segStart = boundary + 1;
+            i = end;
         }
         return null;
     }
 
+    /** fill_box payload for one wall segment: full height, one block thick. */
+    private static ObjectNode wallPayload(String sessionId, String block, String axis, int lo, int hi,
+                                          int perp, int fy, int height, List<ObjectNode> holes) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("session_id", sessionId);
+        out.put("block", block);
+        ObjectNode box = out.putObject("box");
+        ArrayNode min = box.putArray("min");
+        ArrayNode max = box.putArray("max");
+        if (axis.equals("x")) {
+            min.add(lo).add(fy).add(perp);
+            max.add(hi).add(fy + height - 1).add(perp);
+        } else {
+            min.add(perp).add(fy).add(lo);
+            max.add(perp).add(fy + height - 1).add(hi);
+        }
+        if (!holes.isEmpty()) {
+            ArrayNode arr = out.putArray("holes");
+            for (ObjectNode h : holes) arr.add(h);
+        }
+        return out;
+    }
+
     /** floor_slab semantics: top layer at box.min.y, thickness extends downward. */
-    private static String compileFloorSlab(JsonNode a, String sessionId, ObjectNode out) {
+    private static String compileFloorSlab(JsonNode a, String sessionId, List<ObjectNode> out) {
         JsonNode b = a.path("box");
         JsonNode mn = b.path("min");
         JsonNode mx = b.path("max");
@@ -1188,13 +1262,15 @@ public final class ToolRouter {
         }
         int thickness = a.path("thickness").asInt(1);
         if (thickness < 1 || thickness > 16) return "floor_slab thickness must be 1..16";
-        out.put("session_id", sessionId);
-        out.put("block", a.path("material").asText(""));
-        ObjectNode box = out.putObject("box");
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("session_id", sessionId);
+        payload.put("block", a.path("material").asText(""));
+        ObjectNode box = payload.putObject("box");
         ArrayNode min = box.putArray("min");
         ArrayNode max = box.putArray("max");
         min.add(mn.get(0).asInt()).add(mn.get(1).asInt() - thickness + 1).add(mn.get(2).asInt());
         max.add(mx.get(0).asInt()).add(mn.get(1).asInt()).add(mx.get(2).asInt());
+        out.add(payload);
         return null;
     }
 

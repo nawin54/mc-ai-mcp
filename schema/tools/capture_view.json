@@ -70,6 +70,11 @@
         "max"
       ],
       "additionalProperties": false
+    },
+    "max_size": {
+      "type": "integer",
+      "minimum": 32,
+      "maximum": 1024
     }
   },
   "required": [

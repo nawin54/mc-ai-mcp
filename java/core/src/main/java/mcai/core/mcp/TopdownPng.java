@@ -10,10 +10,27 @@ import javax.imageio.ImageIO;
 /** Height-shaded top-down PNG preview rendered from the compact heightmap lines. */
 public final class TopdownPng {
     private static final int SCALE = 8;
+    /** Longest-side pixel cap used when the caller does not pass max_size. */
+    public static final int DEFAULT_MAX_SIZE = 512;
+    public static final int MIN_MAX_SIZE = 32;
+    public static final int MAX_MAX_SIZE = 1024;
 
     private TopdownPng() {}
 
+    /** Rendered preview plus the dimensions actually returned. */
+    public record Rendered(String base64, int width, int height,
+                           int naturalWidth, int naturalHeight, boolean downsampled) {}
+
     public static String renderBase64(List<String> lines) throws IOException {
+        return render(lines, DEFAULT_MAX_SIZE).base64();
+    }
+
+    public static String renderBase64(List<String> lines, int maxSize) throws IOException {
+        return render(lines, maxSize).base64();
+    }
+
+    /** Nearest-neighbour downsample to at most maxSize px on the longest side; maxSize<=0 means no cap. */
+    public static Rendered render(List<String> lines, int maxSize) throws IOException {
         int rows = lines.size();
         int cols = rows == 0 ? 0 : lines.get(0).length() / 2;
         if (cols == 0) throw new IOException("empty heightmap");
@@ -29,7 +46,9 @@ public final class TopdownPng {
             }
         }
         int range = Math.max(1, max - min);
-        BufferedImage img = new BufferedImage(cols * SCALE, rows * SCALE, BufferedImage.TYPE_INT_RGB);
+        int naturalW = cols * SCALE;
+        int naturalH = rows * SCALE;
+        BufferedImage img = new BufferedImage(naturalW, naturalH, BufferedImage.TYPE_INT_RGB);
         for (int z = 0; z < rows; z++) {
             for (int x = 0; x < cols; x++) {
                 float t = (h[z][x] - min) / (float) range;
@@ -42,9 +61,31 @@ public final class TopdownPng {
                 }
             }
         }
+        int width = naturalW, height = naturalH;
+        boolean downsampled = false;
+        if (maxSize > 0 && Math.max(naturalW, naturalH) > maxSize) {
+            if (naturalW >= naturalH) {
+                width = maxSize;
+                height = Math.max(1, (int) Math.round(naturalH * (double) maxSize / naturalW));
+            } else {
+                height = maxSize;
+                width = Math.max(1, (int) Math.round(naturalW * (double) maxSize / naturalH));
+            }
+            BufferedImage small = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            for (int y = 0; y < height; y++) {
+                int sy = (int) ((long) y * naturalH / height);
+                for (int x = 0; x < width; x++) {
+                    int sx = (int) ((long) x * naturalW / width);
+                    small.setRGB(x, y, img.getRGB(sx, sy));
+                }
+            }
+            img = small;
+            downsampled = true;
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(img, "png", out);
-        return Base64.getEncoder().encodeToString(out.toByteArray());
+        return new Rendered(Base64.getEncoder().encodeToString(out.toByteArray()),
+            width, height, naturalW, naturalH, downsampled);
     }
 
     private static int shade(float t) {

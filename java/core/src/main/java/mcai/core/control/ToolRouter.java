@@ -780,10 +780,32 @@ public final class ToolRouter {
         if (captureView) {
             String mode = a.path("mode").asText("heightmap");
             if (mode.equals("topdown_png")) {
+                int maxSize = mcai.core.mcp.TopdownPng.DEFAULT_MAX_SIZE;
+                JsonNode ms = a.path("max_size");
+                if (!ms.isMissingNode() && !ms.isNull()) {
+                    if (!ms.isIntegralNumber()
+                        || ms.asInt() < mcai.core.mcp.TopdownPng.MIN_MAX_SIZE
+                        || ms.asInt() > mcai.core.mcp.TopdownPng.MAX_MAX_SIZE) {
+                        return Result.err("schema", "max_size must be an integer in "
+                            + mcai.core.mcp.TopdownPng.MIN_MAX_SIZE + ".." + mcai.core.mcp.TopdownPng.MAX_MAX_SIZE);
+                    }
+                    maxSize = ms.asInt();
+                }
                 try {
+                    mcai.core.mcp.TopdownPng.Rendered rendered = mcai.core.mcp.TopdownPng.render(lines, maxSize);
+                    int cols = lines.isEmpty() ? 0 : lines.get(0).length() / 2;
                     out.put("mode", "topdown_png");
-                    out.put("png_base64", mcai.core.mcp.TopdownPng.renderBase64(lines));
-                    out.put("note", "height-shaded preview rendered from the heightmap; material colours are not yet included");
+                    out.put("png_base64", rendered.base64());
+                    out.put("width", rendered.width());
+                    out.put("height", rendered.height());
+                    out.put("rows", lines.size());
+                    out.put("cols", cols);
+                    out.put("scale", cols == 0 ? 0.0 : rendered.width() / (double) cols);
+                    out.put("max_size", maxSize);
+                    out.put("downsampled", rendered.downsampled());
+                    out.put("note", "height-shaded preview rendered from the heightmap; material colours are not yet included. "
+                        + "Image is capped to max_size px on its longest side (nearest-neighbour downsample); "
+                        + "prefer get_heightmap or scan_region for large zones");
                 } catch (java.io.IOException e) {
                     out.put("mode", "topdown_png");
                     out.put("fallback", "topdown_png render failed: " + e.getMessage());

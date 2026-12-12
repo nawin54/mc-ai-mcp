@@ -2,7 +2,7 @@ import { validateCall, registerTemplate, TEMPLATES, BUILTIN_TEMPLATES } from "..
 import type { Ctx } from "../validation/layer1.js";
 import { ACTION_TOOL_NAMES, BUILD_GUIDE_TOPICS } from "./schemas.js";
 import { chunkPayload } from "./chunks.js";
-import { renderHeightPng } from "./png.js";
+import { DEFAULT_MAX_SIZE, renderHeightPngWithMeta } from "./png.js";
 import { compileSugar, compileWallRuns } from "./sugar.js";
 import { computePlan } from "./planLayout.js";
 import { logActionAudit } from "../timing.js";
@@ -439,8 +439,22 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     );
     if (name === "capture_view") {
       if (r.value.mode === "topdown_png") {
-        const png = renderHeightPng(lines);
-        return { mode: "topdown_png", png_base64: png.toString("base64"), lines, note: "height-shaded preview; material colours are not yet included" };
+        const maxSize = r.value.max_size ?? DEFAULT_MAX_SIZE;
+        const rendered = renderHeightPngWithMeta(lines, maxSize);
+        const cols = lines.length ? lines[0].length / 2 : 0;
+        return {
+          mode: "topdown_png",
+          png_base64: rendered.png.toString("base64"),
+          width: rendered.width,
+          height: rendered.height,
+          rows: lines.length,
+          cols,
+          scale: cols ? rendered.width / cols : 0,
+          max_size: maxSize,
+          downsampled: rendered.downsampled,
+          lines,
+          note: "height-shaded preview; material colours are not yet included. Image is capped to max_size px on its longest side (nearest-neighbour downsample); prefer get_heightmap or scan_region for large zones",
+        };
       }
       return { mode: "heightmap", lines };
     }

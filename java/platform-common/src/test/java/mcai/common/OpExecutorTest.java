@@ -8,7 +8,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import mcai.core.Bounds;
+import mcai.core.RegionClipboard;
 import mcai.core.control.Providers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -286,5 +289,159 @@ class OpExecutorTest {
             "{\"pos\":[1,0,0],\"block\":\"minecraft:sponge\"}"));
         assertFalse(sponge.ok());
         assertEquals("denied_block:minecraft:sponge", sponge.reason());
+    }
+
+    @Test
+    void copyAndPasteRotatesStatesAndUndoRestores(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlockWithStates(0, 0, 0, "minecraft:oak_stairs",
+            Map.of("facing", "east", "half", "bottom", "shape", "straight", "waterlogged", "false"));
+        assertTrue(ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[0,0,0]}}")).ok());
+        Bounds extent = new Bounds(0, 0, 0, 16, 8, 16);
+        assertTrue(ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5],\"rotation\":90}"), extent).ok());
+        assertEquals("minecraft:oak_stairs", world.blockAt(5, 0, 5));
+        assertTrue(world.blockStateAt(5, 0, 5).contains("facing=south"), "east rotated 90 CW is south");
+        assertTrue(world.blockStateAt(5, 0, 5).contains("waterlogged=false"), "identity state kept");
+        assertTrue(ex.apply(op("undo_last", "{}")).ok(), "paste pushes one undo snapshot");
+        assertEquals("minecraft:air", world.blockAt(5, 0, 5));
+    }
+
+    @Test
+    void pasteWithDeniedBlockIsRejectedWithEntryIndex(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:command_block");
+        world.setBlock(1, 0, 0, "minecraft:stone");
+        assertTrue(ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[1,0,0]}}")).ok());
+        OpExecutor.Outcome out = ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5]}"));
+        assertFalse(out.ok());
+        assertEquals("denied_block:minecraft:command_block:0", out.reason());
+        assertEquals("minecraft:air", world.blockAt(5, 0, 5), "rejected paste writes nothing");
+        assertEquals("minecraft:air", world.blockAt(6, 0, 5));
+        assertFalse(ex.apply(op("undo_last", "{}")).ok(), "rejected paste pushes no snapshot");
+    }
+
+    @Test
+    void pasteWithUnsupportedStateTransformIsRejected(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlockWithStates(0, 0, 0, "minecraft:mystery_block", Map.of("weird", "1"));
+        assertTrue(ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[0,0,0]}}")).ok());
+        OpExecutor.Outcome none = ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5]}"));
+        assertTrue(none.ok(), "untouched states paste verbatim");
+        assertEquals("minecraft:mystery_block", world.blockAt(5, 0, 5));
+        OpExecutor.Outcome rotated = ex.apply(opSeq(3, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[9,0,9],\"rotation\":90}"));
+        assertFalse(rotated.ok());
+        assertEquals("state_unsupported:minecraft:mystery_block:weird:0", rotated.reason());
+        assertEquals("minecraft:air", world.blockAt(9, 0, 9));
+    }
+
+    @Test
+    void copyRegionOverVolumeCapIsRejected(@TempDir Path dir) throws Exception {
+        OpExecutor ex = executor(new FakeWorldOps(), dir);
+        OpExecutor.Outcome out = ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[63,63,64]}}"));
+        assertFalse(out.ok());
+        assertEquals("op_too_large", out.reason());
+        assertEquals(RegionClipboard.MAX_VOLUME, 262_144L);
+    }
+
+    @Test
+    void pasteOutsideSessionExtentIsRejected(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:stone");
+        world.setBlock(1, 0, 0, "minecraft:stone");
+        assertTrue(ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[1,0,0]}}")).ok());
+        Bounds extent = new Bounds(0, 0, 0, 16, 8, 16);
+        OpExecutor.Outcome out = ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[15,0,15]}"), extent);
+        assertFalse(out.ok());
+        assertEquals("out_of_extent", out.reason());
+        assertEquals("minecraft:air", world.blockAt(15, 0, 15));
+    }
+
+    @Test
+    void replaceAirOnlySkipsOccupiedCells(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:grass_block");
+        world.setBlock(5, 0, 5, "minecraft:stone");
+        assertTrue(ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[0,0,0]}}")).ok());
+        OpExecutor.Outcome skipped = ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5],\"replace_air_only\":true}"));
+        assertFalse(skipped.ok());
+        assertEquals("empty_paste", skipped.reason(), "occupied cell skipped -> nothing written");
+        assertEquals("minecraft:stone", world.blockAt(5, 0, 5));
+        assertTrue(ex.apply(opSeq(3, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5]}")).ok());
+        assertEquals("minecraft:grass_block", world.blockAt(5, 0, 5));
+    }
+
+    @Test
+    void moveRegionCopiesThenClearsAndUndoRestoresBoth(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlockWithStates(0, 0, 0, "minecraft:oak_log", Map.of("axis", "x"));
+        String box = "{\"min\":[0,0,0],\"max\":[0,0,0]}";
+        assertTrue(ex.apply(opSeq(1, "copy_region",
+            "{\"session_id\":\"s1\",\"box\":" + box + ",\"move_id\":\"m1\"}")).ok());
+        assertTrue(ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5],\"rotation\":90,\"mirror\":\"none\",\"move_id\":\"m1\"}")).ok());
+        assertEquals("minecraft:oak_log", world.blockAt(5, 0, 5));
+        assertEquals("minecraft:oak_log", world.blockAt(0, 0, 0), "source stays until the guarded clear");
+        assertTrue(ex.apply(opSeq(3, "move_clear",
+            "{\"session_id\":\"s1\",\"region\":" + box + ",\"move_id\":\"m1\"}")).ok());
+        assertEquals("minecraft:air", world.blockAt(0, 0, 0));
+        assertEquals("minecraft:oak_log", world.blockAt(5, 0, 5));
+        assertTrue(ex.apply(op("undo_last", "{}")).ok(), "undo reverts the clear first");
+        assertEquals("minecraft:oak_log", world.blockAt(0, 0, 0));
+        assertTrue(ex.apply(op("undo_last", "{}")).ok(), "second undo reverts the paste");
+        assertEquals("minecraft:air", world.blockAt(5, 0, 5));
+    }
+
+    @Test
+    void moveClearRefusesWhenPasteWasRejected(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlock(0, 0, 0, "minecraft:command_block");
+        String box = "{\"min\":[0,0,0],\"max\":[0,0,0]}";
+        assertTrue(ex.apply(opSeq(1, "copy_region",
+            "{\"session_id\":\"s1\",\"box\":" + box + ",\"move_id\":\"m2\"}")).ok());
+        assertFalse(ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5],\"move_id\":\"m2\"}")).ok());
+        OpExecutor.Outcome clear = ex.apply(opSeq(3, "move_clear",
+            "{\"session_id\":\"s1\",\"region\":" + box + ",\"move_id\":\"m2\"}"));
+        assertFalse(clear.ok());
+        assertEquals("move_aborted", clear.reason());
+        assertEquals("minecraft:command_block", world.blockAt(0, 0, 0), "source never cleared");
+        assertFalse(ex.apply(op("undo_last", "{}")).ok(), "aborted move pushes no snapshots");
+    }
+
+    @Test
+    void clipboardIsEmptyUntilCopyAndClearedOnSessionEnd(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        OpExecutor.Outcome empty = ex.apply(opSeq(2, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5]}"));
+        assertFalse(empty.ok());
+        assertEquals("clipboard_empty", empty.reason());
+        assertTrue(ex.apply(op("copy_region",
+            "{\"session_id\":\"s1\",\"box\":{\"min\":[0,0,0],\"max\":[0,0,0]}}")).ok());
+        assertTrue(ex.apply(op("session_end", "{\"session_id\":\"s1\",\"keep_blocks\":true}")).ok());
+        OpExecutor.Outcome after = ex.apply(opSeq(3, "paste_clipboard",
+            "{\"session_id\":\"s1\",\"anchor\":[5,0,5]}"));
+        assertFalse(after.ok());
+        assertEquals("clipboard_empty", after.reason());
     }
 }

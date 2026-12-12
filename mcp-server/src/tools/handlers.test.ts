@@ -70,6 +70,18 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "out_of_extent" });
   });
 
+  it("region transform tools are registered but return region_unsupported in broker v1", async () => {
+    const { ctx, sessions } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const box = { min: [0,64,0], max: [1,64,1] };
+    await expect(handleTool("copy_region", { session_id: s.id, box }, ctx))
+      .rejects.toMatchObject({ code: "region_unsupported" });
+    await expect(handleTool("paste_clipboard", { session_id: s.id, anchor: [2,64,2], rotation: 90 }, ctx))
+      .rejects.toMatchObject({ code: "region_unsupported" });
+    await expect(handleTool("move_region", { session_id: s.id, src: box, dst: [4,64,4], delete_source: true }, ctx))
+      .rejects.toMatchObject({ code: "region_unsupported" });
+  });
+
   it("set_block is rejected once the fine-edit quota is exhausted", async () => {
     const { ctx, sessions } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

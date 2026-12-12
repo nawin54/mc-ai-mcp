@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **44 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **47 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.15.0** — one Paper-family plugin jar plus legacy Paper
@@ -16,7 +16,11 @@ one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
 approval** (`submit_plan`/`plan_status`, requester ACCEPT/CANCEL in chat, server
 execution, 120 s TTL), **NBT read/write** (`get_nbt`/`set_nbt`, Paper-first,
 mode-gated with a plan allowlist) and `search_registry` item/dimension kinds —
-44 tools total. Everything from v0.14.x stays, including the reliability
+44 tools in v0.15.0; the unreleased v0.16 branch adds three WorldEdit-style
+region transforms (`copy_region`/`paste_clipboard`/`move_region` with rotation,
+mirror and block-state mapping; 47 total, see
+[docs/region-transforms.md](docs/region-transforms.md)). Everything from v0.14.x
+stays, including the reliability
 fixes (advisory-first `plan_layout` with `ops_batches`, robust `summon_mob`,
 wall splits for >16 openings) and the v0.14.0/v0.13.0 capability wave: deep
 text reads (`find_blocks`/`get_entities`/`get_biome`), a `build_guide`
@@ -157,7 +161,7 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (44)
+## MCP tools (47)
 
 | Group | Tools |
 |---|---|
@@ -166,7 +170,7 @@ this mode the AI key never touches a game server.
 | World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity/item/dimension id catalog, paged, no session needed), `scan_region` (top-12 palette, min/max height, water/lava flags — text, no screenshot), `get_block` (one id + state properties), `find_blocks` (every position of 1-16 ids in a box, ≤256 positions + total/truncated), `get_entities` (non-player entities in a box: type/uuid/pos, ≤256), `get_biome` (dominant biome + top-3 counts, per-column sampling), `verify_plan` (PASS/FAIL vs expected ops/cells, ≤10 mismatches, ≤2KB) |
 | NBT (Paper-first) | `get_nbt` (one entity by uuid/pos or a block entity by pos -> SNBT <=32KB, depth <=32, optional subtree path), `set_nbt` (merge/replace; deny-list + always-denied keys enforced in every mode; plan writes limited to an allowlist; audited by target/size/hash only) |
 | Builder guide | `build_guide` (read-only aesthetics checklist: composition, palette, lighting, proportions, detailing, the canonical build loop; no session, no LLM) |
-| Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace), `wall_run` (wall + window/door openings), `floor_slab` (thin floor), `plan_layout` (server-side multi-floor hotel planner: dry-run ops + `summary`, `apply:true` enqueues via apply_ops, advisory size limits - beyond the recommended envelope needs `confirm:true` and hard ceilings answer `too_large`, fit-check with numeric suggestions) |
+| Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `copy_region` (session clipboard, <=262,144 blocks, block states), `paste_clipboard` (rotation 0/90/180/270, mirror x/z, `replace_air_only`, state mapping with `state_unsupported` rejects, one undo snapshot), `move_region` (cut/move as copy+paste+guarded clear, undo restores both), `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace), `wall_run` (wall + window/door openings), `floor_slab` (thin floor), `plan_layout` (server-side multi-floor hotel planner: dry-run ops + `summary`, `apply:true` enqueues via apply_ops, advisory size limits - beyond the recommended envelope needs `confirm:true` and hard ceilings answer `too_large`, fit-check with numeric suggestions) |
 | Decoration | `spawn_armor_stand` (pose presets), `spawn_display` (item/block/text, 1.19.4+ servers), `spawn_item_frame`, `summon_mob` — tracked per session for `undo_last` / `session_end`, cap 512 entities/session |
 | Actions | `teleport_player`, `give_item` (1-64, rejects full inventory), `send_message` (≤256 chars, private), `set_time` (day/night or ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player or coords) — **on by default since v0.15.0** (set `enable-actions=false` to disable); typed args only, no free-form commands; one audit line per call (`action audit: who/tool/args/result/dur`) |
 | Block states & guards | `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states`; `fill_box` also takes `holes` (1..16 boxes skipped inside the fill box) and `wall_run` compiles to `fill_box`+`holes` (walls with >16 openings split into contiguous segments, each <=16 holes); adapters without `block_states` reject states. Deny-list `denied-blocks` (default `minecraft:bedrock,minecraft:barrier,minecraft:command_block`; empty disables) rejects placements in the router + executor and on Bedrock; `/aibuild config deny <list\|add <id>\|remove <id>>` applies live |

@@ -199,6 +199,7 @@ public final class ToolRouter {
     /** Direct-call tools that need an approved plan outside fullaccess. */
     private static final Set<String> ACCESS_GATED_TOOLS = Set.of(
         "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
+        "copy_region", "paste_clipboard", "move_region",
         "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
         "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
         "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
@@ -300,6 +301,7 @@ public final class ToolRouter {
                 case "plan_layout" -> planLayout(args);
                 case "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"
                     -> action(tool, args, who);
+                case "copy_region", "paste_clipboard", "move_region" -> mutate(tool, args);
                 case "fill_box", "replace_blocks", "set_block", "clone_region", "paste_template", "save_template", "clear_foundation", "undo_last",
                      "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
                      "wall_run", "floor_slab"
@@ -888,6 +890,8 @@ public final class ToolRouter {
             return Result.ok(out);
         }
 
+        if (tool.equals("move_region")) return moveRegion(s, a, kick);
+
         Bounds box = boundsOf(a);
         if (box != null && !sessions.contains(s, box)) {
             return Result.err("out_of_extent", "box outside session extent");
@@ -900,6 +904,20 @@ public final class ToolRouter {
             if (dst == null || !sessions.contains(s, dst)) {
                 return Result.err("out_of_extent", "dst outside session extent");
             }
+        }
+        if (tool.equals("paste_clipboard")) {
+            int rotation = a.path("rotation").asInt(0);
+            if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) {
+                return Result.err("schema", "rotation must be 0|90|180|270");
+            }
+            String mirror = a.path("mirror").asText("none");
+            if (!mirror.equals("none") && !mirror.equals("x") && !mirror.equals("z")) {
+                return Result.err("schema", "mirror must be none|x|z");
+            }
+            JsonNode anchor = a.path("anchor");
+            if (!anchor.isArray() || anchor.size() != 3) return Result.err("schema", "anchor must be [x,y,z]");
+            Bounds point = new Bounds(anchor.get(0).asInt(), anchor.get(1).asInt(), anchor.get(2).asInt(), 1, 1, 1);
+            if (!sessions.contains(s, point)) return Result.err("out_of_extent", "anchor outside session extent");
         }
         if (tool.equals("fill_box")) {
             String holeErr = validateHoles(a, box);
@@ -971,7 +989,13 @@ public final class ToolRouter {
             out.put("blocks", box.volume());
             return Result.ok(out);
         }
-        OpJournal.JOp op = journal.enqueue(s.id(), tool, a);
+        JsonNode payload = a;
+        if (tool.equals("paste_clipboard")) {
+            ObjectNode withExtent = a.deepCopy();
+            withExtent.set("extent", extentNode(s));
+            payload = withExtent;
+        }
+        OpJournal.JOp op = journal.enqueue(s.id(), tool, payload);
         if (kick) drainer.kick(s.id());
         ObjectNode out = MAPPER.createObjectNode();
         out.put("ticket_id", s.id() + ":" + op.seq());
@@ -1501,6 +1525,75 @@ public final class ToolRouter {
         }
         ObjectNode out = plan.deepCopy();
         out.set("applied", applied);
+        return Result.ok(out);
+    }
+
+    /**
+     * move_region = copy_region + paste_clipboard + move_clear enqueued in order
+     * (3 journal entries, guarded clear). Layer-1 failures return the apply_ops
+     * partial shape {executed, error_index, error, code, remaining}.
+     */
+    private Result moveRegion(SessionRegistry.Session s, JsonNode a, boolean kick) {
+        if (!a.path("delete_source").asBoolean(false)) {
+            return movePartial(0, "move_region requires delete_source:true in v1 (cut semantics)", "schema");
+        }
+        Bounds srcBox = boundsOfObject(a.path("src"));
+        if (srcBox == null) return movePartial(0, "src must be {min:[x,y,z],max:[x,y,z]}", "schema");
+        if (!sessions.contains(s, srcBox)) return movePartial(0, "src outside session extent", "out_of_extent");
+        if (srcBox.volume() > bulkOpsPerCall) return movePartial(0, "src too large; split the call", "op_too_large");
+        JsonNode dst = a.path("dst");
+        if (!dst.isArray() || dst.size() != 3) return movePartial(1, "dst must be [x,y,z]", "schema");
+        Bounds dstBox = new Bounds(dst.get(0).asInt(), dst.get(1).asInt(), dst.get(2).asInt(),
+            srcBox.dx(), srcBox.dy(), srcBox.dz());
+        if (!sessions.contains(s, dstBox)) return movePartial(1, "dst outside session extent", "out_of_extent");
+        String moveId = java.util.UUID.randomUUID().toString();
+        ObjectNode copy = MAPPER.createObjectNode();
+        copy.put("session_id", s.id());
+        copy.set("box", a.path("src"));
+        copy.put("move_id", moveId);
+        ObjectNode paste = MAPPER.createObjectNode();
+        paste.put("session_id", s.id());
+        paste.set("anchor", dst);
+        paste.put("rotation", 0);
+        paste.put("mirror", "none");
+        paste.put("move_id", moveId);
+        paste.set("extent", extentNode(s));
+        ObjectNode clear = MAPPER.createObjectNode();
+        clear.put("session_id", s.id());
+        clear.set("region", a.path("src"));
+        clear.put("move_id", moveId);
+        long first = journal.enqueue(s.id(), "copy_region", copy).seq();
+        journal.enqueue(s.id(), "paste_clipboard", paste);
+        long last = journal.enqueue(s.id(), "move_clear", clear).seq();
+        if (kick) drainer.kick(s.id());
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("ticket_id", s.id() + ":" + first);
+        out.put("seq", first);
+        out.put("seq_end", last);
+        out.put("ops", 3);
+        out.put("move_id", moveId);
+        out.put("executed", 3);
+        out.put("remaining", 0);
+        return Result.ok(out);
+    }
+
+    /** Session extent as {min:[x,y,z],max:[x,y,z]} for apply-time destination checks. */
+    private static ObjectNode extentNode(SessionRegistry.Session s) {
+        ObjectNode out = MAPPER.createObjectNode();
+        ArrayNode min = out.putArray("min");
+        min.add(s.x()).add(s.y()).add(s.z());
+        ArrayNode max = out.putArray("max");
+        max.add(s.x() + s.dx() - 1).add(s.y() + s.dy() - 1).add(s.z() + s.dz() - 1);
+        return out;
+    }
+
+    private static Result movePartial(int executed, String error, String code) {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("executed", executed);
+        out.put("error_index", executed);
+        out.put("error", error);
+        out.put("code", code);
+        out.put("remaining", 3 - executed);
         return Result.ok(out);
     }
 

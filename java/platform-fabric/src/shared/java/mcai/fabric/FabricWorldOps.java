@@ -66,6 +66,25 @@ public final class FabricWorldOps implements WorldOps {
         return Registries.BLOCK.getId(world.getBlockState(new BlockPos(x, y, z)).getBlock()).toString();
     }
 
+    @Override
+    public String blockStateAt(int x, int y, int z) {
+        BlockState state = world.getBlockState(new BlockPos(x, y, z));
+        String id = Registries.BLOCK.getId(state.getBlock()).toString();
+        if (state.getProperties().isEmpty()) return id;
+        StringBuilder sb = new StringBuilder(id).append('[');
+        boolean first = true;
+        for (Property<?> p : state.getProperties()) {
+            if (!first) sb.append(',');
+            sb.append(p.getName()).append('=').append(propertyName(state, p).toLowerCase(Locale.ROOT));
+            first = false;
+        }
+        return sb.append(']').toString();
+    }
+
+    private static <T extends Comparable<T>> String propertyName(BlockState state, Property<T> property) {
+        return property.name(state.get(property));
+    }
+
     /** Base36 height grid (top non-air block), row-major over (dz, dx). */
     private static String height36(int y) {
         String s = Integer.toString(Math.max(0, y), 36);

@@ -11,6 +11,8 @@ import java.util.Map;
 /** In-memory WorldOps for unit tests (no Bukkit runtime needed). */
 final class FakeWorldOps implements WorldOps {
     final Map<String, String> world = new HashMap<>();
+    /** Full block strings (id[prop=value,...]) written through setBlockWithStates. */
+    final Map<String, String> stateFull = new HashMap<>();
     final Map<String, String> spawned = new LinkedHashMap<>();
     boolean failDisplay = false;
     boolean failSummon = false;
@@ -23,7 +25,13 @@ final class FakeWorldOps implements WorldOps {
     @Override
     public boolean setBlock(int x, int y, int z, String blockId) {
         world.put(key(x, y, z), blockId);
+        stateFull.remove(key(x, y, z));
         return true;
+    }
+
+    @Override
+    public String blockStateAt(int x, int y, int z) {
+        return stateFull.getOrDefault(key(x, y, z), blockAt(x, y, z));
     }
 
     @Override
@@ -33,6 +41,7 @@ final class FakeWorldOps implements WorldOps {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     world.put(key(x, y, z), blockId);
+                    stateFull.remove(key(x, y, z));
                     placed++;
                 }
             }
@@ -83,9 +92,22 @@ final class FakeWorldOps implements WorldOps {
         return true;
     }
 
+    private static String full(String blockId, Map<String, String> states) {
+        if (states == null || states.isEmpty()) return blockId;
+        StringBuilder sb = new StringBuilder(blockId).append('[');
+        boolean first = true;
+        for (Map.Entry<String, String> e : new java.util.TreeMap<>(states).entrySet()) {
+            if (!first) sb.append(',');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+            first = false;
+        }
+        return sb.append(']').toString();
+    }
+
     @Override
     public BlockWrite setBlockWithStates(int x, int y, int z, String blockId, Map<String, String> states) {
-        world.put(key(x, y, z), blockId + states);
+        world.put(key(x, y, z), blockId);
+        stateFull.put(key(x, y, z), full(blockId, states));
         return new BlockWrite(true, 0);
     }
 
@@ -96,7 +118,8 @@ final class FakeWorldOps implements WorldOps {
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    world.put(key(x, y, z), blockId + states);
+                    world.put(key(x, y, z), blockId);
+                    stateFull.put(key(x, y, z), full(blockId, states));
                     placed++;
                 }
             }

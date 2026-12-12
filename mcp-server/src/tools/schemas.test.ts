@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 44 tools", () => { expect(TOOLS).toHaveLength(44); });
+  it("exposes exactly 47 tools", () => { expect(TOOLS).toHaveLength(47); });
   it("scan_region/get_block/verify_plan schemas validate plans", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const scan = getTool("scan_region");

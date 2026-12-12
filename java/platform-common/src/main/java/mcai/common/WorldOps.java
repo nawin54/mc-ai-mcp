@@ -12,6 +12,14 @@ public interface WorldOps {
 
     String blockAt(int x, int y, int z);
 
+    /**
+     * Full block string with state properties ("minecraft:oak_stairs[facing=east,half=bottom]"),
+     * or null when this adapter cannot read states. Used by copy_region.
+     */
+    default String blockStateAt(int x, int y, int z) {
+        return null;
+    }
+
     List<String> heightmap(int minX, int minZ, int dx, int dz, int maxY);
 
     byte[] snapshot(int minX, int minY, int minZ, int dx, int dy, int dz);

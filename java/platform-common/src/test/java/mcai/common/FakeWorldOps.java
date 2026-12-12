@@ -76,14 +76,28 @@ final class FakeWorldOps implements WorldOps {
     }
 
     @Override
+    public byte[] snapshotCell(int x, int y, int z) {
+        return (x + "," + y + "," + z + "=" + blockStateAt(x, y, z) + "\n")
+            .getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Override
     public void restore(byte[] snapshot, int minX, int minY, int minZ) {
         String text = new String(snapshot, StandardCharsets.UTF_8);
         for (String line : text.split("\n")) {
             if (line.isBlank()) continue;
             int eq = line.indexOf('=');
             String[] xyz = line.substring(0, eq).split(",");
-            world.put(key(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2])),
-                line.substring(eq + 1));
+            String key = key(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]));
+            String value = line.substring(eq + 1);
+            int br = value.indexOf('[');
+            if (br > 0) {
+                world.put(key, value.substring(0, br));
+                stateFull.put(key, value);
+            } else {
+                world.put(key, value);
+                stateFull.remove(key);
+            }
         }
     }
 

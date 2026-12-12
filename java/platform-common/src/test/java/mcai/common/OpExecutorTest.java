@@ -43,6 +43,23 @@ class OpExecutorTest {
     }
 
     @Test
+    void setBlockWithStatesKeepsTheExactPreviousStateForUndo(@TempDir Path dir) throws Exception {
+        FakeWorldOps world = new FakeWorldOps();
+        OpExecutor ex = executor(world, dir);
+        world.setBlockWithStates(2, 0, 2, "minecraft:oak_stairs",
+            Map.of("facing", "east", "half", "top", "shape", "straight", "waterlogged", "false"));
+        assertTrue(ex.apply(op("set_block",
+            "{\"pos\":[2,0,2],\"block\":\"minecraft:oak_stairs\","
+                + "\"states\":{\"facing\":\"south\",\"half\":\"top\",\"shape\":\"straight\",\"waterlogged\":\"false\"}}")).ok());
+        assertEquals("minecraft:oak_stairs[facing=south,half=top,shape=straight,waterlogged=false]",
+            world.blockStateAt(2, 0, 2));
+        assertTrue(ex.apply(op("undo_last", "{}")).ok(), "the state edit is one undoable op");
+        assertEquals("minecraft:oak_stairs[facing=east,half=top,shape=straight,waterlogged=false]",
+            world.blockStateAt(2, 0, 2), "undo restores the exact previous block string");
+        assertFalse(ex.apply(op("undo_last", "{}")).ok(), "only one snapshot was pushed");
+    }
+
+    @Test
     void fillBoxWithHolesSkipsHolesAndUndoRestores(@TempDir Path dir) throws Exception {
         FakeWorldOps world = new FakeWorldOps();
         OpExecutor ex = executor(world, dir);

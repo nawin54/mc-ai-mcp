@@ -45,6 +45,19 @@ public interface Providers {
     }
 
     /**
+     * Block-state registry readback backing edit_block_states/list_block_states.
+     * Same threading contract as {@link Deep}: implementations marshal to the
+     * world thread and soft-fail (null) when their registry cannot answer.
+     */
+    interface BlockStates {
+        /** Current {id, states?} at pos; null for air/unreadable. */
+        ObjectNode read(int x, int y, int z);
+
+        /** Valid {block, properties:[{name, values}]} or null when unavailable. */
+        ObjectNode describe(String blockId);
+    }
+
+    /**
      * Box map reads backing find_blocks/get_entities/get_biome. Same threading
      * contract as {@link Deep}: implementations marshal to the world thread.
      */

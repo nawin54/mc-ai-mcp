@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -120,6 +121,40 @@ class ToolRouterTest {
                 @Override
                 public ObjectNode verify(JsonNode cells) {
                     return DeepRead.verify(src, cells);
+                }
+            });
+        }
+
+        final Map<String, Map<String, List<String>>> stateCatalog = new HashMap<>();
+
+        void wireStates() {
+            DeepRead.Source src = (x, y, z) -> blocks.get(x + "," + y + "," + z);
+            stateCatalog.put("minecraft:oak_stairs", Map.of(
+                "facing", List.of("north", "east", "south", "west"),
+                "half", List.of("top", "bottom"),
+                "shape", List.of("straight", "inner_left", "inner_right", "outer_left", "outer_right"),
+                "waterlogged", List.of("true", "false")));
+            router.setStateEditor(new Providers.BlockStates() {
+                @Override
+                public ObjectNode read(int x, int y, int z) {
+                    return DeepRead.blockJson(src, x, y, z);
+                }
+
+                @Override
+                public ObjectNode describe(String blockId) {
+                    Map<String, List<String>> props = stateCatalog.get(blockId);
+                    if (props == null) return null;
+                    ObjectNode out = MAPPER.createObjectNode();
+                    out.put("block", blockId);
+                    out.put("value_limit", 64);
+                    ArrayNode arr = out.putArray("properties");
+                    for (Map.Entry<String, List<String>> e : new java.util.TreeMap<>(props).entrySet()) {
+                        ObjectNode entry = arr.addObject();
+                        entry.put("name", e.getKey());
+                        ArrayNode values = entry.putArray("values");
+                        e.getValue().forEach(values::add);
+                    }
+                    return out;
                 }
             });
         }
@@ -963,6 +998,114 @@ class ToolRouterTest {
         assertTrue(air.path("block").isNull());
         assertEquals("out_of_extent", h.err("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[99,64,1]}").code());
         assertEquals("schema", h.err("get_block", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64]}").code());
+    }
+
+    @Test
+    void editBlockStatesMergesPatchPreservesIdAndJournalsOneOp() throws Exception {
+        Harness h = new Harness(8, 100_000);
+        h.wireStates();
+        String sid = h.start("states", 0);
+        h.put(1, 64, 1, "minecraft:oak_stairs[facing=east,half=top]");
+        JsonNode r = h.ok("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{\"facing\":\"south\"},\"merge\":true}");
+        assertEquals("minecraft:oak_stairs", r.path("block").asText());
+        assertEquals("minecraft:oak_stairs", r.path("before").path("id").asText());
+        assertEquals("east", r.path("before").path("states").path("facing").asText());
+        assertEquals("top", r.path("before").path("states").path("half").asText());
+        assertEquals("south", r.path("after").path("states").path("facing").asText());
+        assertEquals("top", r.path("after").path("states").path("half").asText(), "untouched keys survive the merge");
+        assertEquals("facing", r.path("changed").get(0).asText());
+        long seq = r.path("seq").asLong();
+        assertEquals(1, h.journal.all(sid).size(), "one journaled set_block op");
+        OpJournal.JOp op = h.journal.get(sid, seq);
+        assertEquals("set_block", op.type());
+        assertEquals("minecraft:oak_stairs", op.payload().path("block").asText(), "block id is preserved");
+        assertEquals("south", op.payload().path("states").path("facing").asText());
+        assertEquals("top", op.payload().path("states").path("half").asText());
+        assertEquals("1,64,1", op.payload().path("pos").get(0).asText() + ","
+            + op.payload().path("pos").get(1).asText() + "," + op.payload().path("pos").get(2).asText());
+    }
+
+    @Test
+    void editBlockStatesRejectsInvalidPropertyValueAirAndDenied() throws Exception {
+        Harness h = new Harness(8, 100_000);
+        h.wireStates();
+        String sid = h.start("bad", 0);
+        h.put(1, 64, 1, "minecraft:oak_stairs[facing=east,half=top]");
+        ToolRouter.Result prop = h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{\"color\":\"red\"}}");
+        assertEquals("state_invalid", prop.code());
+        assertTrue(prop.error().contains("block=minecraft:oak_stairs"));
+        assertTrue(prop.error().contains("property=color"));
+        ToolRouter.Result value = h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{\"facing\":\"sideways\"}}");
+        assertEquals("state_invalid", value.code());
+        assertTrue(value.error().contains("value=sideways"));
+        assertEquals(0, h.journal.all(sid).size(), "rejected patches journal nothing");
+        ToolRouter.Result air = h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[2,64,2],"
+            + "\"states\":{\"facing\":\"south\"}}");
+        assertEquals("not_editable", air.code());
+        h.put(3, 64, 3, "minecraft:bedrock");
+        ToolRouter.Result denied = h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[3,64,3],"
+            + "\"states\":{\"facing\":\"south\"}}");
+        assertEquals("not_editable", denied.code());
+        assertTrue(denied.error().contains("denied-blocks"));
+    }
+
+    @Test
+    void editBlockStatesEnforcesLimitsUnsupportedMergeAndAccessGate() throws Exception {
+        Harness h = new Harness(8, 100_000);
+        String sid = h.start("limits", 0);
+        h.put(1, 64, 1, "minecraft:oak_stairs[facing=east]");
+        assertEquals("state_unsupported", h.err("edit_block_states", "{\"session_id\":\"" + sid + "\","
+            + "\"pos\":[1,64,1],\"states\":{\"facing\":\"south\"}}").code(), "no provider -> unsupported");
+        assertEquals("state_unsupported", h.err("list_block_states", "{\"block\":\"minecraft:oak_stairs\"}").code());
+        h.wireStates();
+        assertEquals("schema", h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{\"facing\":\"south\"},\"merge\":false}").code());
+        assertEquals("schema", h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{}}").code());
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 33; i++) {
+            if (i > 0) big.append(',');
+            big.append("\"p").append(i).append("\":\"v\"");
+        }
+        assertEquals("schema", h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{" + big + "}}").code());
+        String longValue = "x".repeat(65);
+        assertEquals("schema", h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{\"facing\":\"" + longValue + "\"}}").code());
+        h.router.setAccessMode(mcai.core.AccessMode.ASK_EVERY_TIME);
+        assertEquals("needs_plan", h.err("edit_block_states", "{\"session_id\":\"" + sid + "\",\"pos\":[1,64,1],"
+            + "\"states\":{\"facing\":\"south\"}}").code());
+    }
+
+    @Test
+    void listBlockStatesReturnsBoundedCatalogAndUnknownBlock() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        h.wireStates();
+        JsonNode cat = h.ok("list_block_states", "{\"block\":\"minecraft:oak_stairs\"}");
+        assertEquals("minecraft:oak_stairs", cat.path("block").asText());
+        assertEquals(64, cat.path("value_limit").asInt());
+        assertEquals(4, cat.path("properties").size());
+        assertEquals("facing", cat.path("properties").get(0).path("name").asText(), "properties sorted");
+        assertEquals(4, cat.path("properties").get(0).path("values").size());
+        assertEquals("unknown_block", h.err("list_block_states", "{\"block\":\"minecraft:not_a_block\"}").code());
+        assertEquals("schema", h.err("list_block_states", "{}").code());
+    }
+
+    @Test
+    void stateCapabilitiesFollowTheProviderWiring() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        JsonNode off = h.ok("session_start", "{\"name\":\"off\",\"origin\":[0,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertFalse(off.path("capabilities").path("state_edit").asBoolean());
+        assertFalse(off.path("capabilities").path("state_enum").asBoolean());
+        h.wireStates();
+        JsonNode on = h.ok("session_start", "{\"name\":\"on\",\"origin\":[16,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertTrue(on.path("capabilities").path("state_edit").asBoolean());
+        assertTrue(on.path("capabilities").path("state_enum").asBoolean());
     }
 
     @Test

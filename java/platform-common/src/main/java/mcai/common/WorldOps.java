@@ -24,6 +24,15 @@ public interface WorldOps {
 
     byte[] snapshot(int minX, int minY, int minZ, int dx, int dy, int dz);
 
+    /**
+     * One-cell undo snapshot. Adapters that can read states override this so a
+     * state edit's undo restores the exact previous block string; the default
+     * keeps the legacy id-only cell snapshot.
+     */
+    default byte[] snapshotCell(int x, int y, int z) {
+        return snapshot(x, y, z, 1, 1, 1);
+    }
+
     void restore(byte[] snapshot, int minX, int minY, int minZ);
 
     /** Result of a state-aware write; ignoredStates counts unknown/invalid keys. */

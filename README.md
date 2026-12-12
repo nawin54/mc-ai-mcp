@@ -3,7 +3,7 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **47 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **49 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
 Current release: **v0.15.0** — one Paper-family plugin jar plus legacy Paper
@@ -18,8 +18,11 @@ execution, 120 s TTL), **NBT read/write** (`get_nbt`/`set_nbt`, Paper-first,
 mode-gated with a plan allowlist) and `search_registry` item/dimension kinds —
 44 tools in v0.15.0; the unreleased v0.16 branch adds three WorldEdit-style
 region transforms (`copy_region`/`paste_clipboard`/`move_region` with rotation,
-mirror and block-state mapping; 47 total, see
-[docs/region-transforms.md](docs/region-transforms.md)). Everything from v0.14.x
+mirror and block-state mapping) plus two debug-stick tools
+(`edit_block_states` partial id-preserving patches + `list_block_states` registry
+catalog; Paper embedded is the reference) — 49 total, see
+[docs/region-transforms.md](docs/region-transforms.md) and
+[docs/block-states.md](docs/block-states.md). Everything from v0.14.x
 stays, including the reliability
 fixes (advisory-first `plan_layout` with `ops_batches`, robust `summon_mob`,
 wall splits for >16 openings) and the v0.14.0/v0.13.0 capability wave: deep
@@ -161,7 +164,7 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (47)
+## MCP tools (49)
 
 | Group | Tools |
 |---|---|
@@ -173,7 +176,7 @@ this mode the AI key never touches a game server.
 | Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `copy_region` (session clipboard, <=262,144 blocks, block states), `paste_clipboard` (rotation 0/90/180/270, mirror x/z, `replace_air_only`, state mapping with `state_unsupported` rejects, one undo snapshot), `move_region` (cut/move as copy+paste+guarded clear, undo restores both), `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace), `wall_run` (wall + window/door openings), `floor_slab` (thin floor), `plan_layout` (server-side multi-floor hotel planner: dry-run ops + `summary`, `apply:true` enqueues via apply_ops, advisory size limits - beyond the recommended envelope needs `confirm:true` and hard ceilings answer `too_large`, fit-check with numeric suggestions) |
 | Decoration | `spawn_armor_stand` (pose presets), `spawn_display` (item/block/text, 1.19.4+ servers), `spawn_item_frame`, `summon_mob` — tracked per session for `undo_last` / `session_end`, cap 512 entities/session |
 | Actions | `teleport_player`, `give_item` (1-64, rejects full inventory), `send_message` (≤256 chars, private), `set_time` (day/night or ticks), `set_weather` (clear/rain/thunder + duration), `play_sound` (player or coords) — **on by default since v0.15.0** (set `enable-actions=false` to disable); typed args only, no free-form commands; one audit line per call (`action audit: who/tool/args/result/dur`) |
-| Block states & guards | `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states`; `fill_box` also takes `holes` (1..16 boxes skipped inside the fill box) and `wall_run` compiles to `fill_box`+`holes` (walls with >16 openings split into contiguous segments, each <=16 holes); adapters without `block_states` reject states. Deny-list `denied-blocks` (default `minecraft:bedrock,minecraft:barrier,minecraft:command_block`; empty disables) rejects placements in the router + executor and on Bedrock; `/aibuild config deny <list\|add <id>\|remove <id>>` applies live |
+| Block states & guards | `list_block_states` (v0.16: valid properties + allowed values for a block id, bounded 32 props x 64 values) and `edit_block_states` (v0.16 debug-stick patch: id-preserving merge of `states` after registry validation, one journaled `set_block`, one undo, deny-listed/air -> `not_editable`, unknown property/value -> `state_invalid`; Paper embedded is the reference, others return `state_unsupported`) — block states only, never NBT. `set_block` / `fill_box` / `replace_blocks` accept optional `states` / `to_states`; `fill_box` also takes `holes` (1..16 boxes skipped inside the fill box) and `wall_run` compiles to `fill_box`+`holes` (walls with >16 openings split into contiguous segments, each <=16 holes); adapters without `block_states` reject states. Deny-list `denied-blocks` (default `minecraft:bedrock,minecraft:barrier,minecraft:command_block`; empty disables) rejects placements in the router + executor and on Bedrock; `/aibuild config deny <list\|add <id>\|remove <id>>` applies live |
 | Safety & vision | `queue_control` (pause/resume/cancel), `undo_last`, `capture_view` (`ir`, `heightmap`, `topdown_png` PNG on every adapter; `topdown_png` is capped to `max_size` px on the longest side — optional 32..1024, default 512, nearest-neighbour downsample with width/height/scale metadata; for large zones prefer `get_heightmap` or `scan_region`) |
 
 Bulk rule: `fill_box` / `clone_region` / `paste_template` / `compose_zone`.

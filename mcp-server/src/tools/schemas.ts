@@ -10,6 +10,10 @@ const sessionId = z.string().uuid();
 // Block state overrides, e.g. {facing:"north", half:"top"}. Values are scalars.
 const states = z.record(z.string().min(1).max(32), z.union([z.string().max(64), z.number(), z.boolean()]))
   .refine((o) => Object.keys(o).length >= 1 && Object.keys(o).length <= 16, "states must have 1..16 entries");
+// Partial state patch for edit_block_states: <=32 keys, lower-case property names, scalar values.
+const statePatch = z.record(z.string().regex(/^[a-z0-9_]{1,32}$/, "state property names are lower_snake_case"),
+  z.union([z.string().min(1).max(64), z.number(), z.boolean()]))
+  .refine((o) => Object.keys(o).length >= 1 && Object.keys(o).length <= 32, "states must have 1..32 entries");
 const yaw = z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]);
 
 export const TOOLS: ToolDef[] = [
@@ -50,6 +54,12 @@ export const TOOLS: ToolDef[] = [
   { name: "set_block", mutating: true,
     description: "Fine-edit only: place ONE block. Do not use for bulk builds - use fill_box/clone_region/paste_template. Quota 512 calls/session. Optional states set block state properties (e.g. {facing:\"east\", half:\"top\"}).",
     input: z.object({ session_id: sessionId, pos, block: BLOCK, states: states.optional() }) },
+  { name: "list_block_states", mutating: false,
+    description: "READ-ONLY block-state catalog (v0.16): valid properties and allowed values for one block id (e.g. minecraft:oak_stairs -> facing/half/shape/waterlogged), bounded to 32 properties and 64 values per property. No session_id. Requires adapter capability state_enum (Paper embedded); other adapters return state_unsupported.",
+    input: z.object({ block: BLOCK_ID }) },
+  { name: "edit_block_states", mutating: true,
+    description: "DEBUG-STICK STATE EDIT (v0.16): patch block state properties of ONE block inside the session extent while preserving its block id. Reads the current block, validates each patch key/value against the adapter block-state registry (state_invalid names block/property), merges only the given keys, then applies ONE journaled set_block op (fine-edit quota applies, one undo_last reverts it). merge=false is rejected; air and deny-listed ids return not_editable; this never touches NBT. Replies before/after states, changed keys and seq. Paper embedded is the reference; broker v1 returns state_unsupported.",
+    input: z.object({ session_id: sessionId, pos, states: statePatch, merge: z.boolean().optional() }) },
   { name: "clone_region", mutating: true,
     description: "PRIMARY BULK TOOL. Copy a region inside the extent to another anchor. Optional mirror on one axis.",
     input: z.object({ session_id: sessionId, src: box, dst: pos, mirror: z.enum(["x","z"]).optional() }) },
@@ -282,7 +292,7 @@ const ACCESS_GATED_DESCRIPTIONS = new Set([
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
   "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
-  "plan_layout", "set_nbt",
+  "plan_layout", "set_nbt", "edit_block_states",
 ]);
 for (const tool of TOOLS) {
   if (ACCESS_GATED_DESCRIPTIONS.has(tool.name)) tool.description += ACCESS_NOTE;

@@ -148,6 +148,20 @@ public final class PaperPlugin extends JavaPlugin {
         if (deep != null) router.setDeepReader(deep);
         if (mapReader != null) router.setMapReader(mapReader);
         if (nbtBridge != null && nbtBridge.available()) router.setNbt(nbtOnMainThread());
+        if (writer.supportsBlockStates()) {
+            router.setStateEditor(new Providers.BlockStates() {
+                @Override
+                public ObjectNode read(int x, int y, int z) {
+                    return onMainThread(() -> DeepRead.blockJson(writer::blockStringAt, x, y, z));
+                }
+
+                @Override
+                public ObjectNode describe(String blockId) {
+                    return onMainThread(() -> PaperBlockStates.describe(blockId));
+                }
+            });
+            router.setStateAudit(getLogger()::info);
+        }
         if (!FOLIA) {
             router.setActions(new PaperActions(this), config.enableActions());
             router.setActionAudit(getLogger()::info);

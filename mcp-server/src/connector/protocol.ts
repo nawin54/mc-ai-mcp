@@ -5,6 +5,10 @@ export type AdapterCapabilities = {
   native_templates: boolean;
   entity_decor?: boolean;
   block_states?: boolean;
+  /** Debug-stick state editing (edit_block_states) validated against the adapter registry. */
+  state_edit?: boolean;
+  /** Block-state enumeration (list_block_states) supported by this adapter. */
+  state_enum?: boolean;
   registry_search?: boolean;
   /** scan_region/verify_plan deep reads supported by this adapter. */
   read_deep?: boolean;

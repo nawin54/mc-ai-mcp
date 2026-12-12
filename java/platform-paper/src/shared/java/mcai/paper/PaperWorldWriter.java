@@ -186,6 +186,12 @@ public final class PaperWorldWriter implements WorldOps {
         return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
+    @Override
+    public byte[] snapshotCell(int x, int y, int z) {
+        return (x + "," + y + "," + z + "=" + blockStringAt(x, y, z) + "\n")
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     public void restore(byte[] snapshot, int minX, int minY, int minZ) {
         String text = new String(snapshot, java.nio.charset.StandardCharsets.UTF_8);
         for (String line : text.split("\n")) {
@@ -194,7 +200,20 @@ public final class PaperWorldWriter implements WorldOps {
             if (eq < 0) continue;
             String[] xyz = line.substring(0, eq).split(",");
             if (xyz.length != 3) continue;
-            setBlock(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]), line.substring(eq + 1));
+            int x = Integer.parseInt(xyz[0]);
+            int y = Integer.parseInt(xyz[1]);
+            int z = Integer.parseInt(xyz[2]);
+            String value = line.substring(eq + 1);
+            int br = value.indexOf('[');
+            if (br > 0) {
+                try {
+                    world.getBlockAt(x, y, z).setBlockData(Bukkit.createBlockData(value), false);
+                    continue;
+                } catch (IllegalArgumentException ignored) {
+                    value = value.substring(0, br);
+                }
+            }
+            setBlock(x, y, z, value);
         }
     }
 

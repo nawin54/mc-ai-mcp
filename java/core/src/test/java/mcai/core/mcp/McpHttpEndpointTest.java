@@ -72,7 +72,7 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(44, tools.size());
+        assertEquals(47, tools.size());
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;

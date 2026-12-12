@@ -133,12 +133,15 @@ export function buildGuideReply(topic?: string): { topic: string; content: strin
 }
 
 const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
+/** v1 region transforms: schemas exist for parity, execution is embedded-adapter only. */
+const REGION_TOOLS = new Set<string>(["copy_region", "paste_clipboard", "move_region"]);
 const VERIFY_MAX_CELLS = 262_144;
 const ACTION_TOOLS = new Set<string>(ACTION_TOOL_NAMES);
 
 /** Direct-call tools that need an approved plan outside fullaccess (parity with ToolRouter). */
 const ACCESS_GATED_TOOLS = new Set<string>([
   "set_block", "fill_box", "replace_blocks", "clone_region", "paste_template", "save_template",
+  "copy_region", "paste_clipboard", "move_region",
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
   ...ACTION_TOOL_NAMES, "set_nbt",
@@ -350,6 +353,10 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
   accessGate(name, raw, ctx);
   const r = validateCall(name, raw, ctx);
   if (!r.ok) throw Object.assign(new Error(r.error), { code: r.code });
+  if (REGION_TOOLS.has(name)) {
+    throw Object.assign(new Error("region_unsupported: broker mode does not implement region transforms in v1; "
+      + "use the embedded Java adapter (Paper/Fabric/NeoForge)"), { code: "region_unsupported" });
+  }
   if (ACTION_TOOLS.has(name)) {
     if (!ctx.hub?.requestAction) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
     const m = ctx.hub.metrics();

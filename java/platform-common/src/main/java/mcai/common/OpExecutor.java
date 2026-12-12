@@ -13,7 +13,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import mcai.core.Bounds;
 import mcai.core.DeniedBlocks;
+import mcai.core.RegionClipboard;
+import mcai.core.RegionTransforms;
 import mcai.core.TemplateCodec;
 import mcai.core.control.Providers;
 
@@ -45,6 +48,9 @@ public final class OpExecutor {
     private final int entityMax;
     private final Map<String, List<EntityRec>> entities = new HashMap<>();
     private final Map<String, Deque<Providers.RecentError>> recentErrors = new HashMap<>();
+    private final RegionClipboard clipboard = new RegionClipboard();
+    /** move_id values whose paste stage applied; move_clear refuses anything else. */
+    private final Set<String> completedMoves = new HashSet<>();
     /** Adapter-side deny-list; enforced again at apply even when layer 1 already rejected. */
     private volatile Set<String> denied = DeniedBlocks.DEFAULT;
 
@@ -70,8 +76,18 @@ public final class OpExecutor {
         return list == null ? 0 : list.size();
     }
 
+    /** Session clipboard shared with the router/tests (memory only). */
+    public RegionClipboard clipboard() {
+        return clipboard;
+    }
+
     /** @param op dispatch frame op: {seq, type, payload:{...tool args}} */
     public Outcome apply(JsonNode op) {
+        return apply(op, null);
+    }
+
+    /** @param extent session extent (null skips the destination bounds check; tests pass it explicitly) */
+    public Outcome apply(JsonNode op, Bounds extent) {
         long seq = op.path("seq").asLong();
         String type = op.path("type").asText();
         JsonNode p = op.path("payload");
@@ -79,7 +95,9 @@ public final class OpExecutor {
         long t0 = System.nanoTime();
         Outcome outcome;
         try {
-            outcome = applyInner(seq, type, p);
+            outcome = applyInner(seq, type, p, extent);
+        } catch (RegionTransforms.UnsupportedState e) {
+            outcome = Outcome.rejected(e.getMessage());
         } catch (RuntimeException e) {
             outcome = Outcome.rejected(e.getClass().getSimpleName());
         }
@@ -106,12 +124,15 @@ public final class OpExecutor {
         while (ring.size() > RECENT_ERROR_MAX) ring.removeFirst();
     }
 
-    private Outcome applyInner(long seq, String type, JsonNode p) {
+    private Outcome applyInner(long seq, String type, JsonNode p, Bounds extent) {
         return switch (type) {
             case "fill_box" -> fillBox(seq, p);
             case "replace_blocks" -> replaceBlocks(seq, p);
             case "set_block" -> setBlock(seq, p);
             case "clone_region" -> cloneRegion(seq, p);
+            case "copy_region" -> copyRegion(p);
+            case "paste_clipboard" -> pasteClipboard(seq, p, extent);
+            case "move_clear" -> moveClear(seq, p);
             case "save_template" -> saveTemplate(p);
             case "paste_template" -> pasteTemplate(seq, p);
             case "clear_foundation" -> clearFoundation(seq, p);
@@ -127,6 +148,9 @@ public final class OpExecutor {
         return switch (type) {
             case "fill_box", "replace_blocks" -> volume(p.path("box"));
             case "clone_region" -> volume(p.path("src"));
+            case "copy_region" -> volume(p.path("box"));
+            case "paste_clipboard" -> volume(p.path("box"));
+            case "move_clear" -> volume(p.path("region"));
             case "clear_foundation" -> volume(p.path("region"));
             default -> -1;
         };
@@ -311,6 +335,144 @@ public final class OpExecutor {
         return Outcome.applied();
     }
 
+    /** Snapshot a box into the per-session clipboard (block id + states + relative pos). */
+    private Outcome copyRegion(JsonNode p) {
+        String sid = p.path("session_id").asText("");
+        if (sid.isEmpty()) return Outcome.rejected("session_inactive");
+        JsonNode min = p.path("box").path("min");
+        JsonNode max = p.path("box").path("max");
+        int minX = min.get(0).asInt();
+        int minY = min.get(1).asInt();
+        int minZ = min.get(2).asInt();
+        int dx = max.get(0).asInt() - minX + 1;
+        int dy = max.get(1).asInt() - minY + 1;
+        int dz = max.get(2).asInt() - minZ + 1;
+        long vol = (long) dx * dy * dz;
+        if (dx <= 0 || dy <= 0 || dz <= 0) return Outcome.rejected("schema");
+        if (vol > RegionClipboard.MAX_VOLUME) return Outcome.rejected("op_too_large");
+        String probe = world.blockStateAt(minX, minY, minZ);
+        boolean statesRead = probe != null;
+        List<RegionClipboard.Entry> entries = new ArrayList<>((int) vol);
+        for (int x = 0; x < dx; x++) {
+            for (int y = 0; y < dy; y++) {
+                for (int z = 0; z < dz; z++) {
+                    String full = statesRead ? world.blockStateAt(minX + x, minY + y, minZ + z) : null;
+                    String id = full;
+                    Map<String, String> states = null;
+                    if (full != null) {
+                        int br = full.indexOf('[');
+                        if (br >= 0 && full.endsWith("]")) {
+                            id = full.substring(0, br);
+                            states = parseStates(full.substring(br + 1, full.length() - 1));
+                        }
+                    } else {
+                        id = world.blockAt(minX + x, minY + y, minZ + z);
+                    }
+                    entries.add(new RegionClipboard.Entry(x, y, z, id, states));
+                }
+            }
+        }
+        clipboard.put(new RegionClipboard.Snapshot(sid, p.path("move_id").asText(""), dx, dy, dz, statesRead, entries));
+        return Outcome.applied();
+    }
+
+    private static Map<String, String> parseStates(String body) {
+        Map<String, String> out = new HashMap<>();
+        for (String pair : body.split(",")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) out.put(pair.substring(0, eq), pair.substring(eq + 1));
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    /** Place the clipboard with rotation/mirror; one undo snapshot covers the whole paste. */
+    private Outcome pasteClipboard(long seq, JsonNode p, Bounds extent) {
+        String sid = p.path("session_id").asText("");
+        RegionClipboard.Snapshot snap = clipboard.get(sid);
+        if (snap == null || snap.entries().isEmpty()) return Outcome.rejected("clipboard_empty");
+        String moveId = p.path("move_id").asText("");
+        if (!moveId.isEmpty() && !moveId.equals(snap.moveId())) return Outcome.rejected("clipboard_changed");
+        int rotation = p.path("rotation").asInt(0);
+        if (rotation != 0 && rotation != 90 && rotation != 180 && rotation != 270) {
+            return Outcome.rejected("schema");
+        }
+        String mirrorText = p.path("mirror").asText("none");
+        int mirror = mirrorText.equals("x") ? 1 : mirrorText.equals("z") ? 2 : 0;
+        if (!mirrorText.equals("none") && mirror == 0) return Outcome.rejected("schema");
+        JsonNode anchor = p.path("anchor");
+        if (!anchor.isArray() || anchor.size() != 3) return Outcome.rejected("schema");
+        int ax = anchor.get(0).asInt();
+        int ay = anchor.get(1).asInt();
+        int az = anchor.get(2).asInt();
+        int[] dims = RegionTransforms.rotatedDims(snap.dx(), snap.dy(), snap.dz(), rotation);
+        Bounds dst = new Bounds(ax, ay, az, dims[0], dims[1], dims[2]);
+        Bounds limit = extent != null ? extent : boundsOf(p.path("extent"));
+        if (limit != null && !limit.contains(dst)) return Outcome.rejected("out_of_extent");
+        if (dst.volume() > RegionClipboard.MAX_VOLUME) return Outcome.rejected("op_too_large");
+        int deniedIndex = 0;
+        for (RegionClipboard.Entry e : snap.entries()) {
+            String deniedId = deniedId(e.block());
+            if (deniedId != null) return Outcome.rejected("denied_block:" + deniedId + ":" + deniedIndex);
+            deniedIndex++;
+        }
+        List<RegionTransforms.Cell> cells;
+        try {
+            cells = RegionTransforms.transform(snap.entries(), snap.dx(), snap.dy(), snap.dz(), rotation, mirror);
+        } catch (RegionTransforms.UnsupportedState e) {
+            return Outcome.rejected(e.getMessage());
+        }
+        boolean airOnly = p.path("replace_air_only").asBoolean(false);
+        byte[] before = world.snapshot(ax, ay, az, dims[0], dims[1], dims[2]);
+        int written = 0;
+        int ignored = 0;
+        for (RegionTransforms.Cell c : cells) {
+            int x = ax + c.x();
+            int y = ay + c.y();
+            int z = az + c.z();
+            if (airOnly && !"minecraft:air".equals(world.blockAt(x, y, z))) continue;
+            WorldOps.BlockWrite w = c.states() == null || c.states().isEmpty()
+                ? WorldOps.BlockWrite.of(world.setBlock(x, y, z, c.block()))
+                : world.setBlockWithStates(x, y, z, c.block(), c.states());
+            if (w.ok()) written++;
+            ignored = Math.max(ignored, w.ignoredStates());
+        }
+        if (written == 0) return Outcome.rejected("empty_paste");
+        snapshots.push(new SnapshotRing.Snap(seq, "paste_clipboard", ax, ay, az, before));
+        if (!moveId.isEmpty()) {
+            synchronized (this) {
+                completedMoves.add(sid + "|" + moveId);
+            }
+        }
+        if (ignored > 0) return Outcome.applied("states_ignored:" + ignored);
+        if (!snap.statesRead()) return Outcome.applied("states_lost");
+        return Outcome.applied();
+    }
+
+    /** Clear the move source; refuses unless the tagged paste stage applied first. */
+    private Outcome moveClear(long seq, JsonNode p) {
+        String sid = p.path("session_id").asText("");
+        String moveId = p.path("move_id").asText("");
+        synchronized (this) {
+            if (moveId.isEmpty() || !completedMoves.remove(sid + "|" + moveId)) {
+                return Outcome.rejected("move_aborted");
+            }
+        }
+        JsonNode min = p.path("region").path("min");
+        JsonNode max = p.path("region").path("max");
+        int minX = min.get(0).asInt();
+        int minY = min.get(1).asInt();
+        int minZ = min.get(2).asInt();
+        int dx = max.get(0).asInt() - minX + 1;
+        int dy = max.get(1).asInt() - minY + 1;
+        int dz = max.get(2).asInt() - minZ + 1;
+        if (dx <= 0 || dy <= 0 || dz <= 0) return Outcome.rejected("schema");
+        snapshots.push(new SnapshotRing.Snap(seq, "move_clear", minX, minY, minZ,
+            world.snapshot(minX, minY, minZ, dx, dy, dz)));
+        world.fillBox(minX, minY, minZ, max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt(),
+            "minecraft:air");
+        return Outcome.applied();
+    }
+
     private Outcome saveTemplate(JsonNode p) {
         String name = p.path("name").asText();
         JsonNode min = p.path("region").path("min");
@@ -432,8 +594,10 @@ public final class OpExecutor {
         if (list != null && !p.path("keep_blocks").asBoolean(true)) {
             for (EntityRec rec : list) world.removeEntity(rec.ref());
         }
+        clipboard.clear(sid);
         synchronized (this) {
             recentErrors.remove(sid);
+            completedMoves.removeIf(id -> id.startsWith(sid + "|"));
         }
         return Outcome.applied();
     }
@@ -442,6 +606,15 @@ public final class OpExecutor {
         for (Map.Entry<String, List<EntityRec>> e : entities.entrySet()) {
             e.getValue().removeIf(rec -> rec.ref().equals(ref));
         }
+    }
+
+    /** {min:[..],max:[..]} bounds node or null. */
+    private static Bounds boundsOf(JsonNode box) {
+        JsonNode min = box.path("min");
+        JsonNode max = box.path("max");
+        if (!min.isArray() || min.size() != 3 || !max.isArray() || max.size() != 3) return null;
+        return Bounds.ofCorners(min.get(0).asInt(), min.get(1).asInt(), min.get(2).asInt(),
+            max.get(0).asInt(), max.get(1).asInt(), max.get(2).asInt());
     }
 
     private static Outcome warn(WorldOps.BlockWrite write) {

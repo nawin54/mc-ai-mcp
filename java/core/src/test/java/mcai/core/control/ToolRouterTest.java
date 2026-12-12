@@ -1523,4 +1523,75 @@ class ToolRouterTest {
         assertEquals("schema", r.code());
         assertTrue(r.error().contains("nbt"));
     }
+
+    @Test
+    void copyRegionChecksExtentAndVolume() throws Exception {
+        Harness h = new Harness(512, 8);
+        String sid = h.start("region-copy", 0);
+        assertEquals("out_of_extent", h.err("copy_region",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[7,64,0],\"max\":[9,64,1]}}").code());
+        assertEquals("op_too_large", h.err("copy_region",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,4]}}").code());
+        JsonNode ok = h.ok("copy_region",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]}}");
+        assertTrue(ok.path("seq").asLong() > 0);
+    }
+
+    @Test
+    void pasteClipboardValidatesRotationMirrorAndAnchor() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("region-paste", 0);
+        assertEquals("schema", h.err("paste_clipboard",
+            "{\"session_id\":\"" + sid + "\",\"anchor\":[2,64,2],\"rotation\":45}").code());
+        assertEquals("schema", h.err("paste_clipboard",
+            "{\"session_id\":\"" + sid + "\",\"anchor\":[2,64,2],\"mirror\":\"diagonal\"}").code());
+        assertEquals("out_of_extent", h.err("paste_clipboard",
+            "{\"session_id\":\"" + sid + "\",\"anchor\":[8,64,0]}").code());
+        assertTrue(h.ok("paste_clipboard",
+            "{\"session_id\":\"" + sid + "\",\"anchor\":[2,64,2],\"rotation\":90,\"mirror\":\"x\"}")
+            .path("seq").asLong() > 0);
+    }
+
+    @Test
+    void moveRegionEnqueuesThreeGuardedOps() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("region-move", 0);
+        JsonNode body = h.ok("move_region", "{\"session_id\":\"" + sid + "\","
+            + "\"src\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"dst\":[4,64,4],\"delete_source\":true}");
+        assertEquals(3, body.path("ops").asInt());
+        assertEquals(3, body.path("executed").asInt());
+        assertEquals(0, body.path("remaining").asInt());
+        assertFalse(body.path("move_id").asText("").isEmpty());
+        assertEquals(3, h.journal.depth(sid), "copy + paste + clear are three journal entries");
+    }
+
+    @Test
+    void moveRegionReturnsPartialShapeOnLayerOneFailure() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("region-move-partial", 0);
+        JsonNode noDelete = h.ok("move_region", "{\"session_id\":\"" + sid + "\","
+            + "\"src\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"dst\":[4,64,4]}");
+        assertEquals(0, noDelete.path("executed").asInt());
+        assertEquals(0, noDelete.path("error_index").asInt());
+        assertEquals("schema", noDelete.path("code").asText());
+        assertEquals(3, noDelete.path("remaining").asInt());
+        JsonNode dstOutside = h.ok("move_region", "{\"session_id\":\"" + sid + "\","
+            + "\"src\":{\"min\":[0,64,0],\"max\":[1,64,1]},\"dst\":[7,64,0],\"delete_source\":true}");
+        assertEquals(1, dstOutside.path("executed").asInt());
+        assertEquals(1, dstOutside.path("error_index").asInt());
+        assertEquals("out_of_extent", dstOutside.path("code").asText());
+        assertEquals(0, h.journal.depth(sid), "a failed move enqueues nothing");
+    }
+
+    @Test
+    void regionToolsAreAccessGated() throws Exception {
+        Harness h = new Harness(512, ToolRouter.DEFAULT_BULK_CALL_CAP);
+        String sid = h.start("region-gate", 0);
+        h.router.setAccessMode(mcai.core.AccessMode.ASK_EVERY_TIME);
+        for (String tool : List.of("copy_region", "paste_clipboard", "move_region")) {
+            ToolRouter.Result r = h.err(tool, "{\"session_id\":\"" + sid + "\","
+                + "\"box\":{\"min\":[0,64,0],\"max\":[0,64,0]},\"anchor\":[1,64,1],\"src\":{\"min\":[0,64,0],\"max\":[0,64,0]}}");
+            assertEquals("needs_plan", r.code(), tool);
+        }
+    }
 }

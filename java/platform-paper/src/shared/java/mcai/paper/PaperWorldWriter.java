@@ -142,6 +142,11 @@ public final class PaperWorldWriter implements WorldOps {
         return world.getBlockAt(x, y, z).getBlockData().getAsString();
     }
 
+    @Override
+    public String blockStateAt(int x, int y, int z) {
+        return blockStringAt(x, y, z);
+    }
+
     /** Base36 height grid (top non-air block), row-major over (dz, dx). */
     private static String height36(int y) {
         String s = Integer.toString(Math.max(0, y), 36);

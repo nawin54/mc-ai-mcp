@@ -71,10 +71,7 @@ public final class PaperPlugin extends JavaPlugin {
         deep = buildDeepReader();
         mapReader = buildMapReader();
         nbtBridge = new PaperNbt(writer.world(), config.deniedBlocks());
-        if (!nbtBridge.available()) {
-            getLogger().info("NBT read/write unavailable on this server build (NMS reflection did not resolve); "
-                + "capabilities nbt_read/nbt_write stay false");
-        }
+        getLogger().info("NBT read/write " + nbtBridge.status());
 
         if (config.embeddedEnabled()) {
             try {

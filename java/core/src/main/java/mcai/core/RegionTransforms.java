@@ -100,9 +100,9 @@ public final class RegionTransforms {
             } else if ("shape".equals(key)) {
                 out.put(key, transformShape(block, value, rotation, mirror, index));
             } else if ("north".equals(key) || "east".equals(key) || "south".equals(key) || "west".equals(key)) {
-                String mapped = rotateDirection(key, rotation);
-                String mirrored = mirrorDirection(mapped, mirror);
-                out.put(mirrored, value);
+                // mirror in the source frame first, then rotate (same order as positions)
+                String mirrored = mirrorDirection(key, mirror);
+                out.put(rotateDirection(mirrored, rotation), value);
             } else if (IDENTITY.contains(key)) {
                 out.put(key, value);
             } else {
@@ -124,7 +124,7 @@ public final class RegionTransforms {
             }
             throw new UnsupportedState(block, key, index);
         }
-        return mirrorDirection(rotateDirection(v, rotation), mirror);
+        return rotateDirection(mirrorDirection(v, mirror), rotation);
     }
 
     private static String transformAxis(String value, int rotation) {
@@ -175,6 +175,8 @@ public final class RegionTransforms {
             if (rotation == 180) {
                 if ("ascending_north".equals(cur)) cur = "ascending_south";
                 else if ("ascending_south".equals(cur)) cur = "ascending_north";
+                else if ("ascending_east".equals(cur)) cur = "ascending_west";
+                else if ("ascending_west".equals(cur)) cur = "ascending_east";
             } else if (rotation == 90 || rotation == 270) {
                 cur = switch (cur) {
                     case "north_south" -> "east_west";

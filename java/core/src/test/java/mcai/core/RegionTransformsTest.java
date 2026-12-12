@@ -62,6 +62,9 @@ class RegionTransformsTest {
         assertEquals("west", RegionTransforms.transformStates("minecraft:lever", east, 0, 1, 0).get("facing"));
         // vertical facing is unaffected by the horizontal frame change
         assertEquals("up", RegionTransforms.transformStates("minecraft:lever", states("facing", "up"), 90, 1, 0).get("facing"));
+        // composition order: mirror first, then rotate (north --mirror x--> north --rot90--> east)
+        assertEquals("east", RegionTransforms.transformStates("minecraft:oak_stairs", north, 90, 1, 0).get("facing"));
+        assertEquals("north", RegionTransforms.transformStates("minecraft:oak_stairs", states("facing", "east"), 90, 1, 0).get("facing"));
     }
 
     @Test
@@ -107,9 +110,14 @@ class RegionTransformsTest {
         assertEquals("east_west", RegionTransforms.transformStates("minecraft:rail", ns, 90, 0, 0).get("shape"));
         Map<String, String> asc = states("shape", "ascending_north");
         assertEquals("ascending_east", RegionTransforms.transformStates("minecraft:powered_rail", asc, 90, 0, 0).get("shape"));
-        assertEquals("ascending_east", RegionTransforms.transformStates("minecraft:rail", asc, 0, 1, 0).get("shape"));
+        assertEquals("ascending_north", RegionTransforms.transformStates("minecraft:rail", asc, 0, 1, 0).get("shape"),
+            "mirror x flips east/west only");
+        assertEquals("ascending_west", RegionTransforms.transformStates("minecraft:rail",
+            states("shape", "ascending_east"), 0, 1, 0).get("shape"));
         assertEquals("ascending_south", RegionTransforms.transformStates("minecraft:rail", asc, 0, 2, 0).get("shape"));
         assertEquals("ascending_south", RegionTransforms.transformStates("minecraft:rail", asc, 180, 0, 0).get("shape"));
+        assertEquals("ascending_west", RegionTransforms.transformStates("minecraft:rail",
+            states("shape", "ascending_east"), 180, 0, 0).get("shape"));
     }
 
     @Test

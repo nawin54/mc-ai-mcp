@@ -352,6 +352,13 @@ describe("15-tool contract suite", () => {
     const bytes = Buffer.from(String(png.png_base64), "base64");
     expect(bytes.subarray(0, 4).toString("hex")).toBe("89504e47");
     expect(Array.isArray(png.lines)).toBe(true);
+    expect(typeof png.width).toBe("number");
+    expect(typeof png.height).toBe("number");
+    expect(Number(png.max_size)).toBe(512);
+    // small mock region stays untouched (well under the cap)
+    expect(png.downsampled).toBe(false);
+    expect(bytes.readUInt32BE(16)).toBe(Number(png.width));
+    expect(bytes.readUInt32BE(20)).toBe(Number(png.height));
     await call("session_end", { session_id: sid, keep_blocks: true });
   }, 15000);
 

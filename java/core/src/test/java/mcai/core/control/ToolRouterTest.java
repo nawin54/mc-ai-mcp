@@ -27,13 +27,18 @@ class ToolRouterTest {
         final AtomicInteger applied = new AtomicInteger();
         final AtomicInteger kicks = new AtomicInteger();
         final ToolRouter router;
+        private List<String> heightmapLines = List.of("zz", "zz");
+
+        void setHeightmap(List<String> lines) {
+            this.heightmapLines = lines;
+        }
 
         Harness(int fineEditMax, long bulkCap) {
             ToolRouter.Applier applier = (sid, op, s) -> {
                 journal.ack(sid, op.seq(), "applied", null);
                 applied.incrementAndGet();
             };
-            ToolRouter.HeightmapProvider hm = s -> List.of("zz", "zz");
+            ToolRouter.HeightmapProvider hm = s -> heightmapLines;
             router = new ToolRouter(sessions, journal, applier, sid -> kicks.incrementAndGet(), hm, () -> 0L, fineEditMax, bulkCap);
             // v0.15.0 flipped the release default to askeverytime; direct-call fixtures stay on fullaccess.
             router.setAccessMode(mcai.core.AccessMode.FULL_ACCESS);
@@ -377,7 +382,64 @@ class ToolRouterTest {
         assertEquals('P', bytes[1]);
         assertEquals('N', bytes[2]);
         assertEquals('G', bytes[3]);
+        assertEquals(8, png.path("width").asInt());
+        assertEquals(16, png.path("height").asInt());
+        assertEquals(2, png.path("rows").asInt());
+        assertEquals(1, png.path("cols").asInt());
+        assertEquals(8.0, png.path("scale").asDouble(), 1e-9);
+        assertEquals(512, png.path("max_size").asInt());
+        assertFalse(png.path("downsampled").asBoolean());
         assertNull(png.get("error"));
+    }
+
+    @Test
+    void captureViewCapsLargeTopdownPng() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        List<String> big = new ArrayList<>();
+        for (int z = 0; z < 80; z++) {
+            StringBuilder sb = new StringBuilder();
+            for (int x = 0; x < 80; x++) {
+                sb.append(String.format("%2s", Integer.toString(40 + (x + z) % 7, 36)).replace(' ', '0'));
+            }
+            big.add(sb.toString());
+        }
+        h.setHeightmap(big);
+        JsonNode png = h.ok("capture_view", "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\"}");
+        assertEquals(512, png.path("width").asInt());
+        assertEquals(512, png.path("height").asInt());
+        assertEquals(80, png.path("rows").asInt());
+        assertEquals(80, png.path("cols").asInt());
+        assertEquals(6.4, png.path("scale").asDouble(), 1e-9);
+        assertTrue(png.path("downsampled").asBoolean());
+        byte[] bytes = java.util.Base64.getDecoder().decode(png.path("png_base64").asText());
+        int width = ((bytes[16] & 0xff) << 24) | ((bytes[17] & 0xff) << 16) | ((bytes[18] & 0xff) << 8) | (bytes[19] & 0xff);
+        assertEquals(512, width, "PNG IHDR width matches metadata");
+
+        JsonNode small = h.ok("capture_view",
+            "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\",\"max_size\":64}");
+        assertEquals(64, small.path("width").asInt());
+        assertEquals(64, small.path("height").asInt());
+        assertEquals(0.8, small.path("scale").asDouble(), 1e-9);
+        assertTrue(small.path("downsampled").asBoolean());
+    }
+
+    @Test
+    void captureViewRejectsOutOfRangeMaxSize() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        ToolRouter.Result tooSmall = h.err("capture_view",
+            "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\",\"max_size\":16}");
+        assertFalse(tooSmall.ok());
+        assertEquals("schema", tooSmall.code());
+        ToolRouter.Result tooBig = h.err("capture_view",
+            "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\",\"max_size\":2048}");
+        assertFalse(tooBig.ok());
+        assertEquals("schema", tooBig.code());
+        ToolRouter.Result fractional = h.err("capture_view",
+            "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\",\"max_size\":64.5}");
+        assertFalse(fractional.ok());
+        assertEquals("schema", fractional.code());
     }
 
     @Test

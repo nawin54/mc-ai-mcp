@@ -3,6 +3,19 @@
 import zlib from "node:zlib";
 
 const SCALE = 8;
+/** Longest-side pixel cap used when the caller does not pass max_size. */
+export const DEFAULT_MAX_SIZE = 512;
+export const MIN_MAX_SIZE = 32;
+export const MAX_MAX_SIZE = 1024;
+
+export interface HeightPng {
+  png: Buffer;
+  width: number;
+  height: number;
+  naturalWidth: number;
+  naturalHeight: number;
+  downsampled: boolean;
+}
 
 let crcTable: number[] | null = null;
 function crc32(buf: Buffer): number {
@@ -38,6 +51,11 @@ function shade(t: number): [number, number, number] {
 }
 
 export function renderHeightPng(lines: string[]): Buffer {
+  return renderHeightPngWithMeta(lines).png;
+}
+
+/** Nearest-neighbour downsample to at most maxSize px on the longest side; maxSize<=0 means no cap. */
+export function renderHeightPngWithMeta(lines: string[], maxSize = DEFAULT_MAX_SIZE): HeightPng {
   const rows = lines.length;
   const cols = rows ? lines[0].length / 2 : 0;
   if (!cols) throw new Error("empty heightmap");
@@ -48,31 +66,45 @@ export function renderHeightPng(lines: string[]): Buffer {
   const min = Math.min(...flat);
   const max = Math.max(...flat);
   const range = Math.max(1, max - min);
-  const w = cols * SCALE, hgt = rows * SCALE;
+  const naturalW = cols * SCALE, naturalH = rows * SCALE;
+  let w = naturalW, hgt = naturalH, downsampled = false;
+  if (maxSize > 0 && Math.max(naturalW, naturalH) > maxSize) {
+    if (naturalW >= naturalH) {
+      w = maxSize;
+      hgt = Math.max(1, Math.round((naturalH * maxSize) / naturalW));
+    } else {
+      hgt = maxSize;
+      w = Math.max(1, Math.round((naturalW * maxSize) / naturalH));
+    }
+    downsampled = true;
+  }
   const raw = Buffer.alloc(hgt * (1 + w * 3));
   let p = 0;
-  for (let z = 0; z < rows; z++) {
-    for (let py = 0; py < SCALE; py++) {
-      raw[p++] = 0;
-      for (let x = 0; x < cols; x++) {
-        const t = (h[z][x] - min) / range;
-        let [r, g, b] = shade(t);
-        if (py === 0) { r = (r * 3) >> 2; g = (g * 3) >> 2; b = (b * 3) >> 2; }
-        for (let px = 0; px < SCALE; px++) {
-          if (px === 0) { raw[p++] = (r * 3) >> 2; raw[p++] = (g * 3) >> 2; raw[p++] = (b * 3) >> 2; }
-          else { raw[p++] = r; raw[p++] = g; raw[p++] = b; }
-        }
-      }
+  for (let ty = 0; ty < hgt; ty++) {
+    raw[p++] = 0;
+    const srcY = Math.floor((ty * naturalH) / hgt);
+    const z = Math.floor(srcY / SCALE);
+    const py = srcY % SCALE;
+    for (let tx = 0; tx < w; tx++) {
+      const srcX = Math.floor((tx * naturalW) / w);
+      const x = Math.floor(srcX / SCALE);
+      const px = srcX % SCALE;
+      const t = (h[z][x] - min) / range;
+      let [r, g, b] = shade(t);
+      if (py === 0) { r = (r * 3) >> 2; g = (g * 3) >> 2; b = (b * 3) >> 2; }
+      if (px === 0) { r = (r * 3) >> 2; g = (g * 3) >> 2; b = (b * 3) >> 2; }
+      raw[p++] = r; raw[p++] = g; raw[p++] = b;
     }
   }
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(w, 0);
   ihdr.writeUInt32BE(hgt, 4);
   ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-  return Buffer.concat([
+  const png = Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", ihdr),
     chunk("IDAT", zlib.deflateSync(raw)),
     chunk("IEND", Buffer.alloc(0)),
   ]);
+  return { png, width: w, height: hgt, naturalWidth: naturalW, naturalHeight: naturalH, downsampled };
 }

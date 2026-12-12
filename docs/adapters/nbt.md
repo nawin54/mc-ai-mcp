@@ -47,7 +47,7 @@ Plan allowlist (top-level keys, <= 16 writes per plan): `CustomName`,
 |---|---|---|---|
 | Paper-family main jar (1.21.x + 26.x) | `true`* | `true`* | NMS reflection (Mojang mappings); *true when the startup probe resolves, otherwise both stay false and an INFO line explains it; verified on Paper 1.21.x |
 | Paper legacy 1.16.5 / 1.18.2 / 1.20.1 | `false` | `false` | bridge not wired on legacy NMS |
-| Fabric 1.16.5–26.x, NeoForge 21.x–26.x | `false` (best-effort, off in v0.15.0) | `false` | capability flags stay false; nothing is advertised |
+| Fabric 1.16.5–26.x, NeoForge 21.x–26.x | `false` (best-effort, off in v0.16.0) | `false` | capability flags stay false; nothing is advertised |
 | Bedrock BDS | `false` | `false` | scripts have no NBT path |
 
 When the adapter capability is false the tools return **`nbt_unsupported`**

@@ -99,6 +99,8 @@ public final class PaperNbt implements Providers.Nbt {
                 return new Probe(modern, "modern", modern.status);
             } catch (ProbeFail e) {
                 modernFailure = e.detail;
+            } catch (LinkageError | RuntimeException e) {
+                modernFailure = unexpected(e);
             }
             try {
                 Legacy legacy = probeLegacy(lookup);
@@ -107,7 +109,16 @@ public final class PaperNbt implements Providers.Nbt {
             } catch (ProbeFail e) {
                 return new Probe(null, null,
                     "unavailable - modern: " + modernFailure + "; legacy: " + e.detail);
+            } catch (LinkageError | RuntimeException e) {
+                return new Probe(null, null,
+                    "unavailable - modern: " + modernFailure + "; legacy: " + unexpected(e));
             }
+        }
+
+        /** Probe must never throw: unexpected link/runtime failures degrade to the detail line. */
+        private static String unexpected(Throwable e) {
+            String m = e.getMessage();
+            return "unexpected " + e.getClass().getName() + (m == null || m.isEmpty() ? "" : ": " + m);
         }
 
         private static Modern probeModern(ClassLookup lookup) throws ProbeFail {
@@ -144,13 +155,13 @@ public final class PaperNbt implements Providers.Nbt {
                         + ".saveWithFullMetadata(HolderLookup.Provider) returns "
                         + saveWithProvider.getReturnType().getName());
                 }
-            } catch (NoSuchMethodException ignored) {
+            } catch (NoSuchMethodException | LinkageError ignored) {
                 saveWithProvider = null;
             }
             Method saveWithOutput = null;
             try {
                 saveWithOutput = blockEntity.getMethod("saveWithFullMetadata", valueOutput);
-            } catch (NoSuchMethodException ignored) {
+            } catch (NoSuchMethodException | LinkageError ignored) {
                 saveWithOutput = null;
             }
             if (saveWithProvider == null && saveWithOutput == null) {
@@ -201,11 +212,11 @@ public final class PaperNbt implements Providers.Nbt {
                         + ".saveWithFullMetadata() returns " + blockSave.getReturnType().getName());
                 }
                 saveTakesCompound = false;
-            } catch (NoSuchMethodException e) {
+            } catch (NoSuchMethodException | LinkageError e) {
                 try {
                     blockSave = blockEntity.getMethod("saveWithFullMetadata", compound);
                     saveTakesCompound = true;
-                } catch (NoSuchMethodException e2) {
+                } catch (NoSuchMethodException | LinkageError e2) {
                     throw new ProbeFail("method " + blockEntity.getName()
                         + ".saveWithFullMetadata()|(CompoundTag)");
                 }
@@ -213,10 +224,10 @@ public final class PaperNbt implements Providers.Nbt {
             Method blockLoad;
             try {
                 blockLoad = blockEntity.getMethod("loadWithComponents", compound);
-            } catch (NoSuchMethodException e) {
+            } catch (NoSuchMethodException | LinkageError e) {
                 try {
                     blockLoad = blockEntity.getMethod("load", compound);
-                } catch (NoSuchMethodException e2) {
+                } catch (NoSuchMethodException | LinkageError e2) {
                     throw new ProbeFail("method " + blockEntity.getName()
                         + ".loadWithComponents(CompoundTag)|load(CompoundTag)");
                 }
@@ -224,7 +235,7 @@ public final class PaperNbt implements Providers.Nbt {
             Method setChanged = null;
             try {
                 setChanged = blockEntity.getMethod("setChanged");
-            } catch (NoSuchMethodException ignored) {
+            } catch (NoSuchMethodException | LinkageError ignored) {
                 // older builds repopulate via setChanged-less paths
             }
             Constructor<?> pos = reqPosCtor(blockPos);
@@ -249,7 +260,7 @@ public final class PaperNbt implements Providers.Nbt {
         private static Constructor<?> reqPosCtor(Class<?> blockPos) throws ProbeFail {
             try {
                 return blockPos.getConstructor(Integer.TYPE, Integer.TYPE, Integer.TYPE);
-            } catch (NoSuchMethodException e) {
+            } catch (NoSuchMethodException | LinkageError e) {
                 throw new ProbeFail("constructor " + blockPos.getName() + "(int,int,int)");
             }
         }

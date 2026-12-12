@@ -261,6 +261,27 @@ class PaperNbtProbeTest {
         assertTrue(probe.status.contains("ValueOutput"), probe.status);
     }
 
+    @Test
+    void probeDegradesWhenTheLookupThrowsLinkageErrors() {
+        PaperNbt.ClassLookup lookup = name -> {
+            throw new LinkageError("broken " + name);
+        };
+        PaperNbt.Probe probe = PaperNbt.Refl.probe(lookup);
+        assertNull(probe.refl);
+        assertTrue(probe.status.contains("class net.minecraft.world.level.storage.ValueOutput"), probe.status);
+        assertTrue(probe.status.contains("class net.minecraft.nbt.CompoundTag"), probe.status);
+    }
+
+    @Test
+    void probeDegradesWhenTheLookupThrowsRuntimeExceptions() {
+        PaperNbt.ClassLookup lookup = name -> {
+            throw new IllegalStateException("boom " + name);
+        };
+        PaperNbt.Probe probe = PaperNbt.Refl.probe(lookup);
+        assertNull(probe.refl);
+        assertTrue(probe.status.contains("unexpected java.lang.IllegalStateException"), probe.status);
+    }
+
     interface TestReported {
         int count();
 

@@ -3,7 +3,7 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **47 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **49 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
 รุ่นที่เผยแพร่ล่าสุด: **v0.15.0** — plugin jar หลักของตระกูล Paper + legacy
@@ -16,7 +16,7 @@ offline) — v0.15.0 เพิ่ม **access modes**
 ในเกม** (`submit_plan`/`plan_status`, ผู้ขอเห็นปุ่ม ACCEPT/CANCEL ในแชต,
 เซิร์ฟเวอร์เป็นผู้รัน, TTL 120 วินาที), **NBT อ่าน/เขียน** (`get_nbt`/`set_nbt`,
 เน้น Paper, gate ตาม mode พร้อม allowlist ในแผน) และ `search_registry`
-เพิ่ม kind item/dimension — รวม 44 tools ใน v0.15.0; สาขา v0.16 (ยังไม่ปล่อย) เพิ่ม region transform แบบ WorldEdit 3 ตัว (`copy_region`/`paste_clipboard`/`move_region` พร้อม rotation, mirror และ state mapping — รวม 47 tools ดู [docs/region-transforms.md](docs/region-transforms.md)); ของเดิมจาก v0.14.x ยังอยู่ครบ
+เพิ่ม kind item/dimension — รวม 44 tools ใน v0.15.0; สาขา v0.16 (ยังไม่ปล่อย) เพิ่ม region transform แบบ WorldEdit 3 ตัว (`copy_region`/`paste_clipboard`/`move_region` พร้อม rotation, mirror และ state mapping) และ debug-stick 2 ตัว (`edit_block_states` patch แบบ merge คง block id + `list_block_states` catalog ของ property/ค่า; อ้างอิงคือ Paper embedded) — รวม 49 tools ดู [docs/region-transforms.md](docs/region-transforms.md) และ [docs/block-states.md](docs/block-states.md); ของเดิมจาก v0.14.x ยังอยู่ครบ
 ทั้ง bugfix (`plan_layout` advisory-first พร้อม `ops_batches`, `summon_mob`
 ทนทานขึ้น, กำแพงช่องเปิดเกิน 16) และ capability wave v0.14.0/v0.13.0:
 deep read (`find_blocks`/`get_entities`/`get_biome`), `build_guide` เช็กลิสต์
@@ -149,7 +149,7 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
 โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
-## MCP tools (47 ตัว)
+## MCP tools (49 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|

@@ -68,7 +68,9 @@ public final class ToolRouter {
     private volatile Providers.Actions actions;
     private volatile boolean actionsEnabled;
     private volatile Providers.Nbt nbt;
+    private volatile Providers.BlockStates stateEditor;
     private volatile java.util.function.Consumer<String> actionAudit = line -> { };
+    private volatile java.util.function.Consumer<String> stateAudit = line -> { };
     private volatile java.util.function.Consumer<String> planAudit = line -> { };
     private volatile Providers.PlanPrompt planPrompt;
     private volatile Set<String> deniedBlocks = DeniedBlocks.DEFAULT;
@@ -102,6 +104,9 @@ public final class ToolRouter {
     public static final long SCAN_MAX_CELLS = 1_048_576;
     /** verify_plan expected-cell bound after op expansion. */
     public static final long VERIFY_MAX_CELLS = 262_144;
+    /** edit_block_states patch bounds (keys per patch, value characters). */
+    public static final int STATE_PATCH_MAX_KEYS = 32;
+    public static final int STATE_VALUE_MAX_CHARS = 64;
 
     public ToolRouter(SessionRegistry sessions, OpJournal journal, Applier applier, Drainer drainer,
                       HeightmapProvider heightmap, LongSupplier clock, int fineEditMaxCalls, long bulkOpsPerCall) {
@@ -167,9 +172,19 @@ public final class ToolRouter {
         this.nbt = provider;
     }
 
+    /** Wires block-state read/enumeration; enables state_edit/state_enum capabilities. */
+    public void setStateEditor(Providers.BlockStates provider) {
+        this.stateEditor = provider;
+    }
+
     /** Audit sink; platforms pass their INFO logger. One line per action call. */
     public void setActionAudit(java.util.function.Consumer<String> sink) {
         this.actionAudit = sink == null ? line -> { } : sink;
+    }
+
+    /** Audit sink for block-state edits (keys only, never values). */
+    public void setStateAudit(java.util.function.Consumer<String> sink) {
+        this.stateAudit = sink == null ? line -> { } : sink;
     }
 
     /** Audit sink for plan submit/approve/deny/expire lines. */
@@ -203,7 +218,7 @@ public final class ToolRouter {
         "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
         "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
         "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
-        "set_nbt");
+        "set_nbt", "edit_block_states");
 
     private Result accessGate(String tool, JsonNode args) {
         if (accessMode == AccessMode.FULL_ACCESS) return null;
@@ -298,6 +313,8 @@ public final class ToolRouter {
                 case "plan_status" -> planStatus(args);
                 case "get_nbt" -> getNbt(args);
                 case "set_nbt" -> setNbt(args);
+                case "list_block_states" -> listBlockStates(args);
+                case "edit_block_states" -> editBlockStates(args, who);
                 case "plan_layout" -> planLayout(args);
                 case "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"
                     -> action(tool, args, who);
@@ -353,6 +370,8 @@ public final class ToolRouter {
             caps.put("actions", actionsEnabled && actions != null);
             caps.put("nbt_read", nbt != null);
             caps.put("nbt_write", nbt != null);
+            caps.put("state_edit", stateEditor != null);
+            caps.put("state_enum", stateEditor != null);
             caps.put("plan_approval", accessMode != AccessMode.ASK_EVERY_TIME || planPrompt != null);
             out.putObject("budget").put("fineEditMaxCalls", fineEditMaxCalls).put("bulkOpsPerCall", bulkOpsPerCall);
             return Result.ok(out);
@@ -529,6 +548,166 @@ public final class ToolRouter {
         ObjectNode out = MAPPER.createObjectNode();
         if (block == null) out.putNull("block");
         else out.set("block", block);
+        return Result.ok(out);
+    }
+
+    private static final java.util.regex.Pattern STATE_PROPERTY =
+        java.util.regex.Pattern.compile("[a-z0-9_]{1,32}");
+
+    /** list_block_states: valid properties/values for one block id (no session needed). */
+    private Result listBlockStates(JsonNode a) {
+        String block = a.path("block").asText("").trim();
+        if (block.isEmpty() || block.length() > 256) return Result.err("schema", "block is required (namespaced id)");
+        Providers.BlockStates editor = stateEditor;
+        if (editor == null) {
+            return Result.err("state_unsupported", "adapter does not support block state enumeration");
+        }
+        ObjectNode desc;
+        try {
+            desc = editor.describe(block);
+        } catch (RuntimeException e) {
+            return Result.err("state_unsupported", "block state registry unavailable");
+        }
+        if (desc == null) return Result.err("unknown_block", "block " + block + " is not a known block");
+        return Result.ok(desc);
+    }
+
+    /**
+     * edit_block_states: id-preserving state patch. The current block is read,
+     * the patch is validated against the adapter registry, then merged into the
+     * current states and applied as ONE journaled set_block op (one undo).
+     */
+    private Result editBlockStates(JsonNode a, String who) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        JsonNode pos = a.path("pos");
+        if (!pos.isArray() || pos.size() != 3) return Result.err("schema", "pos must be [x,y,z]");
+        int x = pos.get(0).asInt();
+        int y = pos.get(1).asInt();
+        int z = pos.get(2).asInt();
+        Bounds point = new Bounds(x, y, z, 1, 1, 1);
+        if (!sessions.contains(s, point)) return Result.err("out_of_extent", "pos outside session extent");
+        if (a.has("merge") && !a.path("merge").asBoolean(true)) {
+            return Result.err("schema", "merge=false is not supported; edit_block_states only patches");
+        }
+        JsonNode patchNode = a.path("states");
+        if (!patchNode.isObject() || patchNode.isEmpty()) {
+            return Result.err("schema", "states must be a non-empty patch object");
+        }
+        if (patchNode.size() > STATE_PATCH_MAX_KEYS) {
+            return Result.err("schema", "states patch must have <= " + STATE_PATCH_MAX_KEYS + " keys");
+        }
+        Map<String, String> patch = new LinkedHashMap<>();
+        var fields = patchNode.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> e = fields.next();
+            String property = e.getKey();
+            if (!STATE_PROPERTY.matcher(property).matches()) {
+                return Result.err("schema", "invalid state property name: " + property);
+            }
+            JsonNode v = e.getValue();
+            if (v == null || v.isNull() || v.isContainerNode()) {
+                return Result.err("schema", "state " + property + " must be a string, number or boolean");
+            }
+            String value = v.asText();
+            if (value.isEmpty() || value.length() > STATE_VALUE_MAX_CHARS) {
+                return Result.err("schema", "state " + property + " value must be 1.." + STATE_VALUE_MAX_CHARS + " chars");
+            }
+            patch.put(property, value);
+        }
+        Providers.BlockStates editor = stateEditor;
+        if (editor == null) {
+            return Result.err("state_unsupported", "adapter does not support block state editing");
+        }
+        ObjectNode current;
+        ObjectNode desc;
+        try {
+            current = editor.read(x, y, z);
+            if (current == null) {
+                return Result.err("not_editable", "pos " + x + "," + y + "," + z + " is air; nothing to edit");
+            }
+            String id = current.path("id").asText("");
+            if (id.isEmpty()) return Result.err("not_editable", "current block id is unknown");
+            if (DeepRead.isAir(id)) return Result.err("not_editable", "pos holds " + id + "; nothing to edit");
+            if (DeniedBlocks.blocked(deniedBlocks, id)) {
+                return Result.err("not_editable", "block " + id + " is on the denied-blocks list");
+            }
+            desc = editor.describe(id);
+            if (desc == null) {
+                return Result.err("not_editable", "adapter cannot enumerate block states for " + id);
+            }
+            return applyStatePatch(s, who, id, x, y, z, patch, current, desc);
+        } catch (RuntimeException e) {
+            return Result.err("state_unsupported", "block state registry unavailable");
+        }
+    }
+
+    /** Validates a patch against a describe reply, merges it, and journals one set_block op. */
+    private Result applyStatePatch(SessionRegistry.Session s, String who, String id, int x, int y, int z,
+                                   Map<String, String> patch, ObjectNode current, ObjectNode desc) {
+        Map<String, Set<String>> allowed = new HashMap<>();
+        for (JsonNode p : desc.path("properties")) {
+            String name = p.path("name").asText("");
+            if (name.isEmpty()) continue;
+            Set<String> values = new HashSet<>();
+            for (JsonNode v : p.path("values")) values.add(v.asText().toLowerCase(java.util.Locale.ROOT));
+            allowed.put(name, values);
+        }
+        Map<String, String> before = new LinkedHashMap<>();
+        JsonNode curStates = current.path("states");
+        if (curStates.isObject()) {
+            curStates.fields().forEachRemaining(e -> before.put(e.getKey(), e.getValue().asText()));
+        }
+        Map<String, String> merged = new LinkedHashMap<>(before);
+        List<String> changed = new ArrayList<>();
+        for (Map.Entry<String, String> e : patch.entrySet()) {
+            String property = e.getKey();
+            String value = e.getValue().toLowerCase(java.util.Locale.ROOT);
+            Set<String> values = allowed.get(property);
+            if (values == null) {
+                return Result.err("state_invalid",
+                    "block=" + id + " property=" + property + " is not a valid state property");
+            }
+            if (!values.contains(value)) {
+                return Result.err("state_invalid",
+                    "block=" + id + " property=" + property + " value=" + e.getValue() + " is not allowed");
+            }
+            if (!value.equals(before.get(property))) changed.add(property);
+            merged.put(property, value);
+        }
+        ObjectNode payload = MAPPER.createObjectNode();
+        payload.put("session_id", s.id());
+        ArrayNode p = payload.putArray("pos");
+        p.add(x).add(y).add(z);
+        payload.put("block", id);
+        ObjectNode states = payload.putObject("states");
+        merged.forEach(states::put);
+        Result enq = mutate("set_block", payload);
+        if (!enq.ok()) return enq;
+        long seq = enq.body().path("seq").asLong();
+        try {
+            stateAudit.accept("state audit: who=" + who + " session=" + s.id() + " pos=" + x + "," + y + "," + z
+                + " block=" + id + " changed=" + String.join(",", changed) + " seq=" + seq);
+        } catch (RuntimeException ignored) {
+            // logging must never break dispatch
+        }
+        ObjectNode out = MAPPER.createObjectNode();
+        ArrayNode posOut = out.putArray("pos");
+        posOut.add(x).add(y).add(z);
+        out.put("block", id);
+        ObjectNode beforeOut = out.putObject("before");
+        beforeOut.put("id", id);
+        ObjectNode beforeStates = beforeOut.putObject("states");
+        before.forEach(beforeStates::put);
+        ObjectNode afterOut = out.putObject("after");
+        afterOut.put("id", id);
+        ObjectNode afterStates = afterOut.putObject("states");
+        merged.forEach(afterStates::put);
+        ArrayNode changedOut = out.putArray("changed");
+        changed.forEach(changedOut::add);
+        out.put("seq", seq);
+        out.put("ticket_id", enq.body().path("ticket_id").asText());
         return Result.ok(out);
     }
 

@@ -76,11 +76,11 @@ afterAll(async () => {
 }, 15000);
 
 describe("action tools contract", () => {
-  it("advertises all 47 tools; action descriptions mention the v0.15.0 default", async () => {
+  it("advertises all 49 tools; action descriptions mention the v0.15.0 default", async () => {
     const r = await client.callTool({ name: "get_status", arguments: {} });
     expect(r.isError).not.toBe(true);
     const { TOOLS } = await import("./tools/schemas.js");
-    expect(TOOLS).toHaveLength(47);
+    expect(TOOLS).toHaveLength(49);
     for (const name of ["teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound"]) {
       const def = TOOLS.find((t) => t.name === name)!;
       expect(def.description.toLowerCase()).toContain("on by default");

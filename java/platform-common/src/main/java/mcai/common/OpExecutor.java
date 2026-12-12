@@ -291,7 +291,7 @@ public final class OpExecutor {
         int z = pos.get(2).asInt();
         Map<String, String> states = statesOf(p.path("states"));
         if (states != null && !world.supportsBlockStates()) return Outcome.rejected("block_states_unsupported");
-        byte[] before = world.snapshot(x, y, z, 1, 1, 1);
+        byte[] before = world.snapshotCell(x, y, z);
         WorldOps.BlockWrite write = states == null
             ? WorldOps.BlockWrite.of(world.setBlock(x, y, z, p.path("block").asText()))
             : world.setBlockWithStates(x, y, z, p.path("block").asText(), states);

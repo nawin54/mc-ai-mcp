@@ -135,6 +135,8 @@ export function buildGuideReply(topic?: string): { topic: string; content: strin
 const isSugar = (name: string) => name === "wall_run" || name === "floor_slab";
 /** v1 region transforms: schemas exist for parity, execution is embedded-adapter only. */
 const REGION_TOOLS = new Set<string>(["copy_region", "paste_clipboard", "move_region"]);
+/** v0.16 block-state tools: embedded Java (Paper) is the reference; broker v1 documents state_unsupported. */
+const STATE_TOOLS = new Set<string>(["edit_block_states", "list_block_states"]);
 const VERIFY_MAX_CELLS = 262_144;
 const ACTION_TOOLS = new Set<string>(ACTION_TOOL_NAMES);
 
@@ -144,7 +146,7 @@ const ACCESS_GATED_TOOLS = new Set<string>([
   "copy_region", "paste_clipboard", "move_region",
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
-  ...ACTION_TOOL_NAMES, "set_nbt",
+  ...ACTION_TOOL_NAMES, "set_nbt", "edit_block_states",
 ]);
 
 /** Access policy gate; runs before validation/side effects, like the Java router. */
@@ -357,6 +359,10 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     throw Object.assign(new Error("region_unsupported: broker mode does not implement region transforms in v1; "
       + "use the embedded Java adapter (Paper/Fabric/NeoForge)"), { code: "region_unsupported" });
   }
+  if (STATE_TOOLS.has(name)) {
+    throw Object.assign(new Error("state_unsupported: broker v1 does not implement block-state editing/enumeration; "
+      + "use the embedded Java adapter (Paper is the reference)"), { code: "state_unsupported" });
+  }
   if (ACTION_TOOLS.has(name)) {
     if (!ctx.hub?.requestAction) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
     const m = ctx.hub.metrics();
@@ -406,6 +412,8 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       actions: !!m?.capabilities?.actions,
       nbt_read: !!m?.capabilities?.nbt_read,
       nbt_write: !!m?.capabilities?.nbt_write,
+      state_edit: !!m?.capabilities?.state_edit,
+      state_enum: !!m?.capabilities?.state_enum,
       plan_approval: mode !== "askeverytime",
     } };
   }

@@ -2,7 +2,23 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 47 tools", () => { expect(TOOLS).toHaveLength(47); });
+  it("exposes exactly 49 tools", () => { expect(TOOLS).toHaveLength(49); });
+  it("block-state tools validate patches and the registry query", () => {
+    const sid = "00000000-0000-4000-8000-000000000000";
+    const edit = getTool("edit_block_states");
+    expect(edit.mutating).toBe(true);
+    expect((edit.input as any).safeParse({ session_id: sid, pos: [0,64,0], states: { facing: "south" } }).success).toBe(true);
+    expect((edit.input as any).safeParse({ session_id: sid, pos: [0,64,0], states: {} }).success).toBe(false);
+    expect((edit.input as any).safeParse({ session_id: sid, pos: [0,64,0], states: { Facing: "south" } }).success).toBe(false);
+    const tooMany = Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`p${i}`, "v"]));
+    expect((edit.input as any).safeParse({ session_id: sid, pos: [0,64,0], states: tooMany }).success).toBe(false);
+    expect((edit.input as any).safeParse({ session_id: sid, pos: [0,64,0], states: { facing: "x".repeat(65) } }).success).toBe(false);
+    const list = getTool("list_block_states");
+    expect(list.mutating).toBe(false);
+    expect((list.input as any).safeParse({ block: "minecraft:oak_stairs" }).success).toBe(true);
+    expect((list.input as any).safeParse({ block: "oak_stairs" }).success).toBe(false);
+    expect((list.input as any).safeParse({}).success).toBe(false);
+  });
   it("scan_region/get_block/verify_plan schemas validate plans", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const scan = getTool("scan_region");

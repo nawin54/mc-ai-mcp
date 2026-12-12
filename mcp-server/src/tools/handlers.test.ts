@@ -82,6 +82,19 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "region_unsupported" });
   });
 
+  it("block-state tools are registered but return state_unsupported in broker v1", async () => {
+    const { ctx, sessions } = setup();
+    const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    await expect(handleTool("edit_block_states", { session_id: s.id, pos: [1,64,1], states: { facing: "south" } }, ctx))
+      .rejects.toMatchObject({ code: "state_unsupported" });
+    await expect(handleTool("list_block_states", { block: "minecraft:oak_stairs" }, ctx))
+      .rejects.toMatchObject({ code: "state_unsupported" });
+    await expect(handleTool("edit_block_states", { session_id: s.id, pos: [1,64,1], states: {} }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+    await expect(handleTool("edit_block_states", { session_id: s.id, pos: [99,64,1], states: { facing: "south" } }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+  });
+
   it("set_block is rejected once the fine-edit quota is exhausted", async () => {
     const { ctx, sessions } = setup();
     const s = sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });

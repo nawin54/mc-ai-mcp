@@ -96,7 +96,7 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
   const v: any = parsed.data;
 
   if (tool === "session_start" || tool === "list_templates" || tool === "get_status" || tool === "search_registry"
-    || tool === "plan_status") return { ok: true, value: v };
+    || tool === "list_block_states" || tool === "plan_status") return { ok: true, value: v };
 
   if (tool === "build_guide") {
     if (v.topic && !(BUILD_GUIDE_TOPICS as readonly string[]).includes(v.topic)) {
@@ -181,6 +181,14 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
     return { ok: false, error: "box outside session extent", code: "out_of_extent" };
   }
   if (tool === "get_block") {
+    if (!ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {
+      return { ok: false, error: "pos outside session extent", code: "out_of_extent" };
+    }
+  }
+  if (tool === "edit_block_states") {
+    if (v.merge === false) {
+      return { ok: false, error: "merge=false is not supported; edit_block_states only patches", code: "schema" };
+    }
     if (!ctx.sessions.contains(s, { min: v.pos, max: v.pos })) {
       return { ok: false, error: "pos outside session extent", code: "out_of_extent" };
     }

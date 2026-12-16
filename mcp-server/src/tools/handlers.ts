@@ -146,7 +146,7 @@ const ACCESS_GATED_TOOLS = new Set<string>([
   "copy_region", "paste_clipboard", "move_region",
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
-  ...ACTION_TOOL_NAMES, "set_nbt", "edit_block_states",
+  ...ACTION_TOOL_NAMES, "set_nbt", "edit_block_states", "clear_entities",
 ]);
 
 /** Access policy gate; runs before validation/side effects, like the Java router. */

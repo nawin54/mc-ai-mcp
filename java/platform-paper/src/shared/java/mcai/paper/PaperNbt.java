@@ -549,31 +549,34 @@ public final class PaperNbt implements Providers.Nbt {
         return out;
     }
 
-    /** Dotted path projection over child compounds; handles both getCompound shapes. */
+    /** Dotted path projection over child tags; supports primitive tags (e.g. CustomName) and compounds. */
     private static Object project(Object compound, String path) {
         Object current = compound;
         for (String segment : path.split("\\.")) {
             if (segment.isEmpty()) throw new NbtOps.NbtError("schema", "path must not contain empty segments");
-            current = childCompound(current, segment);
+            current = childTag(current, segment);
         }
         return current;
     }
 
-    private static Object childCompound(Object compound, String segment) {
-        Object child;
-        try {
-            Method getCompound = compound.getClass().getMethod("getCompound", String.class);
-            child = getCompound.invoke(compound, segment);
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            throw new NbtOps.NbtError("path_not_found", "no compound at path segment " + segment);
-        }
-        if (child instanceof java.util.Optional<?> optional) {
-            child = optional.orElse(null);
-        }
+    private static Object childTag(Object compound, String segment) {
+        Object child = tryChild(compound, "get", segment);
+        if (child == null) child = tryChild(compound, "getCompound", segment);
         if (child == null) {
-            throw new NbtOps.NbtError("path_not_found", "no compound at path segment " + segment);
+            throw new NbtOps.NbtError("path_not_found", "no tag at path segment " + segment);
         }
         return child;
+    }
+
+    private static Object tryChild(Object compound, String method, String segment) {
+        try {
+            Method m = compound.getClass().getMethod(method, String.class);
+            Object value = m.invoke(compound, segment);
+            if (value instanceof java.util.Optional<?> optional) return optional.orElse(null);
+            return value;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return null;
+        }
     }
 
     @Override

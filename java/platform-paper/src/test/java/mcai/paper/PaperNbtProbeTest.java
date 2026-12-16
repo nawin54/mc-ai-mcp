@@ -316,4 +316,41 @@ class PaperNbtProbeTest {
         assertEquals(proxy, proxy);
         assertEquals(proxy.hashCode(), proxy.hashCode());
     }
+
+    static final class FakeTag {
+        @Override
+        public String toString() {
+            return "\"Boss\"";
+        }
+    }
+
+    static final class FakeCompound {
+        public Object get(String key) {
+            return "CustomName".equals(key) ? new FakeTag() : null;
+        }
+
+        public java.util.Optional<FakeCompound> getCompound(String key) {
+            return "Child".equals(key) ? java.util.Optional.of(new FakeCompound()) : java.util.Optional.empty();
+        }
+
+        @Override
+        public String toString() {
+            return "{}";
+        }
+    }
+
+    @Test
+    void projectSupportsPrimitiveAndCompoundTags() throws Exception {
+        java.lang.reflect.Method project = PaperNbt.class.getDeclaredMethod("project", Object.class, String.class);
+        project.setAccessible(true);
+        Object tag = project.invoke(null, new FakeCompound(), "CustomName");
+        assertEquals("\"Boss\"", tag.toString());
+        Object child = project.invoke(null, new FakeCompound(), "Child");
+        assertTrue(child instanceof FakeCompound);
+        java.lang.reflect.InvocationTargetException missing = org.junit.jupiter.api.Assertions.assertThrows(
+            java.lang.reflect.InvocationTargetException.class,
+            () -> project.invoke(null, new FakeCompound(), "Missing"));
+        assertTrue(missing.getCause() instanceof mcai.core.control.NbtOps.NbtError);
+        assertEquals("path_not_found", ((mcai.core.control.NbtOps.NbtError) missing.getCause()).code());
+    }
 }

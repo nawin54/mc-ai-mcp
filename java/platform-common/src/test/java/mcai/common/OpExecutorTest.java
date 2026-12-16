@@ -423,6 +423,7 @@ class OpExecutorTest {
         assertEquals("minecraft:oak_log", world.blockAt(5, 0, 5));
         assertTrue(ex.apply(op("undo_last", "{}")).ok(), "undo reverts the clear first");
         assertEquals("minecraft:oak_log", world.blockAt(0, 0, 0));
+        assertTrue(world.blockStateAt(0, 0, 0).contains("axis=x"), "undo restores the source block state");
         assertTrue(ex.apply(op("undo_last", "{}")).ok(), "second undo reverts the paste");
         assertEquals("minecraft:air", world.blockAt(5, 0, 5));
     }

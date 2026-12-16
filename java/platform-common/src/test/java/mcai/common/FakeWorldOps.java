@@ -68,7 +68,7 @@ final class FakeWorldOps implements WorldOps {
             for (int y = 0; y < dy; y++) {
                 for (int z = 0; z < dz; z++) {
                     sb.append(minX + x).append(',').append(minY + y).append(',').append(minZ + z)
-                        .append('=').append(blockAt(minX + x, minY + y, minZ + z)).append('\n');
+                        .append('=').append(blockStateAt(minX + x, minY + y, minZ + z)).append('\n');
                 }
             }
         }

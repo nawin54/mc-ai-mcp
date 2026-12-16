@@ -43,7 +43,7 @@ public final class FabricWorldOps implements WorldOps {
     public boolean setBlock(int x, int y, int z, String blockId) {
         BlockState state = state(blockId);
         if (state == null) return false;
-        world.setBlockState(new BlockPos(x, y, z), state, 2);
+        world.setBlockState(new BlockPos(x, y, z), state, needsNeighborUpdate(blockId) ? 3 : 2);
         return true;
     }
 
@@ -54,7 +54,7 @@ public final class FabricWorldOps implements WorldOps {
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    world.setBlockState(new BlockPos(x, y, z), state, 2);
+                    world.setBlockState(new BlockPos(x, y, z), state, needsNeighborUpdate(blockId) ? 3 : 2);
                     placed++;
                 }
             }
@@ -115,7 +115,7 @@ public final class FabricWorldOps implements WorldOps {
         for (int x = 0; x < dx; x++) {
             for (int y = 0; y < dy; y++) {
                 for (int z = 0; z < dz; z++) {
-                    String id = blockAt(minX + x, minY + y, minZ + z);
+                    String id = blockStateAt(minX + x, minY + y, minZ + z);
                     sb.append(minX + x).append(',').append(minY + y).append(',').append(minZ + z)
                         .append('=').append(id).append('\n');
                 }
@@ -132,9 +132,40 @@ public final class FabricWorldOps implements WorldOps {
             if (eq < 0) continue;
             String[] xyz = line.substring(0, eq).split(",");
             if (xyz.length != 3) continue;
-            setBlock(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]),
+            restoreBlock(Integer.parseInt(xyz[0]), Integer.parseInt(xyz[1]), Integer.parseInt(xyz[2]),
                 line.substring(eq + 1));
         }
+    }
+
+
+    private void restoreBlock(int x, int y, int z, String value) {
+        int br = value.indexOf('[');
+        if (br > 0 && value.endsWith("]")) {
+            String id = value.substring(0, br);
+            Map<String, String> states = new java.util.HashMap<>();
+            String body = value.substring(br + 1, value.length() - 1);
+            if (!body.isEmpty()) {
+                for (String pair : body.split(",")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) states.put(pair.substring(0, eq), pair.substring(eq + 1));
+                }
+            }
+            int[] ignored = new int[1];
+            BlockState st = stateWith(id, states, ignored);
+            if (st != null) {
+                world.setBlockState(new BlockPos(x, y, z), st, 2);
+                return;
+            }
+            setBlock(x, y, z, id);
+            return;
+        }
+        setBlock(x, y, z, value);
+    }
+
+    private static boolean needsNeighborUpdate(String blockId) {
+        String id = blockId.toLowerCase(Locale.ROOT);
+        return id.endsWith("_wall") || id.endsWith("_fence") || id.endsWith("_fence_gate")
+            || id.endsWith("_pane") || id.endsWith("_bars");
     }
 
     private static BlockState state(String blockId) {
@@ -164,7 +195,7 @@ public final class FabricWorldOps implements WorldOps {
         int[] ignored = new int[1];
         BlockState st = stateWith(blockId, states, ignored);
         if (st == null) return BlockWrite.of(false);
-        world.setBlockState(new BlockPos(x, y, z), st, 2);
+        world.setBlockState(new BlockPos(x, y, z), st, needsNeighborUpdate(blockId) && (states == null || states.isEmpty()) ? 3 : 2);
         return new BlockWrite(true, ignored[0]);
     }
 
@@ -178,7 +209,7 @@ public final class FabricWorldOps implements WorldOps {
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    world.setBlockState(new BlockPos(x, y, z), st, 2);
+                    world.setBlockState(new BlockPos(x, y, z), st, needsNeighborUpdate(blockId) && (states == null || states.isEmpty()) ? 3 : 2);
                     placed++;
                 }
             }

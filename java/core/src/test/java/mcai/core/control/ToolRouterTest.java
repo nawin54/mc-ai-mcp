@@ -428,6 +428,34 @@ class ToolRouterTest {
     }
 
     @Test
+    void heightmapAndCaptureViewCropToRegion() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        List<String> grid = new ArrayList<>();
+        for (int z = 0; z < 8; z++) {
+            StringBuilder sb = new StringBuilder();
+            for (int x = 0; x < 8; x++) {
+                sb.append(String.format("%2s", Integer.toString(10 + x + z * 8, 36)).replace(' ', '0'));
+            }
+            grid.add(sb.toString());
+        }
+        h.setHeightmap(grid);
+        JsonNode hm = h.ok("get_heightmap",
+            "{\"session_id\":\"" + sid + "\",\"region\":{\"min\":[2,64,3],\"max\":[4,67,5]}}");
+        assertEquals(3, hm.path("lines").size());
+        for (int z = 0; z < 3; z++) {
+            assertEquals(grid.get(3 + z).substring(4, 10), hm.path("lines").get(z).asText());
+        }
+        JsonNode png = h.ok("capture_view",
+            "{\"session_id\":\"" + sid + "\",\"mode\":\"topdown_png\",\"region\":{\"min\":[2,64,3],\"max\":[4,67,5]}}");
+        assertEquals(3, png.path("rows").asInt());
+        assertEquals(3, png.path("cols").asInt());
+        ToolRouter.Result outside = h.err("get_heightmap",
+            "{\"session_id\":\"" + sid + "\",\"region\":{\"min\":[7,64,7],\"max\":[9,67,9]}}");
+        assertEquals("out_of_extent", outside.code());
+    }
+
+    @Test
     void captureViewCapsLargeTopdownPng() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

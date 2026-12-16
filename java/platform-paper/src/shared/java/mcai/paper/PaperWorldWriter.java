@@ -49,7 +49,7 @@ public final class PaperWorldWriter implements WorldOps {
     public boolean setBlock(int x, int y, int z, String blockId) {
         Material material = Material.matchMaterial(blockId);
         if (material == null || !material.isBlock()) return false;
-        world.getBlockAt(x, y, z).setBlockData(material.createBlockData(), false);
+        world.getBlockAt(x, y, z).setBlockData(material.createBlockData(), needsNeighborUpdate(blockId));
         return true;
     }
 
@@ -96,7 +96,8 @@ public final class PaperWorldWriter implements WorldOps {
     public BlockWrite setBlockWithStates(int x, int y, int z, String blockId, Map<String, String> states) {
         ParsedBlock parsed = parseBlockData(blockId, states);
         if (parsed == null) return BlockWrite.of(false);
-        world.getBlockAt(x, y, z).setBlockData(parsed.data(), false);
+        world.getBlockAt(x, y, z).setBlockData(parsed.data(),
+            needsNeighborUpdate(blockId) && (states == null || states.isEmpty()));
         return new BlockWrite(true, parsed.ignored());
     }
 
@@ -106,10 +107,11 @@ public final class PaperWorldWriter implements WorldOps {
         ParsedBlock parsed = parseBlockData(blockId, states);
         if (parsed == null) return BlockWrite.of(false);
         int placed = 0;
+        boolean physics = needsNeighborUpdate(blockId) && (states == null || states.isEmpty());
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    world.getBlockAt(x, y, z).setBlockData(parsed.data(), false);
+                    world.getBlockAt(x, y, z).setBlockData(parsed.data(), physics);
                     placed++;
                 }
             }
@@ -121,11 +123,12 @@ public final class PaperWorldWriter implements WorldOps {
         Material material = Material.matchMaterial(blockId);
         if (material == null || !material.isBlock()) return 0;
         BlockData data = material.createBlockData();
+        boolean physics = needsNeighborUpdate(blockId);
         int placed = 0;
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    world.getBlockAt(x, y, z).setBlockData(data, false);
+                    world.getBlockAt(x, y, z).setBlockData(data, physics);
                     placed++;
                 }
             }
@@ -145,6 +148,12 @@ public final class PaperWorldWriter implements WorldOps {
     @Override
     public String blockStateAt(int x, int y, int z) {
         return blockStringAt(x, y, z);
+    }
+
+    private static boolean needsNeighborUpdate(String blockId) {
+        String id = blockId.toLowerCase(Locale.ROOT);
+        return id.endsWith("_wall") || id.endsWith("_fence") || id.endsWith("_fence_gate")
+            || id.endsWith("_pane") || id.endsWith("_bars");
     }
 
     /** Base36 height grid (top non-air block), row-major over (dz, dx). */
@@ -177,7 +186,7 @@ public final class PaperWorldWriter implements WorldOps {
         for (int x = 0; x < dx; x++) {
             for (int y = 0; y < dy; y++) {
                 for (int z = 0; z < dz; z++) {
-                    String id = blockAt(minX + x, minY + y, minZ + z);
+                    String id = blockStringAt(minX + x, minY + y, minZ + z);
                     sb.append(minX + x).append(',').append(minY + y).append(',').append(minZ + z)
                         .append('=').append(id).append('\n');
                 }

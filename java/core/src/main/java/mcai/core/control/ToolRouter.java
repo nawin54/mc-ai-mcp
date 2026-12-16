@@ -955,6 +955,11 @@ public final class ToolRouter {
         SessionRegistry.Session s = session(a);
         if (s == null) return Result.err("session_inactive", "session is not active");
         List<String> lines = heightmap.heightmap(s);
+        Bounds region = a.has("region") ? boundsOfObject(a.get("region")) : null;
+        if (region != null) {
+            if (!sessions.contains(s, region)) return Result.err("out_of_extent", "region outside session extent");
+            lines = cropHeightmap(lines, s.extent(), region);
+        }
         ObjectNode out = MAPPER.createObjectNode();
         ArrayNode arr = out.putArray("lines");
         lines.forEach(arr::add);
@@ -996,6 +1001,25 @@ public final class ToolRouter {
             }
         }
         return Result.ok(out);
+    }
+
+    /** Crop full-extent heightmap lines (2 chars per cell, rows=dz, cols=dx) to a region. */
+    private static List<String> cropHeightmap(List<String> lines, Bounds extent, Bounds region) {
+        int x0 = region.x() - extent.x();
+        int z0 = region.z() - extent.z();
+        List<String> out = new ArrayList<>(region.dz());
+        for (int z = 0; z < region.dz(); z++) {
+            int row = z0 + z;
+            if (row < 0 || row >= lines.size()) {
+                out.add("");
+                continue;
+            }
+            String line = lines.get(row);
+            int start = x0 * 2;
+            int end = Math.min(line.length(), (x0 + region.dx()) * 2);
+            out.add(start >= 0 && start <= line.length() && end >= start ? line.substring(start, end) : "");
+        }
+        return out;
     }
 
     private Result queueControl(JsonNode a) {

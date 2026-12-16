@@ -428,6 +428,34 @@ class ToolRouterTest {
     }
 
     @Test
+    void clearEntitiesDefaultsToItemsAndOrbsAndValidates() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("a", 0);
+        List<String> seenTypes = new ArrayList<>();
+        h.router.setEntityClear((minX, minY, minZ, maxX, maxY, maxZ, types, includeNamed, limit) -> {
+            seenTypes.addAll(types);
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("removed", 2);
+            ObjectNode by = out.putObject("by_type");
+            by.put("minecraft:item", 2);
+            out.put("truncated", false);
+            return out;
+        });
+        JsonNode out = h.ok("clear_entities", "{\"session_id\":\"" + sid + "\"}");
+        assertEquals(2, out.path("removed").asInt());
+        assertEquals(List.of("minecraft:item", "minecraft:experience_orb"), seenTypes);
+        ToolRouter.Result bad = h.err("clear_entities",
+            "{\"session_id\":\"" + sid + "\",\"types\":[\"bad id\"]}");
+        assertEquals("schema", bad.code());
+        ToolRouter.Result outside = h.err("clear_entities",
+            "{\"session_id\":\"" + sid + "\",\"box\":{\"min\":[0,64,0],\"max\":[9,64,0]}}");
+        assertEquals("out_of_extent", outside.code());
+        ToolRouter.Result limit = h.err("clear_entities",
+            "{\"session_id\":\"" + sid + "\",\"limit\":999}");
+        assertEquals("schema", limit.code());
+    }
+
+    @Test
     void heightmapAndCaptureViewCropToRegion() throws Exception {
         Harness h = new Harness(2, 100_000);
         String sid = h.start("a", 0);

@@ -65,6 +65,7 @@ public final class ToolRouter {
     private volatile Providers.Errors errorProvider = sid -> List.of();
     private volatile Providers.Deep deepReader;
     private volatile Providers.MapRead mapReader;
+    private volatile Providers.EntityClear entityClear;
     private volatile Providers.Actions actions;
     private volatile boolean actionsEnabled;
     private volatile Providers.Nbt nbt;
@@ -161,6 +162,10 @@ public final class ToolRouter {
         this.mapReader = reader;
     }
 
+    public void setEntityClear(Providers.EntityClear clearer) {
+        this.entityClear = clearer;
+    }
+
     /** Wires opt-in live actions; the actions capability stays false unless enabled. */
     public void setActions(Providers.Actions provider, boolean enabled) {
         this.actions = provider;
@@ -218,7 +223,7 @@ public final class ToolRouter {
         "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
         "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
         "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
-        "set_nbt", "edit_block_states");
+        "set_nbt", "edit_block_states", "clear_entities");
 
     private Result accessGate(String tool, JsonNode args) {
         if (accessMode == AccessMode.FULL_ACCESS) return null;
@@ -303,6 +308,7 @@ public final class ToolRouter {
                 case "verify_plan" -> verifyPlan(args);
                 case "find_blocks" -> findBlocks(args);
                 case "get_entities" -> getEntities(args);
+                case "clear_entities" -> clearEntities(args);
                 case "get_biome" -> getBiome(args);
                 case "capture_view" -> getHeightmap(args, true);
                 case "queue_control" -> queueControl(args);
@@ -749,6 +755,49 @@ public final class ToolRouter {
         Providers.MapRead reader = mapReader;
         if (reader == null) return Result.err("adapter_unsupported", "adapter does not support get_entities");
         return Result.ok(reader.entities(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ()));
+    }
+
+    private static final java.util.regex.Pattern ENTITY_TYPE =
+        java.util.regex.Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
+
+    /** clear_entities: remove non-player entities in the box by type (default item drops + XP orbs). */
+    private Result clearEntities(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Bounds b;
+        if (a.has("box") && !a.get("box").isNull()) {
+            b = boundsOf(a);
+            if (b == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+            if (!sessions.contains(s, b)) return Result.err("out_of_extent", "box outside session extent");
+        } else {
+            b = s.extent();
+        }
+        List<String> types = new ArrayList<>();
+        JsonNode tn = a.path("types");
+        if (!tn.isMissingNode() && !tn.isNull()) {
+            if (!tn.isArray() || tn.isEmpty() || tn.size() > 32) {
+                return Result.err("schema", "types must be 1..32 namespaced entity ids");
+            }
+            for (JsonNode n : tn) {
+                String t = n.asText("").trim().toLowerCase(java.util.Locale.ROOT);
+                if (!ENTITY_TYPE.matcher(t).matches()) {
+                    return Result.err("schema", "invalid entity type: " + t);
+                }
+                types.add(t);
+            }
+        } else {
+            types.add("minecraft:item");
+            types.add("minecraft:experience_orb");
+        }
+        boolean includeNamed = a.path("include_named").asBoolean(false);
+        int limit = a.path("limit").asInt(256);
+        if (limit < 1 || limit > 512) return Result.err("schema", "limit must be 1..512");
+        Providers.EntityClear clearer = entityClear;
+        if (clearer == null) return Result.err("entity_clear_unsupported", "adapter does not support clear_entities");
+        ObjectNode out = clearer.clear(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ(), types, includeNamed, limit);
+        if (out == null) return Result.err("entity_clear_unsupported", "adapter does not support clear_entities");
+        return Result.ok(out);
     }
 
     private Result getBiome(JsonNode a) {

@@ -538,6 +538,11 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     const res = await ctx.hub.requestGetEntities(s.adapterId, s.id, r.value.box ?? extentBox(s));
     return { entities: res.entities, total: res.total, truncated: res.truncated };
   }
+  if (name === "clear_entities") {
+    ctx.sessions.get(r.value.session_id);
+    throw Object.assign(new Error("clear_entities is embedded-Paper only in v0.17.0"),
+      { code: "entity_clear_unsupported" });
+  }
   if (name === "get_biome") {
     const s = ctx.sessions.get(r.value.session_id);
     if (!ctx.hub?.requestGetBiome) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });

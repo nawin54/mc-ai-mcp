@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 49 tools", () => { expect(TOOLS).toHaveLength(49); });
+  it("exposes exactly 50 tools", () => { expect(TOOLS).toHaveLength(50); });
   it("block-state tools validate patches and the registry query", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const edit = getTool("edit_block_states");

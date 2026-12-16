@@ -73,6 +73,16 @@ public interface Providers {
     }
 
     /**
+     * Entity cleanup backing clear_entities (v0.17.0). Removes non-player entities
+     * inside the box whose type is in types; named entities are preserved unless
+     * includeNamed. Returns {removed, by_type, truncated} or null when unsupported.
+     */
+    interface EntityClear {
+        ObjectNode clear(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                         List<String> types, boolean includeNamed, int limit);
+    }
+
+    /**
      * In-game approval prompt for askeverytime plans. Implementations message
      * the requester (clickable buttons where supported) and return false when
      * the player is offline or the platform has no chat prompt.

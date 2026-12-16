@@ -147,6 +147,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setRegistryProvider(this::registryIds);
         if (deep != null) router.setDeepReader(deep);
         if (mapReader != null) router.setMapReader(mapReader);
+        router.setEntityClear(buildEntityClear());
         if (nbtBridge != null && nbtBridge.available()) router.setNbt(nbtOnMainThread());
         if (writer.supportsBlockStates()) {
             router.setStateEditor(new Providers.BlockStates() {
@@ -338,6 +339,46 @@ public final class PaperPlugin extends JavaPlugin {
                 return onMainThread(() -> bridge.write(target, snbt, merge, session));
             }
         };
+    }
+
+    /** Entity cleanup (clear_entities) marshalled to the main thread. */
+    private Providers.EntityClear buildEntityClear() {
+        if (FOLIA) return null;
+        org.bukkit.World world = getServer().getWorlds().get(0);
+        return (minX, minY, minZ, maxX, maxY, maxZ, types, includeNamed, limit) -> onMainThread(() -> {
+            for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+                for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                    if (!world.isChunkLoaded(cx, cz)) world.getChunkAt(cx, cz);
+                }
+            }
+            java.util.Map<String, Integer> byType = new java.util.LinkedHashMap<>();
+            int removed = 0;
+            boolean truncated = false;
+            for (org.bukkit.entity.Entity e : world.getEntities()) {
+                if (e instanceof org.bukkit.entity.Player) continue;
+                org.bukkit.Location loc = e.getLocation();
+                int bx = loc.getBlockX();
+                int by = loc.getBlockY();
+                int bz = loc.getBlockZ();
+                if (bx < minX || bx > maxX || by < minY || by > maxY || bz < minZ || bz > maxZ) continue;
+                String type = e.getType().getKey().toString();
+                if (!types.contains(type)) continue;
+                if (!includeNamed && e.getCustomName() != null) continue;
+                if (removed >= limit) {
+                    truncated = true;
+                    continue;
+                }
+                e.remove();
+                removed++;
+                byType.merge(type, 1, Integer::sum);
+            }
+            ObjectNode out = MAPPER.createObjectNode();
+            out.put("removed", removed);
+            ObjectNode bt = out.putObject("by_type");
+            byType.forEach(bt::put);
+            out.put("truncated", truncated);
+            return out;
+        });
     }
 
     /** Box map reads (find_blocks/get_entities/get_biome) marshalled to the main thread. */

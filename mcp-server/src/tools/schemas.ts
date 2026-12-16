@@ -198,6 +198,12 @@ TOOLS.push(
   { name: "get_entities", mutating: false,
     description: "Read-only list of non-player entities (type, uuid, pos) inside the session extent, or inside box when given (max 256 rows; total/truncated flags). Use to check spawned decorations or mobs without screenshots.",
     input: z.object({ session_id: sessionId, box: box.optional() }) },
+  { name: "clear_entities", mutating: true,
+    description: "CLEAR ENTITIES (v0.17): remove non-player entities inside the session extent, or inside box when given, filtered by types (default minecraft:item + minecraft:experience_orb). Named entities are preserved unless include_named:true; limit 1..512 (default 256). Returns {removed, by_type, truncated}. Paper embedded is the reference; broker/other adapters return entity_clear_unsupported in v0.17.0.",
+    input: z.object({ session_id: sessionId, box: box.optional(),
+      types: z.array(BLOCK_ID).min(1).max(32).optional(),
+      include_named: z.boolean().optional(),
+      limit: z.number().int().min(1).max(512).optional() }) },
   { name: "get_biome", mutating: false,
     description: "Read-only dominant biome of a box inside the session extent plus the top-3 biome counts, sampled per column at the box mid-Y. Returns {biome, counts:[{id,count}], sampled}.",
     input: z.object({ session_id: sessionId, box }) },
@@ -292,7 +298,7 @@ const ACCESS_GATED_DESCRIPTIONS = new Set([
   "clear_foundation", "wall_run", "floor_slab", "undo_last", "apply_ops", "compose_zone",
   "spawn_armor_stand", "spawn_display", "spawn_item_frame", "summon_mob",
   "teleport_player", "give_item", "send_message", "set_time", "set_weather", "play_sound",
-  "plan_layout", "set_nbt", "edit_block_states",
+  "plan_layout", "set_nbt", "edit_block_states", "clear_entities",
 ]);
 for (const tool of TOOLS) {
   if (ACCESS_GATED_DESCRIPTIONS.has(tool.name)) tool.description += ACCESS_NOTE;

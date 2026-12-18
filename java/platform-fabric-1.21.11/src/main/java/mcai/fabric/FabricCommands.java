@@ -13,6 +13,8 @@ import java.net.http.HttpResponse;
 import mcai.common.BridgeInstaller;
 import mcai.common.McpJsonSnippets;
 import mcai.core.ai.EffortMap;
+import net.minecraft.command.permission.Permission;
+import net.minecraft.command.permission.PermissionLevel;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.text.ClickEvent;
 import net.minecraft.text.Text;
@@ -26,22 +28,7 @@ public final class FabricCommands {
     }
 
     private static boolean canManage(ServerCommandSource src) {
-        try {
-            Object perms = src.getClass().getMethod("getPermissions").invoke(src);
-            Class<?> levelClass = Class.forName("net.minecraft.command.permission.PermissionLevel");
-            Object gamemasters = levelClass.getField("GAMEMASTERS").get(null);
-            Class<?> permissionClass = Class.forName("net.minecraft.command.permission.Permission");
-            Class<?> levelPermission = Class.forName("net.minecraft.command.permission.Permission$Level");
-            Object check = levelPermission.getConstructor(levelClass).newInstance(gamemasters);
-            return (boolean) Class.forName("net.minecraft.command.permission.PermissionPredicate")
-                .getMethod("hasPermission", permissionClass).invoke(perms, check);
-        } catch (ReflectiveOperationException | LinkageError e) {
-            try {
-                return (boolean) src.getClass().getMethod("hasPermissionLevel", int.class).invoke(src, 2);
-            } catch (ReflectiveOperationException | LinkageError e2) {
-                return false;
-            }
-        }
+        return src.getPermissions().hasPermission(new Permission.Level(PermissionLevel.GAMEMASTERS));
     }
 
     public void register(CommandDispatcher<ServerCommandSource> dispatcher) {

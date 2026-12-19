@@ -1,7 +1,8 @@
 # 2026-12-19 benchmark — build-aesthetics v32 vs v31 (Paper → Fabric)
 
-Status: **DRAFT for owner review** (2026-12-19). No implementation starts before
-this spec is reviewed, approved, and converted into an implementation plan.
+Status: **APPROVED** (2026-12-19, owner "go"). Thai version for owner reading:
+`docs/specs/2026-12-19-benchmark-v32-v31-design.th.md`. Implementation follows the
+written plan.
 
 ## 1. Goal
 

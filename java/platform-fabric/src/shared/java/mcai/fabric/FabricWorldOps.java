@@ -3,11 +3,13 @@ package mcai.fabric;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import mcai.common.WorldOps;
+import mcai.core.control.DeepRead;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
@@ -18,16 +20,20 @@ import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.decoration.DisplayEntity;
 import net.minecraft.entity.decoration.ItemFrameEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.state.property.Property;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.EulerAngle;
+import net.minecraft.world.biome.Biome;
 
 /**
  * Data-plane block writer for Fabric. Must be called from the server tick
@@ -108,6 +114,38 @@ public final class FabricWorldOps implements WorldOps {
             lines.add(line.toString());
         }
         return lines;
+    }
+
+    public List<DeepRead.EntityRow> entitiesInBox(int minX, int minY, int minZ,
+                                                  int maxX, int maxY, int maxZ) {
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                if (!world.getChunkManager().isChunkLoaded(cx, cz)) world.getChunk(cx, cz);
+            }
+        }
+        Box box = new Box(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
+        List<DeepRead.EntityRow> rows = new ArrayList<>();
+        for (Entity e : world.getOtherEntities(null, box, ent -> !(ent instanceof PlayerEntity))) {
+            BlockPos pos = e.getBlockPos();
+            rows.add(new DeepRead.EntityRow(
+                Registries.ENTITY_TYPE.getId(e.getType()).toString(),
+                e.getUuidAsString(), pos.getX(), pos.getY(), pos.getZ()));
+        }
+        return rows;
+    }
+
+    public Map<String, Integer> biomeCounts(int minX, int minY, int minZ,
+                                            int maxX, int maxY, int maxZ) {
+        Map<String, Integer> counts = new HashMap<>();
+        int y = minY + (maxY - minY) / 2;
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                RegistryEntry<Biome> entry = world.getBiome(new BlockPos(x, y, z));
+                String id = entry.getKey().map(key -> key.getValue().toString()).orElse("minecraft:unknown");
+                counts.merge(id, 1, Integer::sum);
+            }
+        }
+        return counts;
     }
 
     public byte[] snapshot(int minX, int minY, int minZ, int dx, int dy, int dz) {

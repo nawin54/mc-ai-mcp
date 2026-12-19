@@ -1,5 +1,6 @@
 package mcai.fabric;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.security.SecureRandom;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import mcai.common.BudgetedDrain;
@@ -24,7 +26,9 @@ import mcai.core.WatermarkStore;
 import mcai.core.ai.EffortMap;
 import mcai.core.ai.HttpLlm;
 import mcai.core.ai.PlanService;
+import mcai.core.control.DeepRead;
 import mcai.core.control.OpJournal;
+import mcai.core.control.Providers;
 import mcai.core.control.SessionRegistry;
 import mcai.core.control.ToolRouter;
 import mcai.core.mcp.McpHttpEndpoint;
@@ -48,6 +52,8 @@ public final class FabricMod implements ModInitializer {
     private volatile PluginConfig.Values config;
     private MinecraftServer server;
     private FabricWorldOps writer;
+    private Providers.Deep deepReader;
+    private Providers.MapRead mapReader;
     private OpExecutor executor;
     private ConnectorClient client;
     private McpHttpEndpoint embedded;
@@ -83,6 +89,8 @@ public final class FabricMod implements ModInitializer {
             LOG.error("cannot create config dir: {}", e.getClass().getSimpleName());
         }
         writer = new FabricWorldOps(mc.getOverworld());
+        deepReader = buildDeepReader();
+        mapReader = buildMapReader();
         executor = new OpExecutor(writer, new SnapshotRing(8), new TemplateStore(base.resolve("templates")));
         executor.setDeniedBlocks(config.deniedBlocks());
         registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
@@ -97,6 +105,9 @@ public final class FabricMod implements ModInitializer {
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        router.setDeepReader(deepReader);
+        router.setMapReader(mapReader);
+        router.setErrorProvider(executor::recentErrors);
         router.setRegistryProvider(this::registryIds);
         router.setActions(new FabricActions(() -> server), config.enableActions());
         router.setActionAudit(LOG::info);
@@ -207,6 +218,70 @@ public final class FabricMod implements ModInitializer {
         return out;
     }
 
+    private Providers.Deep buildDeepReader() {
+        DeepRead.Source src = writer::blockStateAt;
+        return new Providers.Deep() {
+            @Override
+            public ObjectNode scan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                   boolean palette, boolean height) {
+                return onServerThread(() -> DeepRead.scan(src, minX, minY, minZ, maxX, maxY, maxZ, palette, height));
+            }
+
+            @Override
+            public ObjectNode block(int x, int y, int z) {
+                return onServerThread(() -> DeepRead.blockJson(src, x, y, z));
+            }
+
+            @Override
+            public ObjectNode verify(JsonNode cells) {
+                return onServerThread(() -> DeepRead.verify(src, cells));
+            }
+        };
+    }
+
+    private Providers.MapRead buildMapReader() {
+        DeepRead.Source src = writer::blockStateAt;
+        return new Providers.MapRead() {
+            @Override
+            public ObjectNode findBlocks(int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                         List<String> ids) {
+                return onServerThread(() -> DeepRead.find(src, minX, minY, minZ, maxX, maxY, maxZ, ids));
+            }
+
+            @Override
+            public ObjectNode entities(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                return onServerThread(() -> {
+                    List<DeepRead.EntityRow> all = writer.entitiesInBox(minX, minY, minZ, maxX, maxY, maxZ);
+                    List<DeepRead.EntityRow> rows = all.size() > DeepRead.ENTITY_LIMIT
+                        ? all.subList(0, DeepRead.ENTITY_LIMIT) : all;
+                    return DeepRead.entitiesReply(rows, all.size());
+                });
+            }
+
+            @Override
+            public ObjectNode biome(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+                return onServerThread(() -> DeepRead.biomeReply(
+                    writer.biomeCounts(minX, minY, minZ, maxX, maxY, maxZ)));
+            }
+        };
+    }
+
+    private ObjectNode onServerThread(Callable<ObjectNode> work) {
+        CompletableFuture<ObjectNode> f = new CompletableFuture<>();
+        server.execute(() -> {
+            try {
+                f.complete(work.call());
+            } catch (Throwable t) {
+                f.completeExceptionally(t);
+            }
+        });
+        try {
+            return f.get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("deep read unavailable");
+        }
+    }
+
     private void pumpFrames() {
         int remaining = pump.pump(tickMsAvg, config.opsPerTick(), config.msPerTick(), (sid, op) -> {
             OpExecutor.Outcome outcome = executor.apply(op);
@@ -301,6 +376,8 @@ public final class FabricMod implements ModInitializer {
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
         client.setRegistryResponder(this::registryIds);
+        client.setDeepResponder(deepReader);
+        client.setMapResponder(mapReader);
         client.setActionsResponder(new FabricActions(() -> server), config.enableActions());
         client.setActionAudit(LOG::info);
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);

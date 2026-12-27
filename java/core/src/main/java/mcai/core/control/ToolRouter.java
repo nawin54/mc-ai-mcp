@@ -65,6 +65,7 @@ public final class ToolRouter {
     private volatile Providers.Errors errorProvider = sid -> List.of();
     private volatile Providers.Deep deepReader;
     private volatile Providers.MapRead mapReader;
+    private volatile Providers.Light lightReader;
     private volatile Providers.EntityClear entityClear;
     private volatile Providers.Actions actions;
     private volatile boolean actionsEnabled;
@@ -160,6 +161,11 @@ public final class ToolRouter {
     /** Wires box map reads; enables read_map/read_entities (find_blocks/get_entities/get_biome). */
     public void setMapReader(Providers.MapRead reader) {
         this.mapReader = reader;
+    }
+
+    /** Wires light scans; enables read_light (scan_light). */
+    public void setLightReader(Providers.Light reader) {
+        this.lightReader = reader;
     }
 
     public void setEntityClear(Providers.EntityClear clearer) {
@@ -304,6 +310,7 @@ public final class ToolRouter {
                 case "search_registry" -> searchRegistry(args);
                 case "build_guide" -> buildGuide(args);
                 case "scan_region" -> scanRegion(args);
+                case "scan_light" -> scanLight(args);
                 case "get_block" -> getBlock(args);
                 case "verify_plan" -> verifyPlan(args);
                 case "find_blocks" -> findBlocks(args);
@@ -373,6 +380,7 @@ public final class ToolRouter {
             caps.put("read_deep", deepReader != null);
             caps.put("read_map", mapReader != null);
             caps.put("read_entities", mapReader != null);
+            caps.put("read_light", lightReader != null);
             caps.put("actions", actionsEnabled && actions != null);
             caps.put("nbt_read", nbt != null);
             caps.put("nbt_write", nbt != null);
@@ -538,6 +546,27 @@ public final class ToolRouter {
             !detail.equals("height"), !detail.equals("palette"));
         out.put("detail", detail);
         return Result.ok(out);
+    }
+
+    private Result scanLight(JsonNode a) {
+        SessionRegistry.Session s = session(a);
+        if (s == null) return Result.err("session_inactive", "session is not active");
+        sessions.expireStale(clock.getAsLong());
+        Bounds b = boundsOf(a);
+        if (b == null) return Result.err("schema", "box must be {min:[x,y,z],max:[x,y,z]}");
+        if (!sessions.contains(s, b)) return Result.err("out_of_extent", "box outside session extent");
+        if (b.volume() > SCAN_MAX_CELLS) return Result.err("op_too_large", "scan_light box too large; split the region");
+        int threshold = 8;
+        JsonNode tn = a.path("threshold");
+        if (!tn.isMissingNode() && !tn.isNull()) {
+            if (!tn.isIntegralNumber() || tn.asInt() < 0 || tn.asInt() > 15) {
+                return Result.err("schema", "threshold must be an integer 0..15");
+            }
+            threshold = tn.asInt();
+        }
+        Providers.Light reader = lightReader;
+        if (reader == null) return Result.err("light_unsupported", "adapter does not support scan_light (read_light=false)");
+        return Result.ok(reader.scan(b.x(), b.y(), b.z(), b.maxX(), b.maxY(), b.maxZ(), threshold));
     }
 
     private Result getBlock(JsonNode a) {

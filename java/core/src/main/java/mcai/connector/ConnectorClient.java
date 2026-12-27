@@ -54,6 +54,7 @@ public final class ConnectorClient implements AutoCloseable {
     private volatile mcai.core.control.Providers.Registry registryResponder;
     private volatile mcai.core.control.Providers.Deep deepResponder;
     private volatile mcai.core.control.Providers.MapRead mapResponder;
+    private volatile mcai.core.control.Providers.Light lightResponder;
 
     public void setPlayersResponder(mcai.core.control.Providers.Players responder) {
         this.playersResponder = responder;
@@ -75,6 +76,11 @@ public final class ConnectorClient implements AutoCloseable {
     /** Wires box map reads; broker heartbeats then advertise read_map/read_entities. */
     public void setMapResponder(mcai.core.control.Providers.MapRead responder) {
         this.mapResponder = responder;
+    }
+
+    /** Wires light scans; broker heartbeats then advertise read_light. */
+    public void setLightResponder(mcai.core.control.Providers.Light responder) {
+        this.lightResponder = responder;
     }
 
     public void setControlHandler(ControlHandler handler) {
@@ -242,6 +248,7 @@ public final class ConnectorClient implements AutoCloseable {
         caps.put("read_deep", deepResponder != null);
         caps.put("read_map", mapResponder != null);
         caps.put("read_entities", mapResponder != null);
+        caps.put("read_light", lightResponder != null);
         caps.put("actions", actionsEnabled && actionsResponder != null);
         caps.put("nbt_read", nbtResponder != null);
         caps.put("nbt_write", nbtResponder != null);
@@ -473,6 +480,28 @@ public final class ConnectorClient implements AutoCloseable {
                     reply.set("biome", result.path("biome"));
                     reply.set("counts", result.path("counts"));
                     reply.put("sampled", result.path("sampled").asInt());
+                }
+                send(reply.toString());
+            } else if ("request_scan_light".equals(kind)) {
+                ObjectNode reply = MAPPER.createObjectNode();
+                reply.put("v", 1);
+                reply.put("kind", "scan_light_result");
+                reply.put("requestId", msg.path("requestId").asText());
+                mcai.core.control.Providers.Light responder = lightResponder;
+                JsonNode b = msg.path("box");
+                if (responder == null) {
+                    reply.put("error", "adapter does not support scan_light (read_light=false)");
+                    reply.put("code", "light_unsupported");
+                } else {
+                    try {
+                        reply.set("result", responder.scan(
+                            b.path("min").get(0).asInt(), b.path("min").get(1).asInt(), b.path("min").get(2).asInt(),
+                            b.path("max").get(0).asInt(), b.path("max").get(1).asInt(), b.path("max").get(2).asInt(),
+                            msg.path("threshold").asInt(8)));
+                    } catch (RuntimeException e) {
+                        reply.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                        reply.put("code", "light_failed");
+                    }
                 }
                 send(reply.toString());
             } else if ("request_get_nbt".equals(kind)) {

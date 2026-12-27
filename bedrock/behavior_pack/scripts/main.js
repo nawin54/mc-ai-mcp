@@ -151,6 +151,8 @@ function onMessage(text) {
     });
   } else if (msg.kind === "request_get_entities") {
     sendEntities(msg);
+  } else if (msg.kind === "request_scan_light") {
+    sendLightScan(msg);
   } else if (msg.kind === "request_action") {
     handleAction(msg);
   }
@@ -276,8 +278,61 @@ function sendEntities(msg) {
   send({ v: 1, kind: "get_entities_result", requestId: msg.requestId, entities, total, truncated: total > entities.length });
 }
 
-function readBlock(pos) {
+/** Bedrock total-only light scan (read_light=true): block/sky are null, effective=Block.getLightLevel(). */
+function sendLightScan(msg) {
+  const b = msg.box ?? {};
+  const min = b.min ?? [];
+  const max = b.max ?? [];
+  const reply = { v: 1, kind: "scan_light_result", requestId: msg.requestId };
   try {
+    if (min.length !== 3 || max.length !== 3) throw Object.assign(new Error("box must be {min:[x,y,z],max:[x,y,z]}"), { code: "schema" });
+    const cells = (max[0] - min[0] + 1) * (max[1] - min[1] + 1) * (max[2] - min[2] + 1);
+    if (cells <= 0) throw Object.assign(new Error("box must be {min:[x,y,z],max:[x,y,z]}"), { code: "schema" });
+    if (cells > 8192) throw Object.assign(new Error("Bedrock scan_light box limited to 8192 cells; split the region"), { code: "op_too_large" });
+    const threshold = Number.isInteger(msg.threshold) ? Math.max(0, Math.min(15, msg.threshold)) : 8;
+    const hist = Array(16).fill(0);
+    const dark = [];
+    let darkTotal = 0;
+    let sum = 0;
+    let minL = 15;
+    let maxL = 0;
+    const d = dim();
+    for (let x = min[0]; x <= max[0]; x++) {
+      for (let y = min[1]; y <= max[1]; y++) {
+        for (let z = min[2]; z <= max[2]; z++) {
+          const blk = d.getBlock({ x, y, z });
+          if (!blk) throw new Error("chunk_not_loaded");
+          const raw = typeof blk.getLightLevel === "function" ? Number(blk.getLightLevel()) : 0;
+          const e = Math.max(0, Math.min(15, Number.isFinite(raw) ? raw : 0));
+          hist[e]++;
+          sum += e;
+          if (e < minL) minL = e;
+          if (e > maxL) maxL = e;
+          if (e < threshold) {
+            darkTotal++;
+            if (dark.length < 256) dark.push({ pos: [x, y, z], effective: e, block: null, sky: null });
+          }
+        }
+      }
+    }
+    reply.result = {
+      cells,
+      threshold,
+      effective: { min: minL, max: maxL, avg: Math.round((sum / cells) * 100) / 100, histogram: hist },
+      block: null,
+      sky: null,
+      dark,
+      dark_total: darkTotal,
+      truncated: darkTotal > dark.length,
+    };
+  } catch (e) {
+    reply.error = String(e?.message ?? e);
+    reply.code = e?.code ?? "light_failed";
+  }
+  send(reply);
+}
+
+function readBlock(pos) {  try {
     const b = dim().getBlock({ x: pos[0], y: pos[1], z: pos[2] });
     if (!b || b.typeId === "minecraft:air") return null;
     const info = { id: b.typeId };
@@ -591,7 +646,7 @@ function heartbeat() {
     v: 1, kind: "heartbeat",
     watermarks,
     mspt: tickMs, tps: Math.min(20, Math.round(1000 / Math.max(tickMs, 1))),
-    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false, read_map: false, read_entities: true, actions: ENABLE_ACTIONS },
+    capabilities: { topdown_png: false, native_templates: true, entity_decor: false, block_states: true, registry_search: false, read_deep: false, read_map: false, read_entities: true, read_light: true, actions: ENABLE_ACTIONS },
   });
 }
 

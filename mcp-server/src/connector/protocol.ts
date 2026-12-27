@@ -16,6 +16,8 @@ export type AdapterCapabilities = {
   read_map?: boolean;
   /** get_entities world entity listing supported by this adapter. */
   read_entities?: boolean;
+  /** scan_light block/sky/effective light scan supported by this adapter. */
+  read_light?: boolean;
   /** Opt-in live actions (teleport/give/message/time/weather/sound) enabled on this adapter. */
   actions?: boolean;
   /** NBT read (get_nbt) supported by this adapter. */
@@ -84,6 +86,24 @@ export type GetBiomeResultMsg = {
   v: 1; kind: "get_biome_result"; requestId: string;
   biome?: string | null; counts?: BiomeCount[]; sampled?: number; error?: string;
 };
+export type LightChannelSummary = { min: number; max: number; avg: number; histogram: number[] };
+export type LightDarkCell = {
+  pos: [number, number, number]; effective: number; block: number | null; sky: number | null;
+};
+export type ScanLightResult = {
+  cells: number;
+  threshold: number;
+  effective: LightChannelSummary;
+  block: LightChannelSummary | null;
+  sky: LightChannelSummary | null;
+  dark: LightDarkCell[];
+  dark_total: number;
+  truncated: boolean;
+};
+export type ScanLightResultMsg = {
+  v: 1; kind: "scan_light_result"; requestId: string;
+  result?: ScanLightResult; error?: string; code?: string;
+};
 
 /** Typed action request (args are pre-validated by the MCP layer; adapters re-validate). */
 export type ActionRequest = { tool: string; args: Record<string, unknown> };
@@ -108,7 +128,7 @@ export type NbtWriteResultMsg = {
 
 export type InMsg = RegisterMsg | HeartbeatMsg | AckMsg | HeightmapResultMsg | PlayersResultMsg | WorldResultMsg | RegistryResultMsg
   | ScanRegionResultMsg | GetBlockResultMsg | VerifyPlanResultMsg
-  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg | ActionResultMsg
+  | FindBlocksResultMsg | GetEntitiesResultMsg | GetBiomeResultMsg | ScanLightResultMsg | ActionResultMsg
   | NbtReadResultMsg | NbtWriteResultMsg;
 
 export type OutMsg =
@@ -124,6 +144,7 @@ export type OutMsg =
   | { v: 1; kind: "request_find_blocks"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] }; blocks: string[] }
   | { v: 1; kind: "request_get_entities"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
   | { v: 1; kind: "request_get_biome"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] } }
+  | { v: 1; kind: "request_scan_light"; sessionId: string; requestId: string; box: { min: [number, number, number]; max: [number, number, number] }; threshold: number }
   | { v: 1; kind: "request_get_nbt"; sessionId: string; requestId: string; target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number]; path?: string }
   | { v: 1; kind: "request_set_nbt"; sessionId: string; requestId: string; target: "entity" | "block_entity"; uuid?: string; pos?: [number, number, number]; nbt: string; merge: boolean }
   | { v: 1; kind: "request_action"; requestId: string; action: ActionRequest };

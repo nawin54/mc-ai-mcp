@@ -45,7 +45,7 @@ import org.slf4j.LoggerFactory;
 
 /** Data-plane mod. Runs embedded MCP mode and/or broker mode; direct-AI is opt-in. */
 public final class FabricMod implements ModInitializer {
-    public static final String VERSION = "0.17.0";
+    public static final String VERSION = "0.18.0";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Logger LOG = LoggerFactory.getLogger("mc-ai-mcp");
 
@@ -54,6 +54,7 @@ public final class FabricMod implements ModInitializer {
     private FabricWorldOps writer;
     private Providers.Deep deepReader;
     private Providers.MapRead mapReader;
+    private Providers.Light lightReader;
     private OpExecutor executor;
     private ConnectorClient client;
     private McpHttpEndpoint embedded;
@@ -91,6 +92,7 @@ public final class FabricMod implements ModInitializer {
         writer = new FabricWorldOps(mc.getOverworld());
         deepReader = buildDeepReader();
         mapReader = buildMapReader();
+        lightReader = buildLightReader();
         executor = new OpExecutor(writer, new SnapshotRing(8), new TemplateStore(base.resolve("templates")));
         executor.setDeniedBlocks(config.deniedBlocks());
         registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
@@ -107,6 +109,7 @@ public final class FabricMod implements ModInitializer {
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
         router.setDeepReader(deepReader);
         router.setMapReader(mapReader);
+        router.setLightReader(lightReader);
         router.setErrorProvider(executor::recentErrors);
         router.setRegistryProvider(this::registryIds);
         router.setActions(new FabricActions(() -> server), config.enableActions());
@@ -266,6 +269,11 @@ public final class FabricMod implements ModInitializer {
         };
     }
 
+    private Providers.Light buildLightReader() {
+        return (minX, minY, minZ, maxX, maxY, maxZ, threshold) ->
+            onServerThread(() -> writer.lightScan(minX, minY, minZ, maxX, maxY, maxZ, threshold));
+    }
+
     private ObjectNode onServerThread(Callable<ObjectNode> work) {
         CompletableFuture<ObjectNode> f = new CompletableFuture<>();
         server.execute(() -> {
@@ -378,6 +386,7 @@ public final class FabricMod implements ModInitializer {
         client.setRegistryResponder(this::registryIds);
         client.setDeepResponder(deepReader);
         client.setMapResponder(mapReader);
+        client.setLightResponder(lightReader);
         client.setActionsResponder(new FabricActions(() -> server), config.enableActions());
         client.setActionAudit(LOG::info);
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);

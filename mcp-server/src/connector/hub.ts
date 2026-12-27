@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebSocketServer, WebSocket } from "ws";
 import type { OpQueue } from "../queue/opQueue.js";
-import type { AckMsg, ActionRequest, ActionResponse, ActionResultMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, NbtReadResultMsg, NbtTargetInput, NbtWriteResultMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
+import type { AckMsg, ActionRequest, ActionResponse, ActionResultMsg, AdapterCapabilities, BiomeCount, BlockInfo, EntityInfo, ExpectedCell, FindBlocksResultMsg, FindPosition, GetBiomeResultMsg, GetBlockResultMsg, GetEntitiesResultMsg, HeartbeatMsg, HeightmapResultMsg, InMsg, NbtReadResultMsg, NbtTargetInput, NbtWriteResultMsg, OutMsg, PlanMismatch, PlayerInfo, PlayersResultMsg, RegisterMsg, RegistryPage, RegistryRequest, RegistryResultMsg, ScanLightResult, ScanLightResultMsg, ScanRegionResultMsg, ScanResult, VerifyPlanResultMsg, WorldResultMsg, WorldState } from "./protocol.js";
 
 export type AdapterMetrics = {
   adapterId: string;
@@ -23,6 +23,7 @@ export type VerifyOutcome = {
 export type FindOutcome = { positions: FindPosition[]; total: number; truncated: boolean };
 export type EntitiesOutcome = { entities: EntityInfo[]; total: number; truncated: boolean };
 export type BiomeOutcome = { biome: string | null; counts: BiomeCount[]; sampled: number };
+export type ScanLightOutcome = ScanLightResult;
 export type NbtReadOutcome = { nbt: string; format?: string; bytes?: number; hash?: string; target?: string; path?: string };
 export type NbtWriteOutcome = { target?: string; merge?: boolean; bytes?: number; hash?: string };
 
@@ -51,6 +52,7 @@ export class AdapterHub {
   private pendingFinds = new Map<string, { resolve: (r: FindOutcome) => void; reject: (e: Error) => void }>();
   private pendingEntities = new Map<string, { resolve: (r: EntitiesOutcome) => void; reject: (e: Error) => void }>();
   private pendingBiomes = new Map<string, { resolve: (r: BiomeOutcome) => void; reject: (e: Error) => void }>();
+  private pendingLights = new Map<string, { resolve: (r: ScanLightOutcome) => void; reject: (e: Error) => void }>();
   private pendingActions = new Map<string, { resolve: (r: ActionResponse) => void; reject: (e: Error) => void }>();
   private pendingNbtReads = new Map<string, { resolve: (r: NbtReadOutcome) => void; reject: (e: Error) => void }>();
   private pendingNbtWrites = new Map<string, { resolve: (r: NbtWriteOutcome) => void; reject: (e: Error) => void }>();
@@ -240,6 +242,18 @@ export class AdapterHub {
           sampled: typeof res.sampled === "number" ? res.sampled : counts.reduce((n, c) => n + c.count, 0),
         });
       }
+    }
+    if (msg.kind === "scan_light_result") {
+      const res = msg as ScanLightResultMsg;
+      const pending = this.pendingLights.get(res.requestId);
+      if (!pending) return;
+      this.pendingLights.delete(res.requestId);
+      if (res.error) {
+        pending.reject(Object.assign(new Error(res.error), { code: res.code ?? "light_unsupported" }));
+        return;
+      }
+      pending.resolve(res.result as ScanLightOutcome);
+      return;
     }
     if (msg.kind === "action_result") {
       const res = msg as ActionResultMsg;
@@ -474,6 +488,24 @@ export class AdapterHub {
         reject: (e) => { clearTimeout(timer); reject(e); },
       });
       this.send(st, { v: 1, kind: "request_get_biome", sessionId, requestId, box });
+    });
+  }
+
+  requestScanLight(adapterId: string, sessionId: string, box: { min: [number, number, number]; max: [number, number, number] },
+                   threshold: number, timeoutMs = 10000): Promise<ScanLightOutcome> {
+    const st = this.adapters.get(adapterId);
+    if (!st || !st.online) return Promise.reject(new Error("adapter offline: " + adapterId));
+    const requestId = randomUUID();
+    return new Promise<ScanLightOutcome>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingLights.delete(requestId);
+        reject(Object.assign(new Error("scan_light request timed out"), { code: "timeout" }));
+      }, timeoutMs);
+      this.pendingLights.set(requestId, {
+        resolve: (r) => { clearTimeout(timer); resolve(r); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.send(st, { v: 1, kind: "request_scan_light", sessionId, requestId, box, threshold });
     });
   }
 

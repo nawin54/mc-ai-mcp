@@ -3,20 +3,23 @@
 **English** · [Read this in Thai](README.th.md)
 
 MCP-first world-building for Minecraft servers. AI agents (Claude, Codex, Cursor,
-Qoder, any MCP host) call **50 guarded MCP tools** to place large structures on a
+Qoder, any MCP host) call **51 guarded MCP tools** to place large structures on a
 Paper-family, Fabric, or NeoForge server.
 
-Current release: **v0.17.0** — one Paper-family plugin jar plus legacy Paper
+Current release: **v0.18.0** — one Paper-family plugin jar plus legacy Paper
 1.16.5/1.18.2/1.20.1, exact-version Fabric and NeoForge jars (legacy islands +
 every 1.21.x patch), shared 26.X jars, the Bedrock (BDS) behavior pack with a
 one-click bridge, and `mcstructure-cli` for Bedrock client worlds/Realms
-(offline structure delivery). v0.17.0 adds `clear_entities` (remove item drops,
-XP orbs and other non-player entities by type in the session extent or a box;
-named entities preserved by default; Paper embedded is the reference) and
-bundles the v0.16.1 fixes (undo restores block states, wall/fence/pane/bars
-neighbor updates, `get_nbt` primitive path tags such as `CustomName`,
-`get_heightmap`/`capture_view` region crop) — **50 tools**, see
-[docs/adapters/clear-entities.md](docs/adapters/clear-entities.md). Everything
+(offline structure delivery). v0.18.0 adds **`scan_light`** (block/sky/effective
+light 0-15, min/max/avg + histogram, dark cells below threshold, default 8;
+Paper/Fabric/NeoForge block+sky, Bedrock total-only, unsupported adapters return
+`light_unsupported`) and fixes NBT errors on Paper so invalid SNBT returns
+`nbt_parse` instead of `deep read unavailable` — **51 tools**, see
+[docs/adapters/light.md](docs/adapters/light.md). Everything from v0.17.0 stays:
+`clear_entities` (remove item drops, XP orbs and other non-player entities by
+type in the session extent or a box; named entities preserved by default; Paper
+embedded is the reference), see [docs/adapters/clear-entities.md](docs/adapters/clear-entities.md).
+Everything
 from v0.16.0 stays: three WorldEdit-style region transforms
 (`copy_region`/`paste_clipboard`/`move_region` with rotation, mirror and
 block-state mapping) plus two debug-stick tools (`edit_block_states` partial
@@ -40,14 +43,14 @@ disable) with a per-call audit line, a configurable **block deny-list**
 (bedrock/barrier/command_block by default, enforced in the router, the executor
 and the Bedrock pack), and a direct-AI **plan preview with Accept/Cancel**
 approval (60 s auto-cancel). Every release file carries `v` before the version
-(`mc-ai-mcp-<loader>-<mc>-v0.17.0.jar`).
+(`mc-ai-mcp-<loader>-<mc>-v0.18.0.jar`).
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## Quick start (plugin, embedded mode)
 
-1. Drop `mc-ai-mcp-paper-v0.17.0.jar` from
+1. Drop `mc-ai-mcp-paper-v0.18.0.jar` from
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) into `plugins/`.
 2. Start once with embedded mode on:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -93,12 +96,12 @@ The block deny-list and the NBT deny floor apply in every mode. Env
 The MCP server and tool set are the same; only the adapter jar changes.
 
 1. Pick the jar for your exact game version into `mods/`.
-   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.17.0.jar` for every MC 1.21.x
+   Fabric: `mc-ai-mcp-fabric-<your-mc-version>-v0.18.0.jar` for every MC 1.21.x
    patch (1.21.1 through 1.21.11; each needs Fabric API), or
-   `mc-ai-mcp-fabric-26.X-v0.17.0.jar` for MC 26.1–26.3 (loader-only).
-   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.17.0.jar` for MC 1.21.1,
+   `mc-ai-mcp-fabric-26.X-v0.18.0.jar` for MC 26.1–26.3 (loader-only).
+   NeoForge: `mc-ai-mcp-neoforge-<your-mc-version>-v0.18.0.jar` for MC 1.21.1,
    1.21.3, 1.21.4, 1.21.5, 1.21.8, 1.21.10, or 1.21.11 (NeoForge never shipped
-   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.17.0.jar` for
+   for 1.21.2/1.21.6/1.21.7/1.21.9), or `mc-ai-mcp-neoforge-26.X-v0.18.0.jar` for
    MC 26.1–26.3. Only the 26.X files are series jars (marked by `v`); everything
    else is an exact-version build.
 2. Start once to generate `config/mc-ai-mcp/config.properties`, set
@@ -171,13 +174,13 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 `docker compose up` works too. Agents connect to `http://<broker>:8876/mcp`. In
 this mode the AI key never touches a game server.
 
-## MCP tools (50)
+## MCP tools (51)
 
 | Group | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | Plans & approval | `submit_plan` (summary + up to 64 batches x 256 ops, 16 typed actions, 16 NBT writes; `askeverytime` -> requester ACCEPT/CANCEL in chat, TTL 120 s; `autoapprove` executes immediately), `plan_status` (pending/approved/denied/expired/executed/failed + counters + first error; never echoes payloads) — direct mutating calls outside `fullaccess` return `needs_plan` |
-| World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity/item/dimension id catalog, paged, no session needed), `scan_region` (top-12 palette, min/max height, water/lava flags — text, no screenshot), `get_block` (one id + state properties), `find_blocks` (every position of 1-16 ids in a box, ≤256 positions + total/truncated), `get_entities` (non-player entities in a box: type/uuid/pos, ≤256), `get_biome` (dominant biome + top-3 counts, per-column sampling), `verify_plan` (PASS/FAIL vs expected ops/cells, ≤10 mismatches, ≤2KB) |
+| World awareness | `get_players` (online players + positions), `get_world_state` (time, weather), `search_registry` (block/entity/item/dimension id catalog, paged, no session needed), `scan_region` (top-12 palette, min/max height, water/lava flags — text, no screenshot), `scan_light` (v0.18: block/sky/effective light 0-15, min/max/avg + 16-bin histogram per channel, dark cells below threshold default 8 capped 256 + `dark_total`/`truncated`; Java effective=max(block,sky), Bedrock total-only, `light_unsupported` when `read_light=false`), `get_block` (one id + state properties), `find_blocks` (every position of 1-16 ids in a box, ≤256 positions + total/truncated), `get_entities` (non-player entities in a box: type/uuid/pos, ≤256), `get_biome` (dominant biome + top-3 counts, per-column sampling), `verify_plan` (PASS/FAIL vs expected ops/cells, ≤10 mismatches, ≤2KB) |
 | NBT (Paper-first) | `get_nbt` (one entity by uuid/pos or a block entity by pos -> SNBT <=32KB, depth <=32, optional subtree path), `set_nbt` (merge/replace; deny-list + always-denied keys enforced in every mode; plan writes limited to an allowlist; audited by target/size/hash only) |
 | Builder guide | `build_guide` (read-only aesthetics checklist: composition, palette, lighting, proportions, detailing, the canonical build loop; no session, no LLM) |
 | Building | `apply_ops` (batch 1-256 ops/call, per-op journal + undo, stop-at-first-error), `fill_box`, `clone_region`, `copy_region` (session clipboard, <=262,144 blocks, block states), `paste_clipboard` (rotation 0/90/180/270, mirror x/z, `replace_air_only`, state mapping with `state_unsupported` rejects, one undo snapshot), `move_region` (cut/move as copy+paste+guarded clear, undo restores both), `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (quota 512), `replace_blocks` (mask replace), `wall_run` (wall + window/door openings), `floor_slab` (thin floor), `plan_layout` (server-side multi-floor hotel planner: dry-run ops + `summary`, `apply:true` enqueues via apply_ops, advisory size limits - beyond the recommended envelope needs `confirm:true` and hard ceilings answer `too_large`, fit-check with numeric suggestions) |

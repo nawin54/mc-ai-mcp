@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TOOLS, getTool } from "./schemas.js";
 
 describe("tool contracts", () => {
-  it("exposes exactly 50 tools", () => { expect(TOOLS).toHaveLength(50); });
+  it("exposes exactly 51 tools", () => { expect(TOOLS).toHaveLength(51); });
   it("block-state tools validate patches and the registry query", () => {
     const sid = "00000000-0000-4000-8000-000000000000";
     const edit = getTool("edit_block_states");
@@ -58,6 +58,12 @@ describe("tool contracts", () => {
     expect(biome.mutating).toBe(false);
     expect((biome.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] } }).success).toBe(true);
     expect((biome.input as any).safeParse({ session_id: sid }).success).toBe(false);
+    const light = getTool("scan_light");
+    expect(light.mutating).toBe(false);
+    expect((light.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] } }).success).toBe(true);
+    expect((light.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] }, threshold: 15 }).success).toBe(true);
+    expect((light.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] }, threshold: 16 }).success).toBe(false);
+    expect((light.input as any).safeParse({ session_id: sid, box: { min: [0,0,0], max: [7,3,7] }, threshold: 1.5 }).success).toBe(false);
   });
   it("apply_ops batches only world ops", async () => {
     const t = getTool("apply_ops");

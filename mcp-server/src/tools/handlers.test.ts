@@ -473,6 +473,39 @@ describe("handlers", () => {
       .rejects.toMatchObject({ code: "adapter_unsupported" });
   });
 
+  it("scan_light forwards box/threshold, defaults threshold 8, and gates read_light", async () => {
+    const { ctx } = setup();
+    const calls: any[] = [];
+    const summary = { min: 0, max: 15, avg: 7.5, histogram: Array(16).fill(0) };
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "paper-1", online: true, capabilities: { read_light: true } }),
+      requestScanLight: async (...args: any[]) => {
+        calls.push(args);
+        return { cells: 4, threshold: args[3], effective: summary, block: summary, sky: summary, dark: [], dark_total: 0, truncated: false };
+      },
+    };
+    const s = ctx.sessions.start({ name: "a", adapterId: "paper-1", origin: [0,64,0], rotation: 0, extent: { dx: 16, dy: 8, dz: 16 }, fineEdit: false, now: 0 });
+    const box = { min: [0,64,0], max: [1,65,1] };
+    const r: any = await handleTool("scan_light", { session_id: s.id, box, threshold: 5 }, ctx);
+    expect(calls[0][2]).toEqual(box);
+    expect(calls[0][3]).toBe(5);
+    expect(r.threshold).toBe(5);
+    const def: any = await handleTool("scan_light", { session_id: s.id, box }, ctx);
+    expect(calls[1][3]).toBe(8);
+    expect(def.cells).toBe(4);
+    await expect(handleTool("scan_light", { session_id: s.id, box, threshold: 16 }, ctx))
+      .rejects.toMatchObject({ code: "schema" });
+    await expect(handleTool("scan_light", { session_id: s.id, box: { min: [99,64,0], max: [100,65,1] } }, ctx))
+      .rejects.toMatchObject({ code: "out_of_extent" });
+    (ctx as any).hub = {
+      metrics: () => ({ adapterId: "bedrock-1", online: true, capabilities: { read_light: false } }),
+      requestScanLight: async () => ({}),
+    };
+    const sb = ctx.sessions.start({ name: "b", adapterId: "bedrock-1", origin: [32,64,0], rotation: 0, extent: { dx: 8, dy: 4, dz: 8 }, fineEdit: false, now: 0 });
+    await expect(handleTool("scan_light", { session_id: sb.id, box: { min: [32,64,0], max: [33,64,1] } }, ctx))
+      .rejects.toMatchObject({ code: "light_unsupported" });
+  });
+
   it("get_block wraps the adapter block and validates the position", async () => {
     const { ctx } = setup();
     (ctx as any).hub = {

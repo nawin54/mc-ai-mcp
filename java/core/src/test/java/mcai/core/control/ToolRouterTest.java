@@ -1041,6 +1041,36 @@ class ToolRouterTest {
     }
 
     @Test
+    void scanLightAggregatesAndEnforcesGuards() throws Exception {
+        Harness h = new Harness(2, 100_000);
+        String sid = h.start("light", 0);
+        JsonNode s = h.ok("session_start", "{\"name\":\"lightcaps\",\"origin\":[32,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertFalse(s.path("capabilities").path("read_light").asBoolean());
+        assertEquals("light_unsupported", h.err("scan_light", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[1,64,1]}}").code());
+        DeepRead.LightSource src = (x, y, z) -> new DeepRead.LightSample(x == 0 ? 2 : 12, x == 0 ? 1 : 4, 0);
+        h.router.setLightReader((minX, minY, minZ, maxX, maxY, maxZ, threshold) ->
+            DeepRead.light(src, minX, minY, minZ, maxX, maxY, maxZ, threshold));
+        JsonNode caps = h.ok("session_start", "{\"name\":\"lightcaps2\",\"origin\":[48,64,0],\"rotation\":0,"
+            + "\"extent\":{\"dx\":8,\"dy\":4,\"dz\":8}}");
+        assertTrue(caps.path("capabilities").path("read_light").asBoolean());
+        JsonNode out = h.ok("scan_light", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[1,64,0]},\"threshold\":8}");
+        assertEquals(2, out.path("cells").asInt());
+        assertEquals(8, out.path("threshold").asInt());
+        assertEquals(1, out.path("dark_total").asInt());
+        assertEquals(7.0, out.path("effective").path("avg").asDouble());
+        assertEquals("schema", h.err("scan_light", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[1,64,0]},\"threshold\":16}").code());
+        assertEquals("out_of_extent", h.err("scan_light", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[99,64,0]}}").code());
+        JsonNode def = h.ok("scan_light", "{\"session_id\":\"" + sid + "\","
+            + "\"box\":{\"min\":[0,64,0],\"max\":[1,64,0]}}");
+        assertEquals(8, def.path("threshold").asInt());
+    }
+
+    @Test
     void getBlockReturnsIdStatesAndAir() throws Exception {
         Harness h = new Harness(2, 100_000);
         h.wireDeep();

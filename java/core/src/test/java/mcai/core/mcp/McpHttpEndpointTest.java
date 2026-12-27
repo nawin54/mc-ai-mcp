@@ -72,7 +72,8 @@ class McpHttpEndpointTest {
 
         HttpResponse<String> list = post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", true);
         JsonNode tools = MAPPER.readTree(list.body()).path("result").path("tools");
-        assertEquals(50, tools.size());
+        assertEquals(51, tools.size());
+        boolean hasScanLight = false;
         boolean hasBulk = false;
         boolean hasApplyOps = false;
         boolean hasSugar = false;
@@ -87,6 +88,7 @@ class McpHttpEndpointTest {
         JsonNode planSchema = null;
         for (JsonNode t : tools) {
             if ("get_nbt".equals(t.path("name").asText())) hasGetNbt = true;
+            if ("scan_light".equals(t.path("name").asText()) && t.has("inputSchema")) hasScanLight = true;
             if ("set_nbt".equals(t.path("name").asText())) hasSetNbt = true;
             if ("fill_box".equals(t.path("name").asText()) && t.path("description").asText().contains("PRIMARY BULK")) {
                 hasBulk = true;
@@ -114,6 +116,7 @@ class McpHttpEndpointTest {
             }
         }
         assertTrue(hasBulk);
+        assertTrue(hasScanLight, "scan_light must be advertised");
         assertTrue(hasApplyOps);
         assertTrue(hasSugar);
         assertTrue(hasSlab);

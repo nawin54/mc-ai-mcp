@@ -30,6 +30,8 @@ export type AdapterHubLike = {
   requestRegistry?(adapterId: string, req: RegistryRequest, timeoutMs?: number): Promise<RegistryPage>;
   requestScanRegion?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
     detail: { palette: boolean; height: boolean }, timeoutMs?: number): Promise<any>;
+  requestScanLight?(adapterId: string, sessionId: string, box: { min: number[]; max: number[] },
+    threshold: number, timeoutMs?: number): Promise<any>;
   requestGetBlock?(adapterId: string, sessionId: string, pos: [number, number, number], timeoutMs?: number): Promise<any>;
   requestVerifyPlan?(adapterId: string, sessionId: string, cells: Array<{ pos: [number, number, number]; block: string }>,
     timeoutMs?: number): Promise<any>;
@@ -165,11 +167,17 @@ export function validateCall(tool: string, raw: unknown, ctx: Ctx): Result {
       if (n > ctx.config.bulkOpsPerCall) return { ok: false, error: "op too large; split the call", code: "op_too_large" };
     }
   }
-  if (tool === "scan_region") {
+  if (tool === "scan_region" || tool === "scan_light") {
     const b = v.box;
     if (!ctx.sessions.contains(s, b)) return { ok: false, error: "box outside session extent", code: "out_of_extent" };
     const n = (b.max[0]-b.min[0]+1) * (b.max[1]-b.min[1]+1) * (b.max[2]-b.min[2]+1);
-    if (n > 1_048_576) return { ok: false, error: "scan box too large; split the region", code: "op_too_large" };
+    if (n > 1_048_576) return { ok: false, error: `${tool} box too large; split the region`, code: "op_too_large" };
+    if (tool === "scan_light") {
+      if (v.threshold !== undefined && (!Number.isInteger(v.threshold) || v.threshold < 0 || v.threshold > 15)) {
+        return { ok: false, error: "threshold must be an integer 0..15", code: "schema" };
+      }
+      return { ok: true, value: { ...v, threshold: v.threshold ?? 8 } };
+    }
   }
   if (tool === "find_blocks" || tool === "get_biome") {
     const b = v.box;

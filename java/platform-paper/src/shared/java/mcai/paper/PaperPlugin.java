@@ -41,6 +41,7 @@ public final class PaperPlugin extends JavaPlugin {
     private ToolRouter router;
     private Providers.Deep deep;
     private Providers.MapRead mapReader;
+    private Providers.Light lightReader;
     private PaperNbt nbtBridge;
     private final FramePump pump = new FramePump();
     /** Paper-only API probed once; Spigot falls back to our own EWMA tick timer. */
@@ -70,6 +71,7 @@ public final class PaperPlugin extends JavaPlugin {
         executor.setDeniedBlocks(config.deniedBlocks());
         deep = buildDeepReader();
         mapReader = buildMapReader();
+        lightReader = buildLightReader();
         nbtBridge = new PaperNbt(writer.world(), config.deniedBlocks());
         getLogger().info("NBT read/write " + nbtBridge.status());
 
@@ -147,6 +149,7 @@ public final class PaperPlugin extends JavaPlugin {
         router.setRegistryProvider(this::registryIds);
         if (deep != null) router.setDeepReader(deep);
         if (mapReader != null) router.setMapReader(mapReader);
+        if (lightReader != null) router.setLightReader(lightReader);
         router.setEntityClear(buildEntityClear());
         if (nbtBridge != null && nbtBridge.available()) router.setNbt(nbtOnMainThread());
         if (writer.supportsBlockStates()) {
@@ -257,6 +260,7 @@ public final class PaperPlugin extends JavaPlugin {
         client.setRegistryResponder(this::registryIds);
         if (deep != null) client.setDeepResponder(deep);
         if (mapReader != null) client.setMapResponder(mapReader);
+        if (lightReader != null) client.setLightResponder(lightReader);
         if (nbtBridge != null && nbtBridge.available()) {
             client.setNbtResponder(nbtOnMainThread());
             client.setSessionLookup(registry::get);
@@ -297,6 +301,26 @@ public final class PaperPlugin extends JavaPlugin {
         };
     }
 
+    /** Light scans (scan_light) marshal to the main thread; Folia has no provider yet. */
+    private Providers.Light buildLightReader() {
+        if (FOLIA) return null;
+        org.bukkit.World world = getServer().getWorlds().get(0);
+        return (minX, minY, minZ, maxX, maxY, maxZ, threshold) -> onMainThread(() -> {
+            for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+                for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                    if (!world.isChunkLoaded(cx, cz)) world.getChunkAt(cx, cz);
+                }
+            }
+            DeepRead.LightSource src = (x, y, z) -> {
+                org.bukkit.block.Block b = world.getBlockAt(x, y, z);
+                int blockLight = b.getLightFromBlocks();
+                int skyLight = b.getLightFromSky();
+                return new DeepRead.LightSample(blockLight, skyLight, Math.max(blockLight, skyLight));
+            };
+            return DeepRead.light(src, minX, minY, minZ, maxX, maxY, maxZ, threshold);
+        });
+    }
+
     /**
      * Biome key via reflection: org.bukkit.block.Biome is a class in the 1.21.1
      * compile API but an interface on 1.21.3+ servers (class -> interface breaks
@@ -319,8 +343,18 @@ public final class PaperPlugin extends JavaPlugin {
             Future<ObjectNode> f = getServer().getScheduler().callSyncMethod(this, work);
             return f.get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
-            throw new IllegalStateException("deep read unavailable");
+            throw mainThreadFailure(e);
         }
+    }
+
+    /** Preserves adapter NbtError code/message across the scheduler's ExecutionException wrapper. */
+    static RuntimeException mainThreadFailure(Exception e) {
+        Throwable t = e;
+        while (t != null) {
+            if (t instanceof mcai.core.control.NbtOps.NbtError nbt) return nbt;
+            t = t.getCause();
+        }
+        return new IllegalStateException("deep read unavailable");
     }
 
     /** NBT read/write marshalled to the main thread (NMS handles are not thread-safe). */

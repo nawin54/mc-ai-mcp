@@ -58,6 +58,15 @@ public interface Providers {
     }
 
     /**
+     * Light scan backing scan_light (v0.18.0). Implementations marshal to the
+     * world thread and return {cells,threshold,effective,block,sky,dark,dark_total,truncated}.
+     * Java adapters compute block+sky; Bedrock may return total-only effective with null channels.
+     */
+    interface Light {
+        ObjectNode scan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int threshold);
+    }
+
+    /**
      * Box map reads backing find_blocks/get_entities/get_biome. Same threading
      * contract as {@link Deep}: implementations marshal to the world thread.
      */

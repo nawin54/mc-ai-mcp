@@ -10,6 +10,7 @@ import java.security.SecureRandom;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import mcai.common.BudgetedDrain;
@@ -24,27 +25,33 @@ import mcai.core.WatermarkStore;
 import mcai.core.ai.EffortMap;
 import mcai.core.ai.HttpLlm;
 import mcai.core.ai.PlanService;
+import mcai.core.control.DeepRead;
 import mcai.core.control.OpJournal;
+import mcai.core.control.Providers;
 import mcai.core.control.SessionRegistry;
 import mcai.core.control.ToolRouter;
 import mcai.core.mcp.McpHttpEndpoint;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.LightLayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Data-plane mod. Runs embedded MCP mode and/or broker mode; direct-AI is opt-in. */
 public final class Fabric26Mod implements ModInitializer {
-    public static final String VERSION = "0.17.0";
+    public static final String VERSION = "0.18.0";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Logger LOG = LoggerFactory.getLogger("mc-ai-mcp");
 
     private volatile PluginConfig.Values config;
     private MinecraftServer server;
     private Fabric26WorldOps writer;
+    private Providers.Light lightReader;
     private OpExecutor executor;
     private ConnectorClient client;
     private McpHttpEndpoint embedded;
@@ -86,6 +93,7 @@ public final class Fabric26Mod implements ModInitializer {
             LOG.error("cannot create config dir: {}", e.getClass().getSimpleName());
         }
         writer = new Fabric26WorldOps(mc.overworld());
+        lightReader = buildLightReader(mc);
         executor = new OpExecutor(writer, new SnapshotRing(8), new TemplateStore(base.resolve("templates")));
         registry = new SessionRegistry(256, 128, 256, config.lockTtlMinutes() * 60_000L);
         journal = new OpJournal();
@@ -97,6 +105,7 @@ public final class Fabric26Mod implements ModInitializer {
         router.setPlayerProvider(this::playersNow);
         router.setWorldProvider(this::worldNow);
         router.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates());
+        if (lightReader != null) router.setLightReader(lightReader);
         router.setRegistryProvider(this::registryIds);
         for (String builtin : TemplateStore.BUILTINS) router.registerBuiltinTemplate(builtin);
         new Fabric26Commands(this).register(mc.getCommands().getDispatcher());
@@ -217,6 +226,40 @@ public final class Fabric26Mod implements ModInitializer {
         }
     }
 
+    private Providers.Light buildLightReader(MinecraftServer mc) {
+        ServerLevel level = mc.overworld();
+        return (minX, minY, minZ, maxX, maxY, maxZ, threshold) -> onServerThread(() -> {
+            for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+                for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                    if (!level.hasChunk(cx, cz)) level.getChunk(cx, cz);
+                }
+            }
+            DeepRead.LightSource src = (x, y, z) -> {
+                BlockPos pos = new BlockPos(x, y, z);
+                int block = level.getBrightness(LightLayer.BLOCK, pos);
+                int sky = level.getBrightness(LightLayer.SKY, pos);
+                return new DeepRead.LightSample(block, sky, Math.max(block, sky));
+            };
+            return DeepRead.light(src, minX, minY, minZ, maxX, maxY, maxZ, threshold);
+        });
+    }
+
+    private ObjectNode onServerThread(Callable<ObjectNode> work) {
+        CompletableFuture<ObjectNode> f = new CompletableFuture<>();
+        server.execute(() -> {
+            try {
+                f.complete(work.call());
+            } catch (Throwable t) {
+                f.completeExceptionally(t);
+            }
+        });
+        try {
+            return f.get(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException("deep read unavailable");
+        }
+    }
+
     private List<String> heightmapNow(SessionRegistry.Session session) {
         var ext = session.extent();
         CompletableFuture<List<String>> f = new CompletableFuture<>();
@@ -282,6 +325,7 @@ public final class Fabric26Mod implements ModInitializer {
         client.setPlayersResponder(this::playersNow);
         client.setWorldResponder(this::worldNow);
         client.setRegistryResponder(this::registryIds);
+        if (lightReader != null) client.setLightResponder(lightReader);
         client.setCapabilities(writer.supportsEntityDecor(), writer.supportsBlockStates(), true);
         client.setControlHandler(this::applyControl);
         client.start();

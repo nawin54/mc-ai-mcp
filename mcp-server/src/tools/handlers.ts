@@ -95,7 +95,7 @@ export const BUILD_GUIDE: Record<(typeof BUILD_GUIDE_TOPICS)[number], string> = 
     "lighting - checks",
     "- Lanterns (torches early) every 6-8 blocks along paths, corridors and under eaves; spacing consistency beats fixture variety.",
     '- Hide the light: hanging lanterns under eaves ({hanging:"true"}), light blocks recessed behind stairs/slabs; confirm ids with search_registry (kind block, query light).',
-    "- Night readability: interiors and paths reach light level 8+; check get_world_state; one night capture_view only if the host supports vision.",
+    "- Night readability: interiors and paths reach light level 8+; check get_world_state; use scan_light on rooms/walkable boxes (threshold 8, watch dark cells) and one night capture_view only if the host supports vision.",
   ].join("\n"),
   proportions: [
     "proportions - checks",
@@ -241,6 +241,15 @@ function requireNbtCap(ctx: Ctx, adapterId: string, cap: "nbt_read" | "nbt_write
   const caps = Array.isArray(m) ? m[0]?.capabilities : m?.capabilities;
   if (!caps || caps[cap] !== true) {
     throw Object.assign(new Error(`adapter does not support ${tool} (requires NMS access)`), { code: "nbt_unsupported" });
+  }
+}
+
+/** Light capability check for scan_light (parity with ToolRouter light_unsupported). */
+function requireLightCap(ctx: Ctx, adapterId: string): void {
+  const m: any = ctx.hub?.metrics?.(adapterId);
+  const caps = Array.isArray(m) ? m[0]?.capabilities : m?.capabilities;
+  if (!caps || caps.read_light !== true) {
+    throw Object.assign(new Error("adapter does not support scan_light (read_light=false)"), { code: "light_unsupported" });
   }
 }
 
@@ -409,6 +418,7 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
       read_deep: !!m?.capabilities?.read_deep,
       read_map: !!m?.capabilities?.read_map,
       read_entities: !!m?.capabilities?.read_entities,
+      read_light: !!m?.capabilities?.read_light,
       actions: !!m?.capabilities?.actions,
       nbt_read: !!m?.capabilities?.nbt_read,
       nbt_write: !!m?.capabilities?.nbt_write,
@@ -488,6 +498,12 @@ export async function handleTool(name: string, raw: unknown, ctx: Ctx) {
     const scan = await ctx.hub.requestScanRegion(s.adapterId, s.id, r.value.box,
       { palette: detail !== "height", height: detail !== "palette" });
     return { detail, ...scan };
+  }
+  if (name === "scan_light") {
+    const s = ctx.sessions.get(r.value.session_id);
+    if (!ctx.hub?.requestScanLight) throw Object.assign(new Error("adapter hub not attached"), { code: "hub_unavailable" });
+    requireLightCap(ctx, s.adapterId);
+    return ctx.hub.requestScanLight(s.adapterId, s.id, r.value.box, r.value.threshold ?? 8);
   }
   if (name === "get_block") {
     const s = ctx.sessions.get(r.value.session_id);

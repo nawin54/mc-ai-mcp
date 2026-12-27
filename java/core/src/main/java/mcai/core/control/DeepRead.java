@@ -25,6 +25,8 @@ public final class DeepRead {
     public static final int FIND_LIMIT = 256;
     /** get_entities row cap per call. */
     public static final int ENTITY_LIMIT = 256;
+    /** scan_light dark-cell row cap per call. */
+    public static final int DARK_LIMIT = 256;
     /** get_biome reply carries the top-N biome counts. */
     public static final int BIOME_TOP = 3;
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -38,6 +40,106 @@ public final class DeepRead {
 
     /** One non-player entity row for get_entities replies. */
     public record EntityRow(String type, String uuid, int x, int y, int z) {}
+
+    /** One light sample; block/sky may be null for total-only platforms. */
+    public record LightSample(Integer block, Integer sky, int effective) {}
+
+    /** Raw light lookup for scan_light; implementations must run on the world thread. */
+    public interface LightSource {
+        LightSample at(int x, int y, int z);
+    }
+
+    private static final class LightChannel {
+        int count;
+        long sum;
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        final int[] histogram = new int[16];
+
+        void add(int value) {
+            int v = Math.max(0, Math.min(15, value));
+            count++;
+            sum += v;
+            if (v < min) min = v;
+            if (v > max) max = v;
+            histogram[v]++;
+        }
+
+        ObjectNode summary() {
+            ObjectNode out = MAPPER.createObjectNode();
+            if (count == 0) {
+                out.put("min", 0);
+                out.put("max", 0);
+                out.put("avg", 0.0);
+            } else {
+                out.put("min", min);
+                out.put("max", max);
+                out.put("avg", Math.round(sum * 100.0 / count) / 100.0);
+            }
+            ArrayNode hist = out.putArray("histogram");
+            for (int n : histogram) hist.add(n);
+            return out;
+        }
+    }
+
+    /** scan_light aggregation: 0..15 channels, dark cells below threshold (cap 256). */
+    public static ObjectNode light(LightSource src, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                   int threshold) {
+        LightChannel effective = new LightChannel();
+        LightChannel block = new LightChannel();
+        LightChannel sky = new LightChannel();
+        ArrayNode dark = MAPPER.createArrayNode();
+        long darkTotal = 0;
+        long cells = 0;
+        int th = Math.max(0, Math.min(15, threshold));
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    LightSample sample = src.at(x, y, z);
+                    if (sample == null) sample = new LightSample(null, null, 0);
+                    Integer b = sample.block();
+                    Integer s = sample.sky();
+                    int e = sample.effective();
+                    if (b == null && s == null) {
+                        e = Math.max(0, Math.min(15, e));
+                    } else {
+                        int bv = b == null ? 0 : Math.max(0, Math.min(15, b));
+                        int sv = s == null ? 0 : Math.max(0, Math.min(15, s));
+                        e = Math.max(bv, sv);
+                        if (b != null) block.add(bv);
+                        if (s != null) sky.add(sv);
+                    }
+                    effective.add(e);
+                    cells++;
+                    if (e < th) {
+                        darkTotal++;
+                        if (dark.size() < DARK_LIMIT) {
+                            ObjectNode row = dark.addObject();
+                            ArrayNode pos = row.putArray("pos");
+                            pos.add(x).add(y).add(z);
+                            row.put("effective", e);
+                            if (b == null) row.putNull("block");
+                            else row.put("block", Math.max(0, Math.min(15, b)));
+                            if (s == null) row.putNull("sky");
+                            else row.put("sky", Math.max(0, Math.min(15, s)));
+                        }
+                    }
+                }
+            }
+        }
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("cells", cells);
+        out.put("threshold", th);
+        out.set("effective", effective.summary());
+        if (block.count == 0) out.putNull("block");
+        else out.set("block", block.summary());
+        if (sky.count == 0) out.putNull("sky");
+        else out.set("sky", sky.summary());
+        out.set("dark", dark);
+        out.put("dark_total", darkTotal);
+        out.put("truncated", darkTotal > dark.size());
+        return out;
+    }
 
     public static ObjectNode scan(Source src, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                                   boolean palette, boolean height) {

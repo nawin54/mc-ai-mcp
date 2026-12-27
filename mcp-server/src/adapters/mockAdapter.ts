@@ -108,7 +108,7 @@ export class MockAdapter {
   private sendHeartbeat(): void {
     this.ws?.send(JSON.stringify({
       v: 1, kind: "heartbeat", watermarks: { ...this.watermarks }, mspt: 1.5, tps: 19.9,
-      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true, actions: true, nbt_read: true, nbt_write: true },
+      capabilities: this.opts.capabilities ?? { topdown_png: false, native_templates: true, entity_decor: true, block_states: true, registry_search: true, read_deep: true, read_map: true, read_entities: true, read_light: true, actions: true, nbt_read: true, nbt_write: true },
     }));
   }
 
@@ -193,6 +193,22 @@ export class MockAdapter {
     if (msg.kind === "request_get_biome") {
       const m: any = msg;
       this.ws?.send(JSON.stringify({ v: 1, kind: "get_biome_result", requestId: m.requestId, ...this.biomeCounts(m.box ?? {}) }));
+      return;
+    }
+    if (msg.kind === "request_scan_light") {
+      const m: any = msg;
+      const b = m.box ?? {};
+      const cells = Math.max(0, (Number(b.max?.[0]) - Number(b.min?.[0]) + 1)
+        * (Number(b.max?.[1]) - Number(b.min?.[1]) + 1)
+        * (Number(b.max?.[2]) - Number(b.min?.[2]) + 1)) || 0;
+      const histogram = Array(16).fill(0);
+      histogram[15] = cells;
+      const summary = { min: cells ? 15 : 0, max: cells ? 15 : 0, avg: cells ? 15 : 0, histogram };
+      this.ws?.send(JSON.stringify({
+        v: 1, kind: "scan_light_result", requestId: m.requestId,
+        result: { cells, threshold: m.threshold ?? 8, effective: summary, block: summary, sky: summary,
+          dark: [], dark_total: 0, truncated: false },
+      }));
       return;
     }
     if (msg.kind === "request_get_nbt") {

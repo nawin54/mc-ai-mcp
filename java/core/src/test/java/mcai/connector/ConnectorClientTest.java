@@ -399,6 +399,46 @@ class ConnectorClientTest {
     }
 
     @Test
+    void lightRequestIsAnsweredFromTheLightResponder() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        server = new MockWebServer();
+        server.enqueue(new MockResponse().withWebSocketUpgrade(new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket webSocket, Response response) {
+                webSocket.send("{\"v\":1,\"kind\":\"request_scan_light\",\"sessionId\":\"s1\",\"requestId\":\"l1\","
+                    + "\"box\":{\"min\":[0,0,0],\"max\":[1,0,0]},\"threshold\":8}");
+            }
+
+            @Override
+            public void onMessage(WebSocket webSocket, String text) {
+                frames.add(text);
+            }
+        }));
+        server.start();
+        client = new ConnectorClient(wsUri(server), "paper-1", "tok-1",
+            (sid, ops) -> { }, () -> Map.of(), () -> 0.0, () -> 20.0, 60_000, 100, 1_000);
+        client.setLightResponder((minX, minY, minZ, maxX, maxY, maxZ, threshold) ->
+            DeepRead.light((x, y, z) -> new DeepRead.LightSample(x == 0 ? 2 : 12, 1, 0),
+                minX, minY, minZ, maxX, maxY, maxZ, threshold));
+        client.start();
+
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode reply = null;
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (reply == null && System.currentTimeMillis() < deadline) {
+            String frame = frames.poll(500, TimeUnit.MILLISECONDS);
+            if (frame == null) continue;
+            JsonNode node = mapper.readTree(frame);
+            if ("scan_light_result".equals(node.path("kind").asText())) reply = node;
+        }
+        assertTrue(reply != null, "expected scan_light reply");
+        assertEquals("l1", reply.path("requestId").asText());
+        assertEquals(2, reply.path("result").path("cells").asInt());
+        assertEquals(1, reply.path("result").path("dark_total").asInt());
+        assertEquals(7.0, reply.path("result").path("effective").path("avg").asDouble());
+    }
+
+    @Test
     void actionRequestsAreGatedEnabledAndAudited() throws Exception {
         BlockingQueue<String> frames = new LinkedBlockingQueue<>();
         BlockingQueue<WebSocket> socketRef = new LinkedBlockingQueue<>();

@@ -3,14 +3,14 @@
 **ภาษาไทย** · [Read this in English](README.md)
 
 สะพานสร้างโลก Minecraft แบบ MCP-first ให้ AI agent (Claude, Codex, Cursor, Qoder
-หรือ MCP host ใด ๆ) เรียก **50 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
+หรือ MCP host ใด ๆ) เรียก **51 MCP tools ที่มี guardrail** เพื่อวางสิ่งก่อสร้างใหญ่
 บนเซิร์ฟเวอร์ Paper family, Fabric หรือ NeoForge
 
-รุ่นที่เผยแพร่ล่าสุด: **v0.17.0** — plugin jar หลักของตระกูล Paper + legacy
+รุ่นที่เผยแพร่ล่าสุด: **v0.18.0** — plugin jar หลักของตระกูล Paper + legacy
 1.16.5/1.18.2/1.20.1, jar แยกตามเวอร์ชันของ Fabric/NeoForge (legacy islands +
 ทุก patch 1.21.x), jar series 26.X, Bedrock (BDS) pack พร้อม one-click bridge
 และ `mcstructure-cli` สำหรับ Bedrock client world/Realms (ส่งโครงสร้างแบบ
-offline) — v0.17.0 เพิ่ม `clear_entities` (ลบ item drop, XP orb และ entity อื่นที่ไม่ใช่ผู้เล่นตาม type ใน session extent หรือ `box`; เก็บ entity ที่ตั้งชื่อไว้เป็นค่าเริ่มต้น; อ้างอิงคือ Paper embedded) และรวม fix v0.16.1 (undo คืน block states, wall/fence/pane/bars trigger neighbor update, `get_nbt` path รองรับ primitive tag เช่น `CustomName`, `get_heightmap`/`capture_view` crop ตาม region) — รวม **50 tools** ดู [docs/adapters/clear-entities.md](docs/adapters/clear-entities.md); ของเดิมจาก v0.16.0 ยังอยู่ครบ: region transform แบบ WorldEdit 3 ตัว (`copy_region`/`paste_clipboard`/`move_region` พร้อม rotation, mirror และ state mapping) และ debug-stick 2 ตัว (`edit_block_states` patch แบบ merge คง block id + `list_block_states` catalog ของ property/ค่า; อ้างอิงคือ Paper embedded) ดู [docs/region-transforms.md](docs/region-transforms.md) และ [docs/block-states.md](docs/block-states.md); ของเดิมจาก v0.15.0 ยังอยู่ครบ: **access modes**
+offline) — v0.18.0 เพิ่ม **`scan_light`** (block/sky/effective light 0-15, min/max/avg + histogram, จุดมืดต่ำกว่า threshold ค่าเริ่มต้น 8, dark สูงสุด 256 + `dark_total`/`truncated`; Paper/Fabric/NeoForge มี block+sky, Bedrock total-only, adapter ที่ไม่มี `read_light` ตอบ `light_unsupported`) และแก้ NBT error ฝั่ง Paper ให้ SNBT ผิดตอบ `nbt_parse` แทน `deep read unavailable` — รวม **51 tools** ดู [docs/adapters/light.md](docs/adapters/light.md); ของเดิมจาก v0.17.0 ยังอยู่ครบ: `clear_entities` (ลบ item drop, XP orb และ entity อื่นที่ไม่ใช่ผู้เล่นตาม type ใน session extent หรือ `box`; เก็บ entity ที่ตั้งชื่อไว้เป็นค่าเริ่มต้น; อ้างอิงคือ Paper embedded) ดู [docs/adapters/clear-entities.md](docs/adapters/clear-entities.md); ของเดิมจาก v0.16.0 ยังอยู่ครบ: region transform แบบ WorldEdit 3 ตัว (`copy_region`/`paste_clipboard`/`move_region` พร้อม rotation, mirror และ state mapping) และ debug-stick 2 ตัว (`edit_block_states` patch แบบ merge คง block id + `list_block_states` catalog ของ property/ค่า; อ้างอิงคือ Paper embedded) ดู [docs/region-transforms.md](docs/region-transforms.md) และ [docs/block-states.md](docs/block-states.md); ของเดิมจาก v0.15.0 ยังอยู่ครบ: **access modes**
 (`/aibuild access askeverytime|autoapprove|fullaccess`; ค่าเริ่มต้นคือ
 `askeverytime` ทำให้ tool ที่แก้โลกต้องมีแผนที่อนุมัติแล้ว), **plan approval
 ในเกม** (`submit_plan`/`plan_status`, ผู้ขอเห็นปุ่ม ACCEPT/CANCEL ในแชต,
@@ -25,14 +25,14 @@ deep read (`find_blocks`/`get_entities`/`get_biome`), `build_guide` เช็ก
 พร้อม audit ต่อ call, **deny-list บล็อก** ที่ตั้งค่าได้ (ค่าเริ่มต้น
 bedrock/barrier/command_block บังคับที่ router, executor และ pack ของ Bedrock)
 และ **plan preview + Accept/Cancel** สำหรับ direct-AI (auto-cancel 60 วินาที) —
-ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.17.0.jar`)
+ไฟล์ทุกตัวใส่ `v` หน้า version (`mc-ai-mcp-<loader>-<mc>-v0.18.0.jar`)
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/nawin54/mc-ai-mcp)](https://github.com/nawin54/mc-ai-mcp/releases)
 
 ## เริ่มเร็ว (ปลั๊กอิน, โหมด embedded)
 
-1. เอา `mc-ai-mcp-paper-v0.17.0.jar` จาก
+1. เอา `mc-ai-mcp-paper-v0.18.0.jar` จาก
    [Releases](https://github.com/nawin54/mc-ai-mcp/releases) ใส่ `plugins/`
 2. เริ่มครั้งแรกโดยเปิด embedded:
    `MC_AI_EMBEDDED=true MC_AI_EMBEDDED_HOST=0.0.0.0 java -Xmx2G -jar paper.jar nogui`
@@ -76,9 +76,9 @@ deny-list บล็อกและ NBT deny floor บังคับทุก mo
 
 MCP server และชุด tool เหมือนกัน เปลี่ยนแค่นามสกุล jar ของ adapter
 
-1. เลือกไฟล์ตามรุ่นเกม: `mc-ai-mcp-fabric-1.21.1-v0.17.0.jar` (Loader 0.16+, ต้องมี
-   Fabric API) หรือ `mc-ai-mcp-fabric-26.X-v0.17.0.jar` (Loader 0.20+, ไม่ต้องใช้ Fabric
-   API); `mc-ai-mcp-neoforge-1.21.1-v0.17.0.jar` หรือ `mc-ai-mcp-neoforge-26.X-v0.17.0.jar`
+1. เลือกไฟล์ตามรุ่นเกม: `mc-ai-mcp-fabric-1.21.1-v0.18.0.jar` (Loader 0.16+, ต้องมี
+   Fabric API) หรือ `mc-ai-mcp-fabric-26.X-v0.18.0.jar` (Loader 0.20+, ไม่ต้องใช้ Fabric
+   API); `mc-ai-mcp-neoforge-1.21.1-v0.18.0.jar` หรือ `mc-ai-mcp-neoforge-26.X-v0.18.0.jar`
    ใส่ใน `mods/`
 2. เริ่มเซิร์ฟเวอร์หนึ่งครั้งเพื่อสร้าง `config/mc-ai-mcp/config.properties`
    ตั้ง `embedded-mcp=true` (เพิ่ม `embedded-host=0.0.0.0` หากแอป AI อยู่อีกเครื่อง)
@@ -149,13 +149,13 @@ MC_AI_CONNECTOR_URL=ws://<broker>:8876/adapter MC_AI_ADAPTER_TOKEN=<adapter-toke
 หรือ `docker compose up` — agent ต่อที่ `http://<broker>:8876/mcp`
 โหมดนี้กุญแจ AI ไม่แตะเซิร์ฟเวอร์เกมเลย
 
-## MCP tools (50 ตัว)
+## MCP tools (51 ตัว)
 
 | กลุ่ม | Tools |
 |---|---|
 | Session & QA | `session_start`, `session_end`, `get_status`, `get_heightmap` |
 | Plans & approval | `submit_plan` (summary + สูงสุด 64 ชุด x 256 ops, 16 actions, 16 NBT writes; `askeverytime` -> ผู้ขอเห็น ACCEPT/CANCEL ในแชต TTL 120 วินาที; `autoapprove` รันทันที), `plan_status` (pending/approved/denied/expired/executed/failed + counters + first error; ไม่ echo payload) — direct call ที่แก้โลกนอก `fullaccess` ตอบ `needs_plan` |
-| รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ), `search_registry` (คลัง block/entity/item/dimension id แบบแบ่งหน้า ไม่ต้องมี session), `scan_region` (palette top-12, min/max height, water/lava — ข้อความ ไม่ใช้ภาพ), `get_block` (id + states ของบล็อกเดียว), `find_blocks` (ทุกพิกัดของ 1-16 id ในกล่อง, ตำแหน่ง ≤256 + total/truncated), `get_entities` (entity ที่ไม่ใช่ผู้เล่นในกล่อง: type/uuid/pos, ≤256), `get_biome` (biome เด่น + top-3 counts, สุ่มรายคอลัมน์), `verify_plan` (PASS/FAIL เทียบ ops/cells, mismatch ≤10, ตอบ ≤2KB) |
+| รับรู้โลก | `get_players` (ผู้เล่นออนไลน์ + พิกัด), `get_world_state` (เวลา, อากาศ), `search_registry` (คลัง block/entity/item/dimension id แบบแบ่งหน้า ไม่ต้องมี session), `scan_region` (palette top-12, min/max height, water/lava — ข้อความ ไม่ใช้ภาพ), `scan_light` (v0.18: block/sky/effective light 0-15, min/max/avg + histogram 16 ช่องต่อ channel, จุดมืดต่ำกว่า threshold ค่าเริ่มต้น 8 สูงสุด 256 + `dark_total`/`truncated`; Java effective=max(block,sky), Bedrock total-only, `light_unsupported` เมื่อ `read_light=false`), `get_block` (id + states ของบล็อกเดียว), `find_blocks` (ทุกพิกัดของ 1-16 id ในกล่อง, ตำแหน่ง ≤256 + total/truncated), `get_entities` (entity ที่ไม่ใช่ผู้เล่นในกล่อง: type/uuid/pos, ≤256), `get_biome` (biome เด่น + top-3 counts, สุ่มรายคอลัมน์), `verify_plan` (PASS/FAIL เทียบ ops/cells, mismatch ≤10, ตอบ ≤2KB) |
 | NBT (เน้น Paper) | `get_nbt` (entity ตาม uuid/pos หรือ block entity ตาม pos -> SNBT <=32KB, depth <=32, เลือก subtree path ได้), `set_nbt` (merge/replace; deny-list + always-denied keys บังคับทุก mode; NBT ในแผนจำกัดที่ allowlist; audit แค่ target/size/hash) |
 | คู่มือช่างก่อ | `build_guide` (เช็กลิสต์ความสวยงามแบบอ่านอย่างเดียว: composition, palette, lighting, proportions, detailing, build loop; ไม่ต้องมี session ไม่เรียก LLM) |
 | Building | `apply_ops` (รวม 1-256 ops ต่อ call, journal แยกต่อ op + undo, หยุดที่ op ผิดตัวแรก), `fill_box`, `clone_region`, `copy_region` (clipboard ต่อ session, <=262,144 บล็อก, เก็บ block states), `paste_clipboard` (rotation 0/90/180/270, mirror x/z, `replace_air_only`, state mapping พร้อม reject `state_unsupported`, undo 1 snapshot), `move_region` (cut/move = copy+paste+clear แบบ guarded, undo คืนทั้งสองฝั่ง), `paste_template`, `compose_zone`, `save_template`, `list_templates`, `clear_foundation`, `set_block` (โควตา 512), `replace_blocks` (แทนที่เฉพาะบล็อกที่ตรง), `wall_run` (กำแพง + ช่องหน้าต่าง/ประตู), `floor_slab` (พื้นบาง), `plan_layout` (planner โรงแรมหลายชั้นฝั่ง server: dry-run ops + `summary`, `apply:true` enqueue ผ่าน apply_ops, ขีดจำกัดแบบ advisory — เกินช่วงแนะนำต้อง `confirm:true`, เกินเพดานตอบ `too_large`, fit-check พร้อมคำแนะนำตัวเลข) |

@@ -1,6 +1,7 @@
 package mcai.fabric;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +34,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.EulerAngle;
+import net.minecraft.world.LightType;
 import net.minecraft.world.biome.Biome;
 
 /**
@@ -134,9 +136,23 @@ public final class FabricWorldOps implements WorldOps {
         return rows;
     }
 
+    public ObjectNode lightScan(int minX, int minY, int minZ, int maxX, int maxY, int maxZ, int threshold) {
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
+                if (!world.getChunkManager().isChunkLoaded(cx, cz)) world.getChunk(cx, cz);
+            }
+        }
+        DeepRead.LightSource src = (x, y, z) -> {
+            BlockPos pos = new BlockPos(x, y, z);
+            int block = world.getLightLevel(LightType.BLOCK, pos);
+            int sky = world.getLightLevel(LightType.SKY, pos);
+            return new DeepRead.LightSample(block, sky, Math.max(block, sky));
+        };
+        return DeepRead.light(src, minX, minY, minZ, maxX, maxY, maxZ, threshold);
+    }
+
     public Map<String, Integer> biomeCounts(int minX, int minY, int minZ,
-                                            int maxX, int maxY, int maxZ) {
-        Map<String, Integer> counts = new HashMap<>();
+                                            int maxX, int maxY, int maxZ) {        Map<String, Integer> counts = new HashMap<>();
         int y = minY + (maxY - minY) / 2;
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
